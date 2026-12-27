@@ -25,6 +25,7 @@ interface ToolResult {
   columns?: string[]
   rows?: (string | number)[][]
   note?: string
+  raising?: string[] // exams taken again to raise a grade
   needs_approval?: boolean
   superseded?: string[]
   action?: Action
@@ -35,22 +36,33 @@ interface Msg {
   role: 'user' | 'assistant'
   text: string
   results?: ToolResult[]
+  failed?: Retry // the request never got an answer, so this text is ours and not the assistant's
 }
 
+type Retry = { label: string; tool?: string; args?: object }
 type RunTool = (label: string, tool: string, args?: object) => void
 
-const LOOK_UP: [string, string, object?][] = [
-  ["Bugünkü dersler", 'my_timetable', { day: 'today' }],
-  ['Haftalık program', 'my_timetable'],
+// A shortcut answers with a table and no text. The model needs its rows to follow "the nearest one".
+function historyText(m: Msg): string {
+  if (m.failed) return ''
+  if (m.text) return m.text
+  return (m.results || []).filter((r) => r.columns).map((r) =>
+    [r.title, r.columns!.join(' | '), ...(r.rows || []).map((row) => row.join(' | ')), r.note].filter(Boolean).join('\n')).join('\n\n')
+}
+
+// A shortcut without a tool is a question for the model. The others also work while it is offline.
+const SHORTCUTS: [string, string?, object?][] = [
+  ['Çalışma planı hazırla', 'prepare_study_schedule'],
+  ['Ders kaydı hazırla', 'prepare_registration'],
   ['Notlar', 'my_grades'],
+  ['Finaller', 'exam_calendar'],
+  ['Bu hafta ne var?'],
+]
+const MORE_SHORTCUTS: [string, string?, object?][] = [
+  ['Haftalık program', 'my_timetable'],
   ['Transkript', 'my_transcript'],
   ['Devamsızlık', 'my_attendance'],
-  ['Finaller', 'exam_calendar'],
   ['Bugünkü çalışmalar', 'study_progress'],
-]
-const ERRANDS: [string, string, object?][] = [
-  ['Çalışma planı hazırla', 'prepare_study_schedule'],
-  ['Gelecek dönemi planla', 'prepare_registration'],
 ]
 
 type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
@@ -96,6 +108,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
     return () => { mounted.current = false }
   }, [])
   const [input, setInput] = useState('')
+  const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'agent' | 'exam'>('agent')
   const [provider, setProvider] = useState<string>()
@@ -170,7 +183,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
 
   const add = (m: Msg) => setMessages((all) => [...all, withId(m)])
 
-  const work = async (question: string, call: () => Promise<Msg>) => {
+  const work = async (question: string, call: () => Promise<Msg>, retry: Retry) => {
     if (busy) return
     add({ role: 'user', text: question })
     setBusy(true)
@@ -196,7 +209,9 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         onPage((page === 'meal' ? 'yogunluk' : page) as Page) // the agent still calls the crowd tab "meal"
       }
     } catch (e) {
-      add({ role: 'assistant', text: errorText(e) })
+      if (!mounted.current) return
+      add({ role: 'assistant', text: errorText(e), failed: retry })
+      setCheck(n => n + 1) // a cut answer may still have left a card behind
     } finally {
       setBusy(false)
       setPartial('')
@@ -204,15 +219,15 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
     }
   }
 
-  const ask = (text: string) => {
+  const ask = (text: string, before = messages) => {
     const message = text.trim()
     if (!message) return
     setInput('')
-    const history = messages.filter((m) => m.text).slice(-10).map((m) => ({ role: m.role, content: m.text.slice(0, 4000) }))
+    const history = before.map((m) => ({ role: m.role, content: historyText(m).slice(0, 4000) })).filter((t) => t.content).slice(-10)
     work(message, async () => {
       const res = await streamAnswer(message, history, setPartial, setStatus)
       return { role: 'assistant', text: res.reply, results: res.actions.filter((a: ToolResult) => a.ok) }
-    })
+    }, { label: message })
   }
 
   const run: RunTool = (label, tool, args = {}) =>
@@ -220,8 +235,22 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       const res: ToolResult = await apiJson('/api/agent/run', { method: 'POST', body: JSON.stringify({ tool, args }) })
       const text = !res.ok ? String(displayText(res.error || 'İşlem başarısız.')) : res.needs_approval ? 'Kartı kontrol edip onaylayabilirsin.' : ''
       return { role: 'assistant', text, results: res.ok ? [res] : [] }
-    })
+    }, { label, tool, args })
 
+  // Repeat the request in place of the failed attempt, so the question is not asked twice.
+  const tryAgain = (failure: Msg) => {
+    if (busy || !failure.failed) return
+    const { label, tool, args } = failure.failed
+    const at = messages.findIndex((m) => m.id === failure.id)
+    // "Temizle" during the request removes the question, so the message above can be a waiting card.
+    const asked = messages[at - 1]?.role === 'user' && messages[at - 1].text === label
+    const before = messages.filter((_, i) => i !== at && !(asked && i === at - 1))
+    setMessages(before)
+    if (tool) run(label, tool, args)
+    else ask(label, before)
+  }
+
+  const waiting = new Set(messages.flatMap((m) => (m.results || []).flatMap((r) => (r.action?.status === 'pending' ? [r.action.id] : [])))).size
   const lastQuestion = messages.map((m) => m.role).lastIndexOf('user')
 
   return (
@@ -255,6 +284,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
             onClick={() => {
               setMessages([])
               try { sessionStorage.removeItem(key) } catch {}
+              sync(true) // cards that still wait for approval come back
             }}
             className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white"
           >
@@ -264,28 +294,16 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       </div>
 
       <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Sohbet">
-        {!messages.length && (
-          <div className="space-y-5">
-            <div className="rounded-2xl bg-gradient-to-br from-teal-400/10 to-transparent p-4 border border-teal-400/20">
-              <p className="text-white text-lg font-semibold">Bugün neye bakalım?</p>
-              <div className="flex flex-wrap gap-2 mt-3">
-                {['Bugün hangi derslerim var?', 'AGNO’m kaç?', 'Bu hafta ne var?'].map(q =>
-                  <button key={q} className="rounded-full border border-teal-400/30 px-3 py-2 text-xs text-teal-100 hover:bg-teal-400/10" onClick={() => ask(q)}>{q}</button>
-                )}
-              </div>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-5">
-            <Shortcuts title="İşlem hazırla" items={ERRANDS} run={run} busy={busy} />
-            <Shortcuts title="Bilgilerime bak" items={LOOK_UP} run={run} busy={busy} />
-            </div>
-          </div>
-        )}
+        <Today active={active} revision={revision} waiting={waiting} />
         {messages.map((m, i) => (
           <div key={m.id} ref={i === lastQuestion ? latest : undefined} className={`scroll-mt-20 md:scroll-mt-0 ${m.role === 'user' ? 'flex justify-end' : 'space-y-3'}`}>
             {m.text && (
               <div className={`max-w-[92%] break-words w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white whitespace-pre-wrap' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
                 {m.role === 'user' ? m.text : <MarkdownText text={m.text} />}
               </div>
+            )}
+            {m.failed && i === messages.length - 1 && (
+              <button type="button" disabled={busy} onClick={() => tryAgain(m)} className="text-sm text-teal-300 hover:text-teal-200 underline underline-offset-4 disabled:opacity-50">Tekrar dene</button>
             )}
             {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id + JSON.stringify(r.action.payload)} action={r.action} locked={busy || syncState !== 'ok'} onDecision={decided} onStale={() => sync(true)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
@@ -299,15 +317,16 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         ))}
       </div>
 
-      {messages.length > 0 && (
-        <div className="flex gap-2 overflow-x-auto no-scrollbar">
-          {[...ERRANDS, ...LOOK_UP].map(([label, tool, args]) => (
-            <button key={label} disabled={busy} onClick={() => run(label, tool, args)} className="shrink-0 text-xs px-3 py-2 rounded-full bg-slate-900 border border-slate-700 hover:border-teal-400/60 text-slate-300 hover:text-white disabled:opacity-50">
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Kısayollar">
+        {[...SHORTCUTS, ...(more ? MORE_SHORTCUTS : [])].map(([label, tool, args]) => (
+          <button key={label} type="button" disabled={busy} onClick={() => (tool ? run(label, tool, args) : ask(label))} className="text-xs px-3 py-2 rounded-full bg-slate-900 border border-slate-700 hover:border-teal-400/60 text-slate-300 hover:text-white disabled:opacity-50">
+            {label}
+          </button>
+        ))}
+        <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="text-xs px-3 py-2 rounded-full text-teal-300 hover:text-teal-200 underline underline-offset-4">
+          {more ? 'Daha az' : 'Tüm işlemler'}
+        </button>
+      </div>
 
       {syncState === 'failed' && (
         <p role="alert" className="text-sm text-amber-200">
@@ -432,17 +451,76 @@ function ChatQuestion({data, upload}: {data: {week: number; course?: string; upl
   </section>
 }
 
-function Shortcuts({ title, items, run, busy }: { title: string; items: [string, string, object?][]; run: RunTool; busy: boolean }) {
+// Local calendar day. The server counts in UTC and is a day behind here until 03:00.
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+function daysUntil(day: string, now: Date) {
+  const left = Math.round((Date.parse(day) - Date.parse(isoDay(now))) / 86_400_000)
+  return left === 0 ? 'bugün' : left === 1 ? 'yarın' : `${left} gün sonra`
+}
+
+/** The day at a glance. It reads the records directly, so it also works while the model is offline. */
+function Today({ active, revision, waiting }: { active: boolean; revision: number; waiting: number }) {
+  const [lines, setLines] = useState<[string, string[], boolean?][]>()
+  const [failed, setFailed] = useState(false)
+  const [now, setNow] = useState(() => new Date())
+  const round = useRef(0)
+
+  const load = async () => {
+    const mine = ++round.current
+    const at = new Date()
+    const read = async (tool: string, args: object = {}) => {
+      const res: ToolResult = await apiJson('/api/agent/run', { method: 'POST', body: JSON.stringify({ tool, args }) })
+      if (!res.ok) throw new Error(res.error)
+      return { ...res, rows: res.rows || [] }
+    }
+    try {
+      const [{ rows: classes }, { rows: exams, raising }, { rows: attendance }, { rows: study }] = await Promise.all([
+        read('my_timetable', { day: Object.keys(days)[(at.getDay() + 6) % 7] }), read('exam_calendar'), read('my_attendance'), read('study_progress'),
+      ])
+      if (mine !== round.current) return
+      const exam = exams.find(([day, time]) => new Date(`${day}T${time}`) > at)
+      const close = attendance.filter((r) => Number(r[3]) <= 3) // the server's own "close to the limit"
+      const open = study.filter((r) => r[4] === 'no')
+      setNow(at)
+      setLines([
+        ['Dersler', classes.length ? classes.map(([, time, course, room]) => `${time} · ${displayText(course)} · ${displayText(room)}`) : ['Bugün dersin yok.']],
+        ['Sıradaki final', [exam ? `${displayText(exam[2])} · ${daysUntil(String(exam[0]), at)} ${exam[1]} · ${displayText(exam[3])}${raising?.includes(String(exam[2])) ? ' · not yükseltme' : ''}` : 'Yaklaşan final yok.']],
+        ...(open.length ? [['Çalışma', open.map((r) => `${displayText(r[1])} · ${displayText(r[2])} · ${r[3]} dk`)] as [string, string[]]] : []),
+        ...(close.length ? [['Devamsızlık', close.map((r) => `${displayText(r[0])} · ${Number(r[3]) > 0 ? `${r[3]} saat hakkın kaldı` : 'hakkın kalmadı'}`), true] as [string, string[], boolean]] : []),
+      ])
+      setFailed(false)
+    } catch {
+      if (mine === round.current) setFailed(true)
+    }
+  }
+
+  useEffect(() => {
+    if (!active) return
+    load()
+    const timer = setInterval(load, 60_000) // an open screen must not keep yesterday or a started exam
+    window.addEventListener('focus', load)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', load)
+    }
+  }, [active, revision])
+
   return (
-    <section>
-      <h2 className="text-sm font-semibold text-white mb-2">{title}</h2>
-      <div className="grid gap-1.5">
-        {items.map(([label, tool, args]) => (
-          <button key={label} disabled={busy} onClick={() => run(label, tool, args)} className="text-left text-sm px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-teal-400/60 text-slate-200">
-            {label}
-          </button>
-        ))}
-      </div>
+    <section aria-label="Bugün" className="rounded-2xl bg-slate-900/70 border border-slate-800 p-4">
+      <h2 className="font-semibold text-white">Bugün <span className="font-normal text-sm text-slate-400">{now.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' })}</span></h2>
+      {lines && !failed && (
+        <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+          {[...lines, ...(waiting ? [['Onay', [`${waiting} işlem onayını bekliyor.`], true] as [string, string[], boolean]] : [])].map(([name, values, warn]) => (
+            <React.Fragment key={name}>
+              <dt className="text-slate-400">{name}</dt>
+              <dd className={`break-words ${warn ? 'text-amber-200' : 'text-slate-200'}`}>{values.map((v) => <div key={v}>{v}</div>)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      )}
+      {!lines && !failed && <p className="mt-2 text-sm text-slate-400">Bilgilerin alınıyor…</p>}
+      {failed && <p role="alert" className="mt-2 text-sm text-amber-200">Bugünün bilgileri alınamadı. <button type="button" onClick={load} className="underline underline-offset-4 hover:text-white">Tekrar dene</button></p>}
     </section>
   )
 }
@@ -483,7 +561,9 @@ const courseNames: Record<string, string> = {
   'Machine Learning': 'Makine Öğrenmesi', Compilers: 'Derleyiciler', 'Distributed Systems': 'Dağıtık Sistemler',
   'AI & Vision Systems': 'Yapay Zekâ ve Görüntü Sistemleri', Cybersecurity: 'Siber Güvenlik',
   'Senior Capstone II': 'Bitirme Projesi II', 'Senior Capstone I': 'Bitirme Projesi I',
-  'Cloud & Edge Ops': 'Bulut ve Uç Bilişim İşletimi',
+  'Cloud & Edge Ops': 'Bulut ve Uç Bilişim İşletimi', 'General Chemistry': 'Genel Kimya',
+  'English II': 'İngilizce II', 'English I': 'İngilizce I', 'Turkish Language II': 'Türk Dili II', 'Turkish Language I': 'Türk Dili I',
+  'History of the Turkish Republic': 'Atatürk İlkeleri ve İnkılap Tarihi',
 }
 
 function displayText(value: string | number = '') {
@@ -509,8 +589,11 @@ function displayText(value: string | number = '') {
     .replace(/dynamic programming/g, 'dinamik programlama').replace(/AVL trees/g, 'AVL ağaçları')
     .replace(/Eigenvalues/g, 'Özdeğerler').replace(/orthogonality proofs/g, 'diklik ispatları')
     .replace(/Maxwell equations/g, 'Maxwell denklemleri').replace(/induction/g, 'indüksiyon').replace(/optics/g, 'optik')
+    .replace(/Karnaugh maps/g, 'Karnaugh haritaları').replace(/flip-flops/g, 'flip-floplar').replace(/finite state machines/g, 'sonlu durum makineleri')
+    .replace(/Conditional probability/g, 'Koşullu olasılık').replace(/random variables/g, 'rastgele değişkenler').replace(/normal distribution/g, 'normal dağılım')
     .replace(/^GPA (.+)\. To retake: /, 'AGNO $1. Tekrar alınacak dersler → ')
     .replace(/^Close to the limit: /, 'Sınıra yakın dersler → ').replace(/\bnone\./g, 'yok.')
+    .replace(/Grade improvement: /, 'Not yükseltme sınavı → ')
     .replace(/Skipped invalid exam dates: /, 'Geçersiz tarih nedeniyle atlananlar → ')
     .replace(/^(\d+) of (\d+) planned dk done\.$/, 'Planlanan $2 dakikanın $1 dakikası tamamlandı.')
     .replace(/^Counts midterm (\d+)%, final (\d+)%, at least (\d+) in the final\..*$/,

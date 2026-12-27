@@ -8,9 +8,10 @@ import json
 import sqlite3
 from typing import Any
 
+import agent_records
 import exam_sources as sources
-from agent_records import fetch_curriculum, is_course, split_by_student
-from db import dict_row, dict_rows, get_conn, iso_now
+from agent_records import fetch_curriculum, is_course
+from db import dict_row, dict_rows, iso_now
 from helpers import fetch_curriculum as fetch_real_curriculum
 from persona import student
 
@@ -49,11 +50,8 @@ _WRONG = """
 
 
 def connect() -> sqlite3.Connection:
-    conn = get_conn()
+    conn = agent_records.connect()  # practice follows the courses of the student record
     conn.executescript(SCHEMA)
-    conn.execute("BEGIN IMMEDIATE")
-    split_by_student(conn)
-    conn.commit()
     return conn
 
 

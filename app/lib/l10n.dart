@@ -774,7 +774,6 @@ const _pairs = <(String, String)>[
   ('Action', 'İşlem'),
   ('Today\'s classes', 'Bugünkü dersler'),
   ('Weekly schedule', 'Haftalık program'),
-  ('My courses', 'Derslerim'),
   ('My grades', 'Notlarım'),
   ('Transcript', 'Transkript'),
   ('Attendance', 'Devamsızlık'),

@@ -19,7 +19,6 @@ const _lookUpShortcuts = <(String, String, Json)>[
   ('Finals', 'exam_calendar', {}),
   ("Today's classes", 'my_timetable', {'day': 'today'}),
   ('Weekly schedule', 'my_timetable', {}),
-  ('My courses', 'my_courses', {}),
   ('My grades', 'my_grades', {}),
   ('Transcript', 'my_transcript', {}),
   ('Attendance', 'my_attendance', {}),
