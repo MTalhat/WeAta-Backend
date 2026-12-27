@@ -2672,6 +2672,11 @@ async def api_lf_found(
         parsed, ms, provider = await _analyze_found_image_structured(
             raw, hint or description or "", use_ai=use_ai, jpeg_bytes=jpeg_bytes
         )
+        if use_ai and provider == "fallback_rules":
+            raise HTTPException(
+                503,
+                "Vision model is unavailable — photo rejected to prevent accidental ID/PII leak. Enable Vision (--mmproj) and retry.",
+            )
     else:
         parsed = _extract_from_text_fallback(f"{hint} {description or ''}", category_hint=category)
         ms, provider = 0, "manual"
