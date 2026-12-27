@@ -195,7 +195,7 @@ class _TableCardState extends State<TableCard> {
       if (r['title'] != null) strong('${r['title']}', size: 13.5),
       for (final row in all ? rows : rows.take(_first))
         Row(children: [
-          Expanded(child: small([for (final (i, v) in row.indexed) i < columns.length ? '${columns[i]}: $v' : '$v'].join(' · '), tone: Tone.neutral)),
+          Expanded(child: small([for (final (i, v) in row.indexed) if (i >= columns.length || columns[i] != 'Kod') i < columns.length ? '${columns[i]}: $v' : '$v'].join(' · '), tone: Tone.neutral)),
           if (next != null) TextButton(onPressed: () => next.run(row), child: Text(tr(next.label), style: const TextStyle(fontSize: 11.5))),
         ]),
       if (!all) Btn('Show all (${rows.length})', () => setState(() => r['open'] = true), tone: Tone.neutral, tonal: true, icon: Icons.expand_more),

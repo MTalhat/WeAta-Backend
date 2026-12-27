@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api.dart';
 import '../l10n.dart';
+import 'agent_questions.dart';
 
 class ChatMessage {
   ChatMessage(this.role, this.text, [this.results = const []]);
@@ -85,16 +86,17 @@ class AgentChat extends ChangeNotifier {
     return reply?.results.where((r) => r['tool'] == 'open_page').map((r) => '${r['page']}').firstOrNull;
   }
 
-  Future<String?> ask(String text) {
+  /// [ready] is set for a ready question, which can be answered without the AI if it is down.
+  Future<String?> ask(String text, [Question? ready]) {
     final said = [for (final m in messages) if (m.text.isNotEmpty) {'role': m.role, 'content': m.text}];
     return _turn(text, () async {
       final body = {'message': text, 'history': said.skip(said.length > 10 ? said.length - 10 : 0).toList(), 'language': language.value};
       ChatMessage? answer;
-      String? failure;
+      var failed = false;
       await for (final e in apiLines('/api/agent/chat/stream', body)) {
         switch (e['type']) {
           case 'error':
-            failure = '${e['text']}';
+            failed = true;
           case 'status':
             status = '${e['text'] ?? (truthy(e['ok']) ? 'Checking your records…' : 'Verifying the result…')}';
           case 'delta':
@@ -105,16 +107,22 @@ class AgentChat extends ChangeNotifier {
         }
         notifyListeners();
       }
-      return answer ?? (throw ApiError(failure ?? 'The answer was cut off. Check the waiting cards and ask again.'));
+      if (answer != null) return answer;
+      if (!failed) throw ApiError('The answer was cut off. Check the waiting cards and ask again.');
+      // The server reports this only when it has done nothing, so running the tool cannot repeat an action.
+      if (ready?.tool case final tool?) return _runTool(tool, ready!.args, tr('The AI is not answering now, so here is the record itself.'));
+      throw ApiError('The AI is not answering now. Try again later.');
     });
   }
 
-  /// A shortcut: runs one tool without the AI.
-  Future<String?> run(String label, String tool, [Json args = const {}]) => _turn(label, () async {
-        final r = await api('/api/agent/run', method: 'POST', body: {'tool': tool, 'args': args});
-        if (!truthy(r['ok'])) throw ApiError('${r['error'] ?? 'Could not run that.'}');
-        return ChatMessage('assistant', truthy(r['needs_approval']) ? tr('Review the card below and approve if it looks good.') : '', [r]);
-      });
+  Future<ChatMessage> _runTool(String tool, Json args, String text) async {
+    final r = await api('/api/agent/run', method: 'POST', body: {'tool': tool, 'args': args});
+    if (!truthy(r['ok'])) throw ApiError('${r['error'] ?? 'Could not run that.'}');
+    return ChatMessage('assistant', truthy(r['needs_approval']) ? tr('Review the card below and approve if it looks good.') : text, [r]);
+  }
+
+  /// A button inside an answer: runs one tool without the AI.
+  Future<String?> run(String label, String tool, [Json args = const {}]) => _turn(label, () => _runTool(tool, args, ''));
 
   Future<void> decide(String id, {required bool approve}) async {
     problems.remove(id);

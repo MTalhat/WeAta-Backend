@@ -195,17 +195,42 @@ void main() {
     await start(t);
     answer = [{'type': 'error', 'text': 'Model bağlantısı kurulamadı. Hızlı işlemleri kullanabilirsin.'}];
     await ask(t, 'Selam');
-    final problem = find.text('Could not connect to the AI. You can use the shortcuts.');
+    final problem = find.text('The AI is not answering now. Try again later.');
     expect(t.getTopLeft(problem).dy, greaterThan(t.getTopLeft(find.text('Selam')).dy));
     replies['run'] = {'tool': 'my_transcript', 'ok': true, 'title': 'Transcript', 'columns': ['Semester', 'Code'], 'rows': [for (var i = 0; i < 20; i++) [1, 'CS$i']], 'note': ''};
-    await t.ensureVisible(find.text('Transcript')); // the shortcut row scrolls sideways
+    // A ready question still brings its record while the AI is down.
+    const question = 'What is my GPA, and which course lowers it most?';
+    await t.tap(find.text('Courses'));
     await settle(t);
-    await t.tap(find.text('Transcript'));
+    await t.ensureVisible(find.text(question));
+    await settle(t);
+    await t.tap(find.text(question));
     await settle(t);
     expect(problem, findsNothing);
+    expect(calls.lastWhere((c) => c.$2 == 'run').$3, {'tool': 'my_transcript', 'args': <String, dynamic>{}});
+    expect(find.textContaining('here is the record itself', findRichText: true), findsOneWidget);
     expect(find.text('Semester: 1 · Code: CS19'), findsNothing);
     await t.tap(find.text('Show all (20)'));
     await settle(t);
     expect(find.text('Semester: 1 · Code: CS19'), findsOneWidget);
+  });
+
+  testWidgets('an area shows only its own questions, and a tap asks one', (t) async {
+    await start(t);
+    expect(find.text('Is there a club for me?'), findsOneWidget); // clubs come first
+    await t.tap(find.text('Campus'));
+    await settle(t);
+    expect(find.text('Is there a club for me?'), findsNothing);
+    answer = says('3 masa boş.');
+    await t.tap(find.text('Is there a free desk in the library?'));
+    await settle(t);
+    expect((calls.lastWhere((c) => c.$2 == 'chat/stream').$3 as Json)['message'], 'Is there a free desk in the library?');
+    expect(calls.where((c) => c.$2 == 'run'), isEmpty); // the AI answered
+    expect(find.text('Where is the shortest food queue?'), findsNothing);
+    await t.ensureVisible(find.text('Campus')); // the areas are still there during the chat, in a row that scrolls
+    await settle(t);
+    await t.tap(find.text('Campus'));
+    await settle(t);
+    expect(find.text('Where is the shortest food queue?'), findsOneWidget);
   });
 }

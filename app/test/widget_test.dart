@@ -188,6 +188,15 @@ void main() {
       await tab(t, icon);
       await settle(t);
       await read();
+      if (icon == Icons.smart_toy_outlined) {
+        for (final area in ['Sınavlar', 'Dersler', 'İşlemler', 'Kampüs']) {
+          await t.drag(find.byType(ListView).first, const Offset(0, 9000), warnIfMissed: false);
+          await settle(t);
+          await t.tap(find.widgetWithText(ChoiceChip, area));
+          await settle(t);
+          await read();
+        }
+      }
       if (icon == Icons.search) {
         for (final view in ['Eşyamı Kaybettim', 'Eşya Buldum', 'İlanlarım (5)']) {
           await t.drag(find.byType(ListView).first, const Offset(0, 9000), warnIfMissed: false);
@@ -265,7 +274,7 @@ void main() {
   for (final mode in Brightness.values) {
     testWidgets('agent, clubs and exam prep render in ${mode.name} mode', (t) async {
       t.platformDispatcher.platformBrightnessTestValue = mode;
-      for (final (tile, inside) in [('Campus Agent', "Today's classes"), ('Clubs & Events', 'Request to join'), ('Exam Prep', 'Generate practice question')]) {
+      for (final (tile, inside) in [('Campus Agent', 'Is there a club for me?'), ('Clubs & Events', 'Request to join'), ('Exam Prep', 'Generate practice question')]) {
         await start(t, textScale: 1.2, height: 1100);
         await t.tap(find.text(tile));
         for (var i = 0; i < 5; i++) {

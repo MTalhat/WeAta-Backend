@@ -4,6 +4,7 @@ import '../api.dart';
 import '../ui.dart';
 import 'agent_cards.dart';
 import 'agent_chat.dart';
+import 'agent_questions.dart';
 
 class AgentScreen extends StatefulWidget {
   const AgentScreen({super.key, required this.onOpen});
@@ -14,28 +15,6 @@ class AgentScreen extends StatefulWidget {
   @override
   State<AgentScreen> createState() => _AgentScreenState();
 }
-
-const _lookUpShortcuts = <(String, String, Json)>[
-  ('Finals', 'exam_calendar', {}),
-  ("Today's classes", 'my_timetable', {'day': 'today'}),
-  ('Weekly schedule', 'my_timetable', {}),
-  ('My grades', 'my_grades', {}),
-  ('Transcript', 'my_transcript', {}),
-  ('Attendance', 'my_attendance', {}),
-  ("Today's study", 'study_progress', {}),
-];
-
-const _errandShortcuts = <(String, String, Json)>[
-  ('Build study schedule', 'prepare_study_schedule', {}),
-  ('Plan next semester', 'prepare_registration', {}),
-];
-
-const _quickPrompts = <String>[
-  'Bugün hangi derslerim var?',
-  'Yaklaşan sınavlarım neler?',
-  "AGNO'm kaç?",
-  'Bu hafta ne var?',
-];
 
 /// Pages the assistant can open, as the server names them.
 const _pages = {
@@ -54,6 +33,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
   final chat = agentChat;
   int _seen = 0;
   bool _wasBusy = false;
+  String? _area; // opened by the student; the start page shows the first one until then
 
   @override
   void initState() {
@@ -91,12 +71,19 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
     if (mounted && _pages.containsKey(page)) widget.onOpen(page!);
   }
 
-  void _send([String? preset]) {
-    final text = (preset ?? _input.text).trim();
+  void _send() {
+    final text = _input.text.trim();
     if (text.isEmpty || chat.busy) return;
     FocusScope.of(context).unfocus();
     _input.clear();
     _then(chat.ask(text));
+  }
+
+  void _ask(Question q) {
+    if (chat.busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _area = null);
+    _then(chat.ask(tr(q.text), q));
   }
 
   void _run(String label, String tool, [Json args = const {}]) => _then(chat.run(label, tool, args));
@@ -132,15 +119,49 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
         ),
       );
 
-  Widget _chip(String label, VoidCallback onTap, {bool strong = false}) => ActionChip(
-        label: Text(tr(label), style: const TextStyle(fontSize: 12.5)),
-        onPressed: chat.busy ? null : onTap,
-        side: BorderSide(color: strong ? context.colors.primary : context.colors.line),
+  Widget _question(Question q) => InkWell(
+        onTap: chat.busy ? null : () => _ask(q),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          child: Row(children: [
+            Expanded(child: Text(tr(q.text), style: TextStyle(fontSize: 14, height: 1.35, color: context.colors.text))),
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, size: 20, color: context.colors.muted),
+          ]),
+        ),
       );
 
-  Widget _shortcut((String, String, Json) s) => _chip(s.$1, () => _run(tr(s.$1), s.$2, s.$3), strong: s.$2.startsWith('prepare_'));
-
-  Widget _group(String title, List<Widget> chips) => Panel(children: [strong(title, size: 14), Wrap(spacing: 6, runSpacing: 6, children: chips)]);
+  /// The areas stay within reach during a chat. An open one shows its questions in a second row.
+  Widget _chatBar() {
+    Widget row(List<Widget> chips) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsets.only(right: 6), child: c)]),
+        );
+    return DecoratedBox(
+      decoration: BoxDecoration(color: context.colors.surface, border: Border(top: BorderSide(color: context.colors.line))),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          row([
+            for (final name in areas.keys)
+              ChoiceChip(
+                label: Text(tr(name)),
+                selected: name == _area,
+                showCheckmark: false,
+                labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: name == _area ? context.colors.onPrimary : context.colors.muted),
+                onSelected: (on) => setState(() => _area = on ? name : null),
+              ),
+          ]),
+          if (_area != null)
+            row([
+              for (final q in areas[_area]!)
+                ActionChip(label: Text(tr(q.text), style: const TextStyle(fontSize: 12.5)), onPressed: chat.busy ? null : () => _ask(q), side: BorderSide(color: context.colors.line)),
+            ]),
+        ]),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -167,19 +188,16 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                   ),
                   if (messages.isNotEmpty) Btn('Clear', chat.busy ? null : chat.clear, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
                 ]),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  Btn('Exam Prep', () => widget.onOpen('exam_prep'), tonal: true, icon: Icons.quiz_outlined),
-                  Btn('Clubs', () => widget.onOpen('clubs'), tonal: true, icon: Icons.groups_outlined),
-                ]),
                 if (error != null) Notice(error!, tone: Tone.danger),
                 if (loose.isNotEmpty) ...[
                   waiting > 0 ? small('Pending approvals ($waiting)', tone: Tone.warning, weight: FontWeight.w600) : small('Actions', weight: FontWeight.w600),
                   for (final a in loose) ActionCard(chat, a, key: ValueKey('${a['id']}')),
                 ],
                 if (messages.isEmpty) ...[
-                  _group('Ask a quick question', [for (final q in _quickPrompts) _chip(q, () => _send(tr(q)), strong: true)]),
-                  _group('Look up', [for (final s in _lookUpShortcuts) _shortcut(s)]),
-                  _group('Actions', [for (final s in _errandShortcuts) _shortcut(s)]),
+                  Tabs(value: _area ?? areas.keys.first, options: {for (final name in areas.keys) name: name}, onChanged: (v) => setState(() => _area = v)),
+                  Panel(gap: 0, children: [
+                    for (final (i, q) in areas[_area ?? areas.keys.first]!.indexed) ...[if (i > 0) const Divider(height: 1), _question(q)],
+                  ]),
                 ],
                 for (final m in messages) ...[
                   if (m.text.isNotEmpty) _bubble(m.text, mine: m.role == 'user'),
@@ -198,15 +216,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
             ),
           ),
         ),
-        if (messages.isNotEmpty)
-          DecoratedBox(
-            decoration: BoxDecoration(color: context.colors.surface, border: Border(top: BorderSide(color: context.colors.line))),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(children: [for (final s in [..._errandShortcuts, ..._lookUpShortcuts]) Padding(padding: const EdgeInsets.only(right: 6), child: _shortcut(s))]),
-            ),
-          ),
+        if (messages.isNotEmpty) _chatBar(),
         DecoratedBox(
           decoration: BoxDecoration(color: context.colors.surface, border: Border(top: BorderSide(color: context.colors.line))),
           child: Padding(
