@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 import uuid
@@ -62,6 +63,15 @@ def save_safe_image(raw_bytes: bytes, prefix: str) -> str:
     filename = f"{prefix}-{uuid.uuid4().hex[:10]}.jpg"
     path = UPLOADS_DIR / filename
     path.write_bytes(jpeg_bytes)
+    return f"/uploads/{filename}"
+
+
+async def save_safe_image_async(raw_bytes: bytes, prefix: str) -> str:
+    """Offload CPU-bound PIL image resizing off the asyncio event loop."""
+    jpeg_bytes = await asyncio.to_thread(resize_image_bytes, raw_bytes, 768)
+    filename = f"{prefix}-{uuid.uuid4().hex[:10]}.jpg"
+    path = UPLOADS_DIR / filename
+    await asyncio.to_thread(path.write_bytes, jpeg_bytes)
     return f"/uploads/{filename}"
 
 

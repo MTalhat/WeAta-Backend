@@ -4,10 +4,15 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from llm import LLMUnavailableError, load_backend_env
+
+# Load backend/.env before importing routers or modules that read os.environ
+load_backend_env()
 
 from db import UPLOADS_DIR, get_conn, init_db
 from helpers import expire_stale_sessions
@@ -63,6 +68,17 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="WeAta Backend API", version="1.0.0", lifespan=lifespan)
+
+
+@app.exception_handler(LLMUnavailableError)
+async def llm_unavailable_handler(request: Request, exc: LLMUnavailableError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.get("/health", tags=["Health"])
+def health_check():
+    return {"ok": True, "service": "WeAta Backend API"}
+
 
 app.add_middleware(
     CORSMiddleware,

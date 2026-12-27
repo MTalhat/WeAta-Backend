@@ -111,16 +111,18 @@ async def run() -> None:
             assert al.status_code == 200 and len(al.json()["alerts"]) == 1
             ok("POST/DELETE watch + leave + watch-alerts", "alert fired & cleared")
 
-            # 9. Reclaim guardrails (confirm=false -> 400, confirm=true -> 200 invalidates old token)
+            # 9. Reclaim guardrails (missing qr -> 422, bad qr -> 403, confirm=false -> 400, valid qr + confirm=true -> 200 rotates token)
             r = await c.post("/api/tables/CMP-01/checkin", json={"qr_code": cmp1_code, "duration_min": 25, "course_tag": "SuiteTest", "collab_enabled": True, "collab_note": "MBM203"})
             cmp1_tok = r.json()["session_token"]
-            assert (await c.post("/api/tables/CMP-01/reclaim", json={"duration_min": 25})).status_code == 400
-            rec = await c.post("/api/tables/CMP-01/reclaim", json={"duration_min": 25, "course_tag": "SuiteTest", "collab_enabled": True, "confirm": True})
+            assert (await c.post("/api/tables/CMP-01/reclaim", json={"duration_min": 25, "confirm": True})).status_code == 422
+            assert (await c.post("/api/tables/CMP-01/reclaim", json={"qr_code": "WRONG", "duration_min": 25, "confirm": True})).status_code == 403
+            assert (await c.post("/api/tables/CMP-01/reclaim", json={"qr_code": cmp1_code, "duration_min": 25})).status_code == 400
+            rec = await c.post("/api/tables/CMP-01/reclaim", json={"qr_code": cmp1_code, "duration_min": 25, "course_tag": "SuiteTest", "collab_enabled": True, "confirm": True})
             assert rec.status_code == 200
             cmp1_new_tok = rec.json()["session_token"]
             assert (await c.get("/api/tables/CMP-01", headers={"X-Session-Token": cmp1_tok})).json()["table"]["is_owner"] is False
             assert (await c.get("/api/tables/CMP-01", headers={"X-Session-Token": cmp1_new_tok})).json()["table"]["is_owner"] is True
-            ok("POST /api/tables/{id}/reclaim", "400 w/o confirm, 200 rotates token")
+            ok("POST /api/tables/{id}/reclaim", "422 missing qr, 403 bad qr, 400 w/o confirm, 200 rotates token")
 
             # 10. Collab pings auth (sender token + target owner respond token)
             r2 = await c.post("/api/tables/CMP-02/checkin", json={"qr_code": cmp2_code, "duration_min": 25, "course_tag": "SuiteTest", "collab_enabled": False})
@@ -150,8 +152,12 @@ async def run() -> None:
             assert (await c.delete("/api/tables/LIB-02/watch?watcher_id=suite-watcher")).status_code == 200
             qr = await c.get("/api/qr/LIB-01")
             assert qr.status_code == 200 and qr.headers["content-type"] == "image/png" and qr.content.startswith(b"\x89PNG")
-            assert (await c.get("/api/qr-sheet")).status_code == 200
-            ok("DELETE /watch + GET /qr + GET /qr-sheet", "200 PNG & HTML")
+            sheet = await c.get("/api/qr-sheet")
+            assert sheet.status_code == 200 and "/t/LIB-01?zone=library&amp;code=" in sheet.text
+            assert "127.0.0.1" not in sheet.text and "localhost" not in sheet.text
+            info = await c.get("/api/qr/LIB-01/info")
+            assert info.status_code == 200 and info.json()["table_id"] == "LIB-01" and "/t/LIB-01?zone=library&code=" in info.json()["url"]
+            ok("DELETE /watch + GET /qr + /info + /qr-sheet", "200 PNG/JSON/HTML with LAN URL")
 
             # 12. Verify study_logs side effect
             await asyncio.sleep(0.15)

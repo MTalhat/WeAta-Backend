@@ -30,21 +30,18 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
   const [filterActiveSem, setFilterActiveSem] = useState(true)
   const [importing, setImporting] = useState(false)
-  const [importResult, setImportResult] = useState<any>(null)
   const [importErr, setImportErr] = useState<string | null>(null)
 
   const onImportFinals = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setImporting(true)
-    setImportResult(null)
     setImportErr(null)
     try {
       const fd = new FormData()
       fd.append('file', file)
       fd.append('filter_active_semester', String(filterActiveSem))
-      const res = await apiForm('/api/study/finals/import', fd)
-      setImportResult(res)
+      await apiForm('/api/study/finals/import', fd)
       await load()
     } catch (err: any) {
       setImportErr(err.message || 'Import failed')
@@ -396,22 +393,6 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
         {importErr && (
           <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">{importErr}</div>
-        )}
-
-        {importResult && (
-          <div className="text-xs bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3 space-y-1.5 text-emerald-100">
-            <div className="font-semibold">
-              Imported {importResult.added_count} new · {importResult.updated_count} updated ({importResult.file_type}, {(importResult.latency_ms / 1000).toFixed(1)}s)
-            </div>
-            {importResult.summary && <p className="text-slate-200 leading-relaxed">{importResult.summary}</p>}
-            {importResult.tool_calls_log?.length > 0 && (
-              <div className="text-[11px] font-mono text-emerald-200/80 pt-1 border-t border-emerald-500/20 space-y-0.5">
-                {importResult.tool_calls_log.map((t: any, i: number) => (
-                  <div key={i}>• {t.tool}({t.args?.course ? `"${t.args.course}", ${t.args.exam_date} ${t.args.exam_time || ''}` : ''})</div>
-                ))}
-              </div>
-            )}
-          </div>
         )}
 
         {showAdd && (

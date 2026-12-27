@@ -14,7 +14,7 @@ from helpers import (
     public_lf_item,
     read_image_upload,
     sanitize_public_text,
-    save_safe_image,
+    save_safe_image_async,
 )
 from llm import analyze_snap, check_llm_health, get_ai_status
 
@@ -100,7 +100,7 @@ async def api_universal_snap(
             if is_sens and "redacted" not in pub_title.lower():
                 pub_title = f"Sensitive {cat.replace('_', ' ').title()} (Redacted)"
             # Never store image on disk for sensitive IDs!
-            img_path = None if is_sens else save_safe_image(raw, "lf")
+            img_path = None if is_sens else await save_safe_image_async(raw, "lf")
             cur = conn.execute(
                 """
                 INSERT INTO lost_found_items
@@ -138,7 +138,7 @@ async def api_universal_snap(
             )
             conn.commit()
             return {"route": "complaint", "deduplicated": True, "latency_ms": ms, "record": dict_row(conn.execute("SELECT * FROM complaints WHERE id=?", (existing["id"],)).fetchone())}
-        img_path = save_safe_image(raw, "cmp")
+        img_path = await save_safe_image_async(raw, "cmp")
         cur = conn.execute(
             """
             INSERT INTO complaints (title, category, severity, summary, suggested_team, image_path, building, location_text, cluster_id, report_count, status, created_at)

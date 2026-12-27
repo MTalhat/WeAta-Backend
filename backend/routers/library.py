@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import html as html_lib
 import io
+import os
 import secrets
+import socket
 from datetime import timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import qrcode
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -27,6 +31,7 @@ class CheckInBody(BaseModel):
 
 
 class ReclaimBody(BaseModel):
+    qr_code: str
     duration_min: int = Field(25, ge=5, le=120)
     course_tag: str | None = None
     owner_alias: str | None = None
@@ -64,10 +69,155 @@ class PingRespondBody(BaseModel):
     session_token: str
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+
+
 def _verify_token(provided: str | None, expected: str | None) -> bool:
     if not provided or not expected:
         return False
     return secrets.compare_digest(provided.strip(), expected.strip())
+
+
+def _detect_lan_ip() -> str:
+    """Best-effort detection of the machine's non-loopback LAN IPv4 address."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(0.5)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127.") and ip != "0.0.0.0":
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127.") and ip != "0.0.0.0":
+            return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def _resolve_qr_origin(request: Request) -> str:
+    """Resolve a phone-reachable origin for QR codes.
+
+    Priority:
+      1. PUBLIC_BASE_URL env var (trailing slash stripped).
+      2. X-Forwarded-Proto + X-Forwarded-Host headers.
+      3. request.base_url.
+    If the resolved host (from #2 or #3) is loopback/wildcard, replace it with
+    the detected LAN IPv4 address while preserving the port.
+    """
+    public_base = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if public_base:
+        return public_base
+
+    fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if fwd_proto and fwd_host:
+        raw_origin = f"{fwd_proto}://{fwd_host}"
+    elif fwd_host:
+        raw_origin = f"{request.url.scheme}://{fwd_host}"
+    else:
+        raw_origin = str(request.base_url)
+
+    parsed = urlsplit(raw_origin)
+    scheme = parsed.scheme or "http"
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+
+    if host in _LOOPBACK_HOSTS:
+        host = _detect_lan_ip()
+    elif ":" in host:
+        host = f"[{host}]"
+
+    default_port = 443 if scheme == "https" else 80
+    if port and port != default_port:
+        return f"{scheme}://{host}:{port}"
+    return f"{scheme}://{host}"
+
+
+def _build_qr_target_url(origin: str, table_id: str, zone: str, qr_code: str) -> str:
+    return f"{origin.rstrip('/')}/t/{table_id}?zone={zone}&code={qr_code}"
+
+
+def regenerate_qr_stickers(origin: str | None = None, port: int = 8000, out_dir: Path | None = None) -> dict:
+    """Regenerate local printable qr_codes/*.png and qr_codes/index.html from the DB."""
+    if origin:
+        base_origin = origin.strip().rstrip("/")
+    else:
+        env_base = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+        base_origin = env_base or f"http://{_detect_lan_ip()}:{port}"
+
+    target_dir = Path(out_dir) if out_dir else Path(__file__).resolve().parent.parent.parent / "qr_codes"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    conn = get_conn()
+    try:
+        tables = dict_rows(conn.execute("SELECT * FROM tables ORDER BY zone DESC, id ASC").fetchall())
+    finally:
+        conn.close()
+
+    cards = []
+    files = []
+    for t in tables:
+        target_url = _build_qr_target_url(base_origin, t["id"], t["zone"], t["qr_code"])
+        png_path = target_dir / f"{t['id']}.png"
+        img = qrcode.make(target_url)
+        img.save(png_path)
+        files.append(str(png_path))
+
+        badge_bg = "#312e81" if t["zone"] == "library" else "#0e7490"
+        badge_txt = "LIBRARY · POMODORO ONLY" if t["zone"] == "library" else "CAMPUS · OPTIONAL COLLAB"
+        tid = html_lib.escape(str(t["id"]))
+        tlabel = html_lib.escape(str(t["label"]))
+        tbld = html_lib.escape(str(t["building"]))
+        tflr = html_lib.escape(str(t["floor"]))
+        turl = html_lib.escape(target_url)
+        cards.append(
+            f"""
+    <div class="card">
+      <div class="tag" style="background:{badge_bg}">{badge_txt}</div>
+      <img src="{tid}.png" alt="{tid}" />
+      <div class="id">{tid}</div>
+      <div class="label">{tlabel}</div>
+      <div class="meta">{tbld} · Floor {tflr}</div>
+      <div class="url">{turl}</div>
+    </div>"""
+        )
+
+    esc_origin = html_lib.escape(base_origin)
+    index_html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>WeAta {len(tables)} Table QRs</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; background: #fff; color: #0f172a; margin: 24px; }}
+  .bar {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }}
+  .origin {{ font-family: monospace; font-size: 12px; color: #334155; background: #f1f5f9; padding: 4px 10px; border-radius: 8px; }}
+  .grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }}
+  .card {{ border: 1.5px dashed #94a3b8; border-radius: 16px; padding: 16px; text-align: center; page-break-inside: avoid; }}
+  .card img {{ width: 180px; height: 180px; margin: 10px auto; display: block; }}
+  .tag {{ display: inline-block; color: #fff; font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: 999px; letter-spacing: .04em; }}
+  .id {{ font-family: monospace; font-size: 20px; font-weight: 800; }}
+  .label {{ font-size: 14px; font-weight: 600; }}
+  .meta {{ font-size: 11px; color: #64748b; margin-top: 2px; }}
+  .url {{ font-family: monospace; font-size: 9px; color: #64748b; margin-top: 8px; word-break: break-all; }}
+  button {{ padding: 8px 14px; border: 0; border-radius: 8px; background: #0f172a; color: #fff; font-weight: 600; cursor: pointer; }}
+  @media print {{ .bar button {{ display: none; }} body {{ margin: 8px; }} }}
+</style></head>
+<body>
+  <div class="bar">
+    <div><strong>WeAta — {len(tables)} Authenticated Table QR Codes</strong> <span class="origin">{esc_origin}</span></div>
+    <button onclick="window.print()">Print Sheet</button>
+  </div>
+  <div class="grid">{''.join(cards)}
+  </div>
+</body></html>
+"""
+    index_path = target_dir / "index.html"
+    index_path.write_text(index_html, encoding="utf-8")
+    return {"origin": base_origin, "count": len(tables), "files": files, "index": str(index_path)}
 
 
 @router.get("/api/tables")
@@ -289,14 +439,16 @@ async def api_table_action(table_id: str, body: SessionActionBody):
 
 @router.post("/api/tables/{table_id}/reclaim")
 async def api_reclaim_table(table_id: str, body: ReclaimBody):
-    if not body.confirm:
-        raise HTTPException(400, "Explicit confirm=true is required to reclaim an occupied desk.")
     watchers_to_alert: list[str] = []
     conn = get_conn()
     try:
         table = conn.execute("SELECT * FROM tables WHERE UPPER(id)=UPPER(?)", (table_id,)).fetchone()
         if not table:
             raise HTTPException(404, "Table not found")
+        if not _verify_token(body.qr_code, table["qr_code"]):
+            raise HTTPException(403, "Invalid QR code — scan the physical desk QR to reclaim it.")
+        if not body.confirm:
+            raise HTTPException(400, "Explicit confirm=true is required to reclaim an occupied desk.")
         tid = table["id"]
         old_rows = conn.execute("SELECT * FROM table_sessions WHERE table_id=? AND status IN ('focus','break')", (tid,)).fetchall()
         for old in old_rows:
@@ -494,31 +646,61 @@ def api_qr_code(table_id: str, request: Request):
         table = conn.execute("SELECT id, zone, qr_code FROM tables WHERE UPPER(id)=UPPER(?)", (table_id,)).fetchone()
         if not table:
             raise HTTPException(404, "Table not found")
-        origin = str(request.base_url).rstrip("/")
-        target_url = f"{origin}/t/{table['id']}?zone={table['zone']}&code={table['qr_code']}"
+        origin = _resolve_qr_origin(request)
+        target_url = _build_qr_target_url(origin, table["id"], table["zone"], table["qr_code"])
         img = qrcode.make(target_url)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
-        return Response(content=buf.getvalue(), media_type="image/png")
+        return Response(
+            content=buf.getvalue(),
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        conn.close()
+
+
+@router.get("/api/qr/{table_id}/info")
+def api_qr_info(table_id: str, request: Request):
+    conn = get_conn()
+    try:
+        table = conn.execute("SELECT id, zone, label, building, floor, qr_code FROM tables WHERE UPPER(id)=UPPER(?)", (table_id,)).fetchone()
+        if not table:
+            raise HTTPException(404, "Table not found")
+        origin = _resolve_qr_origin(request)
+        target_url = _build_qr_target_url(origin, table["id"], table["zone"], table["qr_code"])
+        return {
+            "table_id": table["id"],
+            "zone": table["zone"],
+            "label": table["label"],
+            "building": table["building"],
+            "floor": table["floor"],
+            "origin": origin,
+            "url": target_url,
+        }
     finally:
         conn.close()
 
 
 @router.get("/api/qr-sheet", response_class=HTMLResponse)
-def api_qr_sheet():
+def api_qr_sheet(request: Request):
     conn = get_conn()
     try:
         tables = dict_rows(conn.execute("SELECT * FROM tables ORDER BY zone DESC, id ASC").fetchall())
     finally:
         conn.close()
+    origin = _resolve_qr_origin(request)
+    esc_origin = html_lib.escape(origin)
     cards = []
     for t in tables:
         badge_bg = "#312e81" if t["zone"] == "library" else "#0e7490"
         badge_txt = "LIBRARY · POMODORO ONLY" if t["zone"] == "library" else "CAMPUS · OPTIONAL COLLAB"
+        target_url = _build_qr_target_url(origin, t["id"], t["zone"], t["qr_code"])
         tid = html_lib.escape(str(t["id"]))
         tlabel = html_lib.escape(str(t["label"]))
         tbld = html_lib.escape(str(t["building"]))
         tflr = html_lib.escape(str(t["floor"]))
+        turl = html_lib.escape(target_url)
         cards.append(
             f"""
             <div class="card">
@@ -527,6 +709,7 @@ def api_qr_sheet():
               <div class="id">{tid}</div>
               <div class="label">{tlabel}</div>
               <div class="meta">{tbld} · Floor {tflr}</div>
+              <div class="url">{turl}</div>
             </div>
             """
         )
@@ -534,7 +717,8 @@ def api_qr_sheet():
     <html lang="en"><head><meta charset="utf-8"><title>WeAta QR Sticker Sheet</title>
     <style>
       body {{ font-family: system-ui, sans-serif; background: #fff; color: #0f172a; margin: 24px; }}
-      .bar {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }}
+      .bar {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }}
+      .origin {{ font-family: monospace; font-size: 12px; color: #334155; background: #f1f5f9; padding: 4px 10px; border-radius: 8px; }}
       .grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }}
       .card {{ border: 1.5px dashed #94a3b8; border-radius: 14px; padding: 14px; text-align: center; page-break-inside: avoid; }}
       .card img {{ width: 150px; height: 150px; margin: 8px auto; display: block; }}
@@ -542,11 +726,15 @@ def api_qr_sheet():
       .id {{ font-family: monospace; font-size: 18px; font-weight: 800; }}
       .label {{ font-size: 13px; font-weight: 600; }}
       .meta {{ font-size: 11px; color: #64748b; margin-top: 2px; }}
+      .url {{ font-family: monospace; font-size: 9px; color: #64748b; margin-top: 6px; word-break: break-all; }}
       button {{ padding: 8px 14px; border: 0; border-radius: 8px; background: #0f172a; color: #fff; font-weight: 600; cursor: pointer; }}
-      @media print {{ .bar {{ display: none; }} body {{ margin: 8px; }} }}
+      @media print {{ .bar button {{ display: none; }} body {{ margin: 8px; }} }}
     </style></head>
     <body>
-      <div class="bar"><strong>WeAta Printable QR Sticker Sheet ({len(tables)} desks)</strong><button onclick="window.print()">Print Sheet</button></div>
+      <div class="bar">
+        <div><strong>WeAta Printable QR Sticker Sheet ({len(tables)} desks)</strong> <span class="origin">{esc_origin}</span></div>
+        <button onclick="window.print()">Print Sheet</button>
+      </div>
       <div class="grid">{''.join(cards)}</div>
     </body></html>"""
-    return HTMLResponse(html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})

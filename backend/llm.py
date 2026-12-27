@@ -8,10 +8,43 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 from PIL import Image, ImageOps
+
+
+class LLMUnavailableError(Exception):
+    """Raised when the local LLM server is offline, timed out, or returned invalid output."""
+
+
+def load_backend_env(env_path: Path | None = None) -> None:
+    """Load key=value pairs from backend/.env into os.environ without overriding existing vars."""
+    path = env_path or (Path(__file__).resolve().parent / ".env")
+    if not path.is_file():
+        return
+    try:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            if key:
+                os.environ.setdefault(key, val)
+    except OSError:
+        pass
+
+
+load_backend_env()
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8081/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen4-35B-A3B")
@@ -22,6 +55,11 @@ _llm_lock = asyncio.Lock()
 _queue_waiters = 0
 _active_task: str | None = None
 _last_latency_ms: int | None = None
+
+# Cache /health probes briefly so frequent UI polls don't stall if the model restarts
+_HEALTH_CACHE_TTL_SEC = 3.0
+_health_cache_ok = False
+_health_cache_ts = 0.0
 
 
 def get_ai_status() -> dict[str, Any]:
@@ -35,18 +73,25 @@ def get_ai_status() -> dict[str, Any]:
     }
 
 
-async def check_llm_health() -> bool:
+async def check_llm_health(force: bool = False) -> bool:
+    global _health_cache_ok, _health_cache_ts
+    now = time.monotonic()
+    if not force and _health_cache_ts > 0.0 and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SEC:
+        return _health_cache_ok
     base = LLM_BASE_URL.rstrip("/")
     if base.endswith("/v1"):
         health_url = base[:-3] + "/health"
     else:
         health_url = base + "/health"
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=1.5) as client:
             r = await client.get(health_url)
-            return r.status_code == 200
+            ok = r.status_code == 200
     except Exception:
-        return False
+        ok = False
+    _health_cache_ok = ok
+    _health_cache_ts = time.monotonic()
+    return ok
 
 
 def resize_image_bytes(raw_bytes: bytes, max_side: int = 768, quality: int = 82) -> bytes:
@@ -90,10 +135,13 @@ def extract_json(text: str) -> dict[str, Any]:
         except Exception:
             # Strip trailing commas before closing braces/brackets
             candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-            data = json.loads(candidate)
-            if isinstance(data, dict):
-                return data
-    raise ValueError(f"Could not parse JSON from model output: {text[:240]}")
+            try:
+                data = json.loads(candidate)
+                if isinstance(data, dict):
+                    return data
+            except Exception as exc:
+                raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}") from exc
+    raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
 
 
 async def _chat(
@@ -119,13 +167,25 @@ async def _chat(
                 "max_tokens": max_tokens,
                 "chat_template_kwargs": {"enable_thinking": enable_thinking},
             }
-            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                r.raise_for_status()
-                body = r.json()
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                    r.raise_for_status()
+                    body = r.json()
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
+            except ValueError as exc:
+                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
             latency_ms = int((time.perf_counter() - t0) * 1000)
             _last_latency_ms = latency_ms
-            content = body["choices"][0]["message"].get("content", "") or ""
+            try:
+                content = body["choices"][0]["message"].get("content", "") or ""
+            except (KeyError, IndexError, TypeError) as exc:
+                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
             return content.strip(), latency_ms
     finally:
         if not acquired:
@@ -136,7 +196,7 @@ async def _chat(
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
     """Universal VLM router: classify any campus photo into meal, lost_found, or complaint."""
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Classify this campus photo into EXACTLY one route:\n"
@@ -173,7 +233,7 @@ async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, An
 
 
 async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, Any], int]:
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         f"Estimate the queue/crowd size in this photo for '{venue}'. "
@@ -192,7 +252,7 @@ async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, A
 
 
 async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[str, Any], int]:
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Inspect this found campus item photo.\n"
@@ -223,7 +283,7 @@ async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[s
 async def analyze_complaint(image_bytes: bytes | None, note: str, building: str) -> tuple[dict[str, Any], int]:
     user_content: list[dict[str, Any]] = []
     if image_bytes:
-        resized = resize_image_bytes(image_bytes, max_side=768)
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
         user_content.append({"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}})
     user_content.append(
         {
@@ -373,13 +433,25 @@ async def _chat_raw(
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
-            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                r.raise_for_status()
-                body = r.json()
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                    r.raise_for_status()
+                    body = r.json()
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
+            except ValueError as exc:
+                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
             latency_ms = int((time.perf_counter() - t0) * 1000)
             _last_latency_ms = latency_ms
-            return body["choices"][0]["message"], latency_ms
+            try:
+                return body["choices"][0]["message"], latency_ms
+            except (KeyError, IndexError, TypeError) as exc:
+                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
     finally:
         if not acquired:
             _queue_waiters = max(0, _queue_waiters - 1)
@@ -411,22 +483,29 @@ async def _stream_chat(
                 "stream": True,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
-            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
-                    r.raise_for_status()
-                    async for line in r.aiter_lines():
-                        if not line or not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if data == "[DONE]":
-                            break
-                        try:
-                            chunk = json.loads(data)
-                            delta = chunk["choices"][0].get("delta", {}).get("content")
-                            if delta:
-                                yield delta
-                        except Exception:
-                            continue
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
+                        r.raise_for_status()
+                        async for line in r.aiter_lines():
+                            if not line or not line.startswith("data:"):
+                                continue
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data)
+                                delta = chunk["choices"][0].get("delta", {}).get("content")
+                                if delta:
+                                    yield delta
+                            except Exception:
+                                continue
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM stream timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM stream returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
             _last_latency_ms = int((time.perf_counter() - t0) * 1000)
     finally:
         if not acquired:
@@ -500,7 +579,7 @@ async def run_finals_single_shot(
 
     user_content: Any
     if image_bytes:
-        resized = resize_image_bytes(image_bytes, max_side=1024, quality=88)
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=1024, quality=88)
         user_content = [
             {"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}},
             {"type": "text", "text": "Extract all matching final exams from this screenshot as JSON."},

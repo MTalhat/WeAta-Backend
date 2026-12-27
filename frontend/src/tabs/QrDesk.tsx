@@ -17,7 +17,12 @@ function tokenKey(tableId: string) {
 
 export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMarkScanned, onBack }: Props) {
   const [scanOpen, setScanOpen] = useState(false)
+  const [scanPurpose, setScanPurpose] = useState<'claim' | 'reclaim'>('claim')
+  const [localQrCode, setLocalQrCode] = useState<string | null>(() => qrCode || new URLSearchParams(window.location.search).get('code'))
+  const [localScanned, setLocalScanned] = useState<boolean>(viaScan)
+  const invalidQrRef = useRef(false)
   const [table, setTable] = useState<any>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [pings, setPings] = useState<any[]>([])
   const [curriculum, setCurriculum] = useState<any>(null)
   const [duration, setDuration] = useState(25)
@@ -30,9 +35,29 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
   const [myToken, setMyToken] = useState<string | null>(() => localStorage.getItem(tokenKey(tableId)))
   const [activeUser, setUserState] = useState<string | null>(() => getActiveUser())
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<number | null>(null)
   const hiddenAtRef = useRef<number | null>(null)
   const chimedRef = useRef(false)
+  const pendingReclaimRef = useRef(false)
   const watcherId = getWatcherId()
+
+  useEffect(() => {
+    if (qrCode) {
+      invalidQrRef.current = false
+      setLocalQrCode(qrCode)
+      setLocalScanned(true)
+    }
+  }, [qrCode])
+
+  useEffect(() => {
+    if (viaScan) setLocalScanned(true)
+  }, [viaScan])
+
+  const getActiveQrCode = () => {
+    if (localQrCode) return localQrCode
+    if (invalidQrRef.current) return null
+    return qrCode || new URLSearchParams(window.location.search).get('code') || null
+  }
 
   useEffect(() => {
     const onChange = (e: any) => setUserState(e.detail)
@@ -56,41 +81,48 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
     const wid = getWatcherId()
     const savedToken = localStorage.getItem(tokenKey(tableId))
     const headers: Record<string, string> = savedToken ? { 'X-Session-Token': savedToken } : {}
-    const [data, curr] = await Promise.all([
-      apiJson(`/api/tables/${tableId}?watcher_id=${encodeURIComponent(wid)}`, { headers }),
-      apiJson('/api/curriculum').catch(() => null),
-    ])
-    setTable(data.table)
-    setPings(data.pings || [])
-    if (curr) {
-      setCurriculum(curr)
-      if (!data.table?.session && curr.current_courses?.length) {
-        setCourse((prev) => prev || curr.current_courses[0].name)
+    try {
+      const [data, curr] = await Promise.all([
+        apiJson(`/api/tables/${tableId}?watcher_id=${encodeURIComponent(wid)}`, { headers }),
+        apiJson('/api/curriculum').catch(() => null),
+      ])
+      setLoadError(null)
+      setTable(data.table)
+      setPings(data.pings || [])
+      if (curr) {
+        setCurriculum(curr)
+        if (!data.table?.session && curr.current_courses?.length) {
+          setCourse((prev) => prev || curr.current_courses[0].name)
+        }
       }
-    }
-    if (data.table?.session) {
-      const endMs = new Date(data.table.session.ends_at).getTime()
-      setSecondsLeft(Math.max(0, Math.round((endMs - Date.now()) / 1000)))
-      setDistractions(data.table.session.distraction_count || 0)
-      setAwaySeconds(data.table.session.away_seconds || 0)
-      setCollabEnabled(Boolean(data.table.session.collab_enabled))
-      setCollabNote(data.table.session.collab_note || '')
-      setCourse(data.table.session.course_tag || 'Veri Yapıları ve Algoritmalar')
-      // Server-verified ownership: clear stale token if another device reclaimed this desk!
-      if (!data.table.is_owner && savedToken) {
+      if (data.table?.session) {
+        const endMs = new Date(data.table.session.ends_at).getTime()
+        setSecondsLeft(Math.max(0, Math.round((endMs - Date.now()) / 1000)))
+        setDistractions(data.table.session.distraction_count || 0)
+        setAwaySeconds(data.table.session.away_seconds || 0)
+        setCollabEnabled(Boolean(data.table.session.collab_enabled))
+        setCollabNote(data.table.session.collab_note || '')
+        setCourse(data.table.session.course_tag || 'Veri Yapıları ve Algoritmalar')
+        // Server-verified ownership: clear stale token if another device reclaimed this desk!
+        if (!data.table.is_owner && savedToken) {
+          localStorage.removeItem(tokenKey(tableId))
+          setMyToken(null)
+        } else if (data.table.is_owner && savedToken) {
+          setMyToken(savedToken)
+        }
+      } else {
         localStorage.removeItem(tokenKey(tableId))
         setMyToken(null)
-      } else if (data.table.is_owner && savedToken) {
-        setMyToken(savedToken)
       }
-    } else {
-      localStorage.removeItem(tokenKey(tableId))
-      setMyToken(null)
+    } catch (e: any) {
+      setLoadError(e.message || 'Could not load desk.')
     }
   }
 
   useEffect(() => {
     setMyToken(localStorage.getItem(tokenKey(tableId)))
+    setLocalQrCode(qrCode || new URLSearchParams(window.location.search).get('code'))
+    setLocalScanned(viaScan)
     load()
     const poll = setInterval(load, 15000)
     return () => clearInterval(poll)
@@ -142,15 +174,30 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [table?.session?.status, tableId, myToken])
 
-  const startSession = async (reclaim = false) => {
+  const openScanner = (purpose: 'claim' | 'reclaim') => {
+    setError(null)
+    setErrorCode(null)
+    setScanPurpose(purpose)
+    pendingReclaimRef.current = purpose === 'reclaim'
+    setScanOpen(true)
+  }
+
+  const startSession = async (reclaim = false, overrideQrCode?: string | null) => {
+    const activeCode = (overrideQrCode ?? getActiveQrCode() ?? '').trim()
+    if (!activeCode) {
+      openScanner(reclaim ? 'reclaim' : 'claim')
+      return
+    }
     if (reclaim && !window.confirm(`Is ${table.id} actually empty? Reclaiming will end the current session.`)) {
       return
     }
     setError(null)
+    setErrorCode(null)
     chimedRef.current = false
     try {
       const endpoint = reclaim ? `/api/tables/${tableId}/reclaim` : `/api/tables/${tableId}/checkin`
       const payload: Record<string, any> = {
+        qr_code: activeCode,
         duration_min: duration,
         course_tag: course,
         owner_alias: getActiveUser() || null,
@@ -159,19 +206,43 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
       }
       if (reclaim) {
         payload.confirm = true
-      } else {
-        payload.qr_code = qrCode || new URLSearchParams(window.location.search).get('code') || ''
       }
-      const res = await apiJson(endpoint, {
+      const resp = await fetch(endpoint, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => resp.statusText)
+        let detail = text || `HTTP ${resp.status}`
+        try {
+          const parsed = JSON.parse(text)
+          if (typeof parsed?.detail === 'string') detail = parsed.detail
+        } catch {
+          // non-json error body
+        }
+        setErrorCode(resp.status)
+        if (resp.status === 403) {
+          invalidQrRef.current = true
+          setLocalQrCode(null)
+          setLocalScanned(false)
+          setError(`Invalid or missing desk QR (403): ${detail}`)
+        } else if (resp.status === 409) {
+          setError(`Desk already claimed (409): ${detail}`)
+          await load()
+        } else {
+          setError(detail)
+        }
+        return
+      }
+      const res = await resp.json()
       if (res.session_token) {
         localStorage.setItem(tokenKey(tableId), res.session_token)
         setMyToken(res.session_token)
       }
       await load()
     } catch (e: any) {
+      setErrorCode(null)
       setError(e.message || 'Could not start session')
     }
   }
@@ -227,9 +298,21 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
     }
   }
 
-  if (!table) return <div className="p-8 text-center text-slate-400">Loading desk…</div>
+  if (!table) {
+    return (
+      <div className="max-w-lg mx-auto p-8 text-center space-y-3">
+        <div className="text-slate-400">{loadError || 'Loading desk…'}</div>
+        {loadError && (
+          <button onClick={onBack} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 text-xs text-white">
+            <ArrowLeft className="w-4 h-4" /> Back to Seats
+          </button>
+        )}
+      </div>
+    )
+  }
 
   const isLib = table.zone === 'library'
+  const activeQrCode = getActiveQrCode()
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0')
   const ss = String(secondsLeft % 60).padStart(2, '0')
   const totalSec = (table.session?.duration_min || 25) * 60
@@ -259,7 +342,23 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
           </div>
         </div>
 
-        {error && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">{error}</div>}
+        {error && (
+          <div className={`text-xs rounded-xl px-3 py-2 flex items-center justify-between gap-2 border ${
+            errorCode === 409
+              ? 'text-amber-200 bg-amber-500/10 border-amber-500/30'
+              : 'text-rose-300 bg-rose-500/10 border-rose-500/30'
+          }`}>
+            <span>{error}</span>
+            {errorCode === 403 && (
+              <button
+                onClick={() => openScanner(table.session ? 'reclaim' : 'claim')}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-semibold"
+              >
+                Re-scan QR
+              </button>
+            )}
+          </div>
+        )}
 
         {!table.session ? (
           <div className="space-y-4">
@@ -334,12 +433,12 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
               </div>
             )}
 
-            {viaScan && (qrCode || new URLSearchParams(window.location.search).get('code')) ? (
+            {localScanned && activeQrCode ? (
               <button onClick={() => startSession(false)} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
                 <Play className="w-4 h-4" /> Start Pomodoro &amp; Lock Desk
               </button>
             ) : (
-              <button onClick={() => setScanOpen(true)} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
+              <button onClick={() => openScanner('claim')} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
                 <ScanLine className="w-4 h-4" /> Scan {table.id} QR to Claim
               </button>
             )}
@@ -389,7 +488,8 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
                   <button onClick={toggleWatch} className={`flex-1 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 ${table.is_watching ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200' : 'bg-emerald-500 text-slate-950'}`}>
                     {table.is_watching ? <><BellOff className="w-3.5 h-3.5" /> Watching ({table.watcher_count})</> : <><Bell className="w-3.5 h-3.5" /> Watch This Seat</>}
                   </button>
-                  <button onClick={() => startSession(true)} className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">
+                  <button onClick={() => startSession(true)} className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center gap-1.5">
+                    {!activeQrCode && <ScanLine className="w-3.5 h-3.5 text-amber-300" />}
                     Desk empty? Reclaim
                   </button>
                 </div>
@@ -439,11 +539,28 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
 
       <QrScannerModal
         open={scanOpen}
+        purpose={scanPurpose}
         expectedTableId={table.id}
-        onClose={() => setScanOpen(false)}
-        onScanned={(_tid, code) => {
+        onClose={() => {
+          pendingReclaimRef.current = false
           setScanOpen(false)
+        }}
+        onScanned={(_tid, code) => {
+          const shouldReclaim = pendingReclaimRef.current
+          pendingReclaimRef.current = false
+          setScanOpen(false)
+          if (!code) {
+            setErrorCode(403)
+            setError('Scanned QR is missing its desk verification code. Please scan the official WeAta sticker.')
+            return
+          }
+          invalidQrRef.current = false
+          setLocalQrCode(code)
+          setLocalScanned(true)
           onMarkScanned?.(code)
+          if (shouldReclaim) {
+            startSession(true, code)
+          }
         }}
       />
     </div>

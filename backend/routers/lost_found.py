@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -22,6 +23,7 @@ from helpers import (
     auto_match_sensitive,
     parse_iso,
     public_lf_item,
+    read_image_upload,
     sanitize_public_text,
     save_safe_image,
 )
@@ -38,11 +40,9 @@ router = APIRouter(tags=["Lost & Found (Privacy-Aware P2P)"])
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
 GEMINI_FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-flash-lite-latest",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.5-flash",
+    "gemini-2.5-flash",
 )
-GEMINI_TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "12"))
+GEMINI_TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "6"))
 
 # ---------------------------------------------------------------------------
 # Normalization Dictionaries (Turkish + English)
@@ -763,6 +763,11 @@ async def _call_gemini_json(
                 resp_parts = (candidates[0].get("content") or {}).get("parts") or []
                 text = "".join(p.get("text", "") for p in resp_parts if isinstance(p, dict)).strip()
                 return extract_json(text), latency_ms, model_name
+            except httpx.HTTPStatusError as exc:
+                last_err = exc
+                if exc.response.status_code in (400, 401, 403):
+                    break
+                continue
             except Exception as exc:
                 last_err = exc
                 continue
@@ -881,20 +886,27 @@ def _extract_from_text_fallback(text: str, category_hint: str | None = None) -> 
     }
 
 
+async def _validate_and_resize_image(raw_bytes: bytes, max_side: int = 768) -> bytes:
+    """Decode and resize an uploaded image off the event loop; return HTTP 400 if corrupt."""
+    try:
+        return await asyncio.to_thread(resize_image_bytes, raw_bytes, max_side=max_side)
+    except Exception as exc:
+        raise HTTPException(400, f"Invalid or corrupt image file: {exc}") from exc
+
+
 async def _analyze_found_image_structured(
     raw_bytes: bytes,
     hint: str = "",
     use_ai: bool = True,
+    jpeg_bytes: bytes | None = None,
 ) -> tuple[dict[str, Any], int, str]:
     """Extract both privacy-safe summary and structured attributes from a found item photo."""
     fallback = _extract_from_text_fallback(hint)
     if not use_ai:
         return fallback, 0, "manual"
 
-    try:
-        jpeg_bytes = resize_image_bytes(raw_bytes, max_side=768)
-    except Exception:
-        jpeg_bytes = raw_bytes
+    if jpeg_bytes is None:
+        jpeg_bytes = await _validate_and_resize_image(raw_bytes, max_side=768)
 
     system_prompt = (
         "You are a privacy-first campus Lost & Found vision extractor for the WeATA campus app. "
@@ -2558,10 +2570,11 @@ async def api_lf_extract_image(
     use_ai: bool = Form(True),
 ):
     """Preview AI attribute extraction from a photo without saving to disk or DB."""
-    raw = await image.read()
-    if not raw:
-        raise HTTPException(400, "Empty image upload.")
-    parsed, ms, provider = await _analyze_found_image_structured(raw, hint, use_ai=use_ai)
+    raw = await read_image_upload(image)
+    jpeg_bytes = await _validate_and_resize_image(raw, max_side=768)
+    parsed, ms, provider = await _analyze_found_image_structured(
+        raw, hint, use_ai=use_ai, jpeg_bytes=jpeg_bytes
+    )
     cat = _normalize_category(parsed.get("category"))
     is_sens = bool(parsed.get("is_sensitive") or cat in SENSITIVE_CATEGORIES)
     owner_name = (parsed.get("private_owner_name") or "").strip() or None if is_sens else None
@@ -2579,6 +2592,13 @@ async def api_lf_extract_image(
         last4,
     )
     attrs = _normalize_attributes(parsed.get("attributes"))
+    if is_sens:
+        attrs["distinctive_tags"] = [
+            t for t in attrs["distinctive_tags"]
+            if sanitize_public_text(t, owner_name, last4) == t
+        ]
+        if attrs.get("brand") and sanitize_public_text(attrs["brand"], owner_name, last4) != attrs["brand"]:
+            attrs["brand"] = None
     return {
         "category": cat,
         "category_label": CATEGORY_DISPLAY_TR.get(cat, cat),
@@ -2627,9 +2647,7 @@ async def api_lf_found(
     user_id: str | None = Form(default=None),
     use_ai: bool = Form(True),
 ):
-    raw = await image.read() if image is not None else b""
-    if image is not None and not raw:
-        raise HTTPException(400, "Empty image upload.")
+    raw = await read_image_upload(image) if image is not None else b""
     if not raw and not (category or hint or description):
         raise HTTPException(400, "Upload an image or provide item category/details.")
 
@@ -2650,7 +2668,10 @@ async def api_lf_found(
             raise HTTPException(400, f"Invalid attributes_json: {exc}") from exc
 
     if raw:
-        parsed, ms, provider = await _analyze_found_image_structured(raw, hint or description or "", use_ai=use_ai)
+        jpeg_bytes = await _validate_and_resize_image(raw, max_side=768)
+        parsed, ms, provider = await _analyze_found_image_structured(
+            raw, hint or description or "", use_ai=use_ai, jpeg_bytes=jpeg_bytes
+        )
     else:
         parsed = _extract_from_text_fallback(f"{hint} {description or ''}", category_hint=category)
         ms, provider = 0, "manual"
@@ -2677,7 +2698,13 @@ async def api_lf_found(
         pub_title = f"Sensitive {cat.replace('_', ' ').title()} (Redacted)"
 
     # Hard privacy firewall: NEVER save sensitive ID photo to disk
-    img_path = None if (is_sens or not raw) else save_safe_image(raw, "lf")
+    if is_sens or not raw:
+        img_path = None
+    else:
+        try:
+            img_path = await asyncio.to_thread(save_safe_image, raw, "lf")
+        except Exception as exc:
+            raise HTTPException(400, f"Invalid or corrupt image file: {exc}") from exc
 
     merged_attrs = _merge_attributes(parsed.get("attributes") or {}, user_attrs)
     if is_sens:
@@ -2805,14 +2832,14 @@ async def api_lf_lost(body: LostReportBody):
             found_rows = conn.execute("SELECT * FROM lost_found_items WHERE entry_type='found' AND is_sensitive=1 AND status='open'").fetchall()
             for fr in found_rows:
                 score = 0
-                if last4 and fr["private_id_last4"] and last4 == fr["private_id_last4"]:
+                stored_last4 = str(fr["private_id_last4"] or "").strip()
+                if last4 and len(last4) == 4 and stored_last4 and secrets.compare_digest(last4, stored_last4):
                     score += 65
                 if owner_name and fr["private_owner_name"]:
-                    a, b = owner_name.lower(), fr["private_owner_name"].lower()
-                    if a == b:
+                    a = re.sub(r"\s+", " ", _fold_tr(owner_name)).strip()
+                    b = re.sub(r"\s+", " ", _fold_tr(fr["private_owner_name"])).strip()
+                    if a and b and a == b:
                         score += 35
-                    elif any(p in b for p in a.split() if len(p) >= 3):
-                        score += 20
                 if score >= 35:
                     code = f"ID-{secrets.randbelow(9000) + 1000}"
                     conn.execute(
@@ -3265,7 +3292,7 @@ def api_seed_demo_items():
 
 @router.post("/api/lost-found/check-match")
 def api_lf_check_match(body: CheckMatchBody):
-    q_name = body.owner_name.strip().lower()
+    q_name = re.sub(r"\s+", " ", _fold_tr(body.owner_name)).strip()
     q_last4 = re.sub(r"\D", "", body.id_last4 or "")[-4:]
     if not q_name and not q_last4:
         raise HTTPException(400, "Enter your name or last 4 digits of the ID.")
@@ -3275,15 +3302,14 @@ def api_lf_check_match(body: CheckMatchBody):
         matches = []
         for fr in found_rows:
             score = 0
-            if q_last4 and fr["private_id_last4"] and q_last4 == fr["private_id_last4"]:
+            stored_last4 = str(fr["private_id_last4"] or "").strip()
+            if q_last4 and len(q_last4) == 4 and stored_last4 and secrets.compare_digest(q_last4, stored_last4):
                 score += 65
             if q_name and fr["private_owner_name"]:
-                stored = fr["private_owner_name"].strip().lower()
-                if q_name == stored:
+                stored = re.sub(r"\s+", " ", _fold_tr(fr["private_owner_name"])).strip()
+                if stored and q_name == stored:
                     score += 35
-                elif q_name in stored or any(p in stored for p in q_name.split() if len(p) >= 3):
-                    score += 20
-            if score >= 20:
+            if score >= 35:
                 code = f"ID-{secrets.randbelow(9000) + 1000}"
                 cur = conn.execute(
                     """

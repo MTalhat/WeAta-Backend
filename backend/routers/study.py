@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from db import FACULTIES, dict_row, dict_rows, get_conn, iso_now, utc_now
 from helpers import compute_study_summary, fetch_curriculum
-from llm import generate_study_plan, run_finals_single_shot, stream_study_plan
+from llm import LLMUnavailableError, generate_study_plan, run_finals_single_shot, stream_study_plan
 
 router = APIRouter(tags=["Study Assistant & Curriculum"])
 
@@ -500,8 +500,11 @@ async def api_study_plan_stream(body: StudyPlanBody):
     )
 
     async def gen():
-        async for tok in stream_study_plan(body.question, ctx):
-            yield f"data: {json.dumps({'token': tok}, ensure_ascii=False)}\n\n"
+        try:
+            async for tok in stream_study_plan(body.question, ctx):
+                yield f"data: {json.dumps({'token': tok}, ensure_ascii=False)}\n\n"
+        except LLMUnavailableError as exc:
+            yield f"data: {json.dumps({'error': str(exc)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream")

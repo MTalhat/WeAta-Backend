@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from db import dict_rows, get_conn
 from helpers import fetch_tables_with_state, public_lf_item
-from llm import answer_rag, stream_rag
+from llm import LLMUnavailableError, answer_rag, stream_rag
 
 router = APIRouter(tags=["RAG (Ask Campus)"])
 
@@ -98,8 +98,11 @@ async def api_rag_ask_stream(body: RagAskBody):
 
     async def gen():
         yield f"data: {json.dumps({'sources': sources}, ensure_ascii=False)}\n\n"
-        async for tok in stream_rag(q, context):
-            yield f"data: {json.dumps({'token': tok}, ensure_ascii=False)}\n\n"
+        try:
+            async for tok in stream_rag(q, context):
+                yield f"data: {json.dumps({'token': tok}, ensure_ascii=False)}\n\n"
+        except LLMUnavailableError as exc:
+            yield f"data: {json.dumps({'error': str(exc)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream")

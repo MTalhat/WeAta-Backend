@@ -16,6 +16,7 @@ export default function LibraryTab({ onOpenDesk }: Props) {
   const [liveToast, setLiveToast] = useState<string | null>(null)
   const [activeUser, setUserState] = useState<string | null>(() => getActiveUser())
   const [qrTable, setQrTable] = useState<any>(null)
+  const [qrUrl, setQrUrl] = useState<string | null>(null)
   const [scanOpen, setScanOpen] = useState(false)
   const [scanExpectedId, setScanExpectedId] = useState<string | null>(null)
   const [pingTarget, setPingTarget] = useState<any>(null)
@@ -76,6 +77,23 @@ export default function LibraryTab({ onOpenDesk }: Props) {
     const iv = setInterval(load, 25000) // light fallback poll only
     return () => clearInterval(iv)
   }, [activeUser])
+
+  useEffect(() => {
+    if (!qrTable) {
+      setQrUrl(null)
+      return
+    }
+    let cancelled = false
+    setQrUrl(null)
+    apiJson(`/api/qr/${encodeURIComponent(qrTable.id)}/info`)
+      .then((info) => {
+        if (!cancelled && info?.url) setQrUrl(info.url)
+      })
+      .catch(() => {
+        if (!cancelled) setQrUrl(null)
+      })
+    return () => { cancelled = true }
+  }, [qrTable?.id])
 
   const toggleWatch = async (table: any) => {
     if (table.is_watching) {
@@ -343,6 +361,11 @@ export default function LibraryTab({ onOpenDesk }: Props) {
                 Zone tag: <strong className={qrTable.zone === 'library' ? 'text-indigo-300' : 'text-cyan-300'}>{qrTable.zone.toUpperCase()}</strong> — {qrTable.zone === 'library' ? 'Pomodoro only' : 'Optional collab enabled'}
               </p>
             </div>
+            {qrUrl && (
+              <div className="font-mono text-[10px] text-slate-300 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-2 break-all select-all">
+                {qrUrl}
+              </div>
+            )}
             <p className="text-[11px] text-slate-400">Scan this sticker with your phone camera or the Scan Table QR button to claim.</p>
           </div>
         </div>

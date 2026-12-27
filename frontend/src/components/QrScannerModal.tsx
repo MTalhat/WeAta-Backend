@@ -8,6 +8,7 @@ interface Props {
   onClose: () => void
   onScanned: (tableId: string, qrCode?: string | null) => void
   expectedTableId?: string | null
+  purpose?: 'claim' | 'reclaim'
 }
 
 function extractTablePayload(decoded: string): { tableId: string; code: string | null } | null {
@@ -38,10 +39,23 @@ async function fileToCanvas(file: File, maxSide: number): Promise<HTMLCanvasElem
   let srcW = 0
   let srcH = 0
   if ('createImageBitmap' in window) {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' } as any)
-    imgSource = bmp
-    srcW = bmp.width
-    srcH = bmp.height
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' } as any)
+      imgSource = bmp
+      srcW = bmp.width
+      srcH = bmp.height
+    } catch {
+      const img = new Image()
+      const url = URL.createObjectURL(file)
+      await new Promise<void>((res, rej) => {
+        img.onload = () => { URL.revokeObjectURL(url); res() }
+        img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Image decode failed')) }
+        img.src = url
+      })
+      imgSource = img
+      srcW = img.width
+      srcH = img.height
+    }
   } else {
     const img = new Image()
     const url = URL.createObjectURL(file)
@@ -120,7 +134,7 @@ async function decodeQrFileRobust(file: File, fallbackScan: (f: File) => Promise
   return fallbackScan(resized)
 }
 
-export default function QrScannerModal({ open, onClose, onScanned, expectedTableId }: Props) {
+export default function QrScannerModal({ open, onClose, onScanned, expectedTableId, purpose = 'claim' }: Props) {
   const scannerRef = useRef<Html5Qrcode | null>(null)
   const regionId = 'weata-qr-reader'
   const [status, setStatus] = useState<'idle' | 'camera' | 'decoding' | 'error'>('idle')
@@ -146,13 +160,21 @@ export default function QrScannerModal({ open, onClose, onScanned, expectedTable
   const handleDecoded = async (text: string) => {
     const parsed = extractTablePayload(text)
     if (!parsed) {
+      await stopCamera()
       setStatus('error')
       setErrMsg(`Not a valid WeAta table QR: ${text.slice(0, 60)}`)
       return
     }
     if (expectedTableId && parsed.tableId !== expectedTableId.toUpperCase()) {
+      await stopCamera()
       setStatus('error')
       setErrMsg(`Scanned ${parsed.tableId}, expected ${expectedTableId.toUpperCase()}.`)
+      return
+    }
+    if (!parsed.code) {
+      await stopCamera()
+      setStatus('error')
+      setErrMsg(`QR for ${parsed.tableId} is missing its desk verification code. Scan the official WeAta sticker.`)
       return
     }
     await stopCamera()
@@ -229,9 +251,15 @@ export default function QrScannerModal({ open, onClose, onScanned, expectedTable
             <QrCode className="w-5 h-5 text-emerald-400" />
             <div>
               <h2 className="text-base font-bold text-white">
-                {expectedTableId ? `Scan ${expectedTableId} QR` : 'Scan Table QR'}
+                {expectedTableId
+                  ? `Scan ${expectedTableId} QR${purpose === 'reclaim' ? ' to Reclaim' : ''}`
+                  : 'Scan Table QR'}
               </h2>
-              <p className="text-[11px] text-slate-400">You must scan the physical desk QR to claim it.</p>
+              <p className="text-[11px] text-slate-400">
+                {purpose === 'reclaim'
+                  ? 'Confirm you are physically at this empty desk by scanning its QR sticker.'
+                  : 'You must scan the physical desk QR to claim it.'}
+              </p>
             </div>
           </div>
           <button
