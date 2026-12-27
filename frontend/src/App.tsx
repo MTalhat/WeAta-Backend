@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import {
   AlertTriangle,
+  Bot,
   BookOpen,
   Camera,
   GraduationCap,
@@ -18,8 +19,9 @@ import RagTab from './tabs/RagTab'
 import LostFoundTab from './tabs/LostFoundTab'
 import ComplaintsTab from './tabs/ComplaintsTab'
 import StudyTab from './tabs/StudyTab'
+import AgentTab from './tabs/AgentTab'
 
-type TabId = 'home' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
+type TabId = 'home' | 'agent' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
 
 export default function App() {
   const [tab, setTab] = useState<TabId>('home')
@@ -66,6 +68,15 @@ export default function App() {
   }
 
   const tiles = [
+    {
+      id: 'agent' as TabId,
+      title: 'Campus Agent',
+      desc: 'Documents, courses, study plans & messages done for you',
+      icon: Bot,
+      accent: 'from-teal-500/25 to-cyan-500/10 border-teal-500/30',
+      iconColor: 'text-teal-300',
+      badge: 'You approve the last step',
+    },
     {
       id: 'library' as TabId,
       title: 'Library & Seats',
@@ -124,6 +135,7 @@ export default function App() {
 
   const navItems: { id: TabId; label: string; icon: any }[] = [
     { id: 'home', label: 'Board', icon: Home },
+    { id: 'agent', label: 'Agent', icon: Bot },
     { id: 'library', label: 'Library', icon: BookOpen },
     { id: 'meal', label: 'Meal', icon: Utensils },
     { id: 'rag', label: 'RAG', icon: Sparkles },
@@ -233,6 +245,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={openDesk} />)}
+        {tab === 'agent' && <AgentTab />}
         {tab === 'meal' && <MealTab />}
         {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}
@@ -242,7 +255,7 @@ export default function App() {
 
       {/* Mobile Bottom Nav */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-[#090d16]/95 backdrop-blur-xl px-1 py-1.5">
-        <div className="grid grid-cols-7 gap-0.5">
+        <div className="grid grid-cols-8 gap-0.5">
           {navItems.map((n) => {
             const Icon = n.icon
             const active = tab === n.id

@@ -12,6 +12,7 @@ backend/
 ├── llm.py               # Shared Qwen4-35B-A3B client + -np 1 asyncio lock
 ├── helpers.py           # Shared sanitization, session & summary helpers
 ├── planning.py          # Pure planning maths used by routers/agent.py
+├── agent_records.py     # Sample student records and documents used by routers/agent.py
 ├── tests/               # python -m unittest discover -s tests
 ├── requirements.txt     # Python dependencies
 ├── .env.example         # LLM_BASE_URL / LLM_MODEL config template
@@ -23,7 +24,7 @@ backend/
     ├── complaints.py    # /api/complaints/* (dedup + Dean/Ops briefing)
     ├── study.py         # /api/study/*, /api/curriculum/* (4-year classes)
     ├── rag.py           # /api/rag/* (privacy-safe live RAG)
-    └── agent.py         # /api/agent/* (course plan, study schedule, message drafts, tool chat)
+    └── agent.py         # /api/agent/* (does student errands, asks before finishing each one)
 ```
 
 ## Fresh Clone Setup

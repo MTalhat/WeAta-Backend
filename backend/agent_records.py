@@ -1,0 +1,143 @@
+"""Student records behind the campus agent: timetable, grades, attendance and documents.
+
+All seeded records are invented sample data. Tables are prefixed with agent_ and owned by
+the agent module, so db.py stays untouched.
+"""
+from __future__ import annotations
+
+import secrets
+import sqlite3
+from html import escape
+from typing import Any
+
+from db import dict_rows, get_conn, iso_now, utc_now
+from helpers import fetch_curriculum
+
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
+POINTS = {"AA": 4.0, "BA": 3.5, "BB": 3.0, "CB": 2.5, "CC": 2.0, "DC": 1.5, "DD": 1.0, "FF": 0.0}
+# Sample grading rule: 40% midterm, 60% final, 50 to pass and at least 45 in the final.
+MIDTERM, FINAL, PASS_MARK, MIN_FINAL = 40, 60, 50, 45
+
+_TIMETABLE = {
+    "MATH101": (0, 9), "PHYS101": (1, 9), "CS101": (2, 9), "MATH102": (0, 9), "PHYS102": (1, 9), "CS102": (2, 9),
+    "CS201": (0, 13), "MATH201": (1, 13), "EE201": (2, 13), "STAT201": (3, 13), "CS202": (0, 13), "CS204": (1, 9), "CS206": (3, 13),
+    "CS301": (0, 9), "CS303": (1, 9), "CS305": (3, 9), "CS302": (0, 13), "CS304": (2, 13), "CS306": (4, 9),
+    "CS401": (0, 13), "CS403": (2, 13), "CS491": (4, 13), "CS402": (1, 13), "CS492": (4, 13),
+}
+_RESULTS = {"MATH101": "BB", "PHYS101": "CC", "CS101": "AA", "MATH102": "CB", "PHYS102": "FF", "CS102": "BA"}
+_CURRENT = {"CS201": (62, 6, 12), "MATH201": (78, 3, 12), "EE201": (48, 11, 12), "STAT201": (41, 9, 12)}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_timetable (code TEXT PRIMARY KEY, day TEXT NOT NULL, starts TEXT NOT NULL, ends TEXT NOT NULL, room TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_results (code TEXT PRIMARY KEY, grade TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_progress (code TEXT PRIMARY KEY, midterm INTEGER NOT NULL, absent_hours INTEGER NOT NULL, absence_limit INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_registration (code TEXT PRIMARY KEY, semester INTEGER NOT NULL, registered_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    final_id INTEGER NOT NULL REFERENCES finals(id) ON DELETE CASCADE,
+    course TEXT NOT NULL, topic TEXT NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, approved_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_documents (token TEXT PRIMARY KEY, title TEXT NOT NULL, html TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_actions (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, details TEXT NOT NULL, payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'cancelled')),
+    result TEXT, created_at TEXT NOT NULL
+);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    conn = get_conn()
+    conn.executescript(SCHEMA)
+    if not conn.execute("SELECT 1 FROM agent_timetable LIMIT 1").fetchone():
+        conn.executemany("INSERT OR IGNORE INTO agent_timetable VALUES (?,?,?,?,?)", [(c, DAYS[d], f"{h:02d}:00", f"{h + 3:02d}:00", f"Room {101 + i}") for i, (c, (d, h)) in enumerate(_TIMETABLE.items())])
+        conn.executemany("INSERT OR IGNORE INTO agent_results VALUES (?,?)", _RESULTS.items())
+        conn.executemany("INSERT OR IGNORE INTO agent_progress VALUES (?,?,?,?)", [(c, *v) for c, v in _CURRENT.items()])
+        conn.commit()
+    return conn
+
+
+def table(title: str, columns: list[str], rows: list[list[Any]], note: str = "", **extra: Any) -> dict[str, Any]:
+    """Shared result shape: the UI can draw it and the model can read it."""
+    return {"title": title, "columns": columns, "rows": rows, "note": note, **extra}
+
+
+def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
+    q = " ".join(text.casefold().split())
+    exact = [c for c in courses if q in (c["code"].casefold(), c["name"].casefold(), f"{c['code']} {c['name']}".casefold())]
+    found = exact or [c for c in courses if q and q in c["name"].casefold()]
+    if len({c["code"] for c in found}) == 1:
+        return found[0]
+    names = ", ".join(f"{c['code']} {c['name']}" for c in (found or courses)) or "none"
+    raise ValueError(f"{'Several courses match' if found else 'No course matches'} '{text}'. Options: {names}")
+
+
+def results(conn) -> list[dict[str, Any]]:
+    grades = {r["code"]: r["grade"] for r in conn.execute("SELECT * FROM agent_results")}
+    seen: dict[str, dict[str, Any]] = {}
+    for c in fetch_curriculum(conn)["courses"]:
+        if c["code"] in grades:
+            seen.setdefault(c["code"], {**c, "grade": grades[c["code"]]})
+    return list(seen.values())
+
+
+def gpa(rows: list[dict[str, Any]]) -> float | None:
+    credits = sum(r["credits"] for r in rows)
+    return round(sum(POINTS[r["grade"]] * r["credits"] for r in rows) / credits + 1e-9, 2) if credits else None
+
+
+def current_courses(conn) -> list[dict[str, Any]]:
+    progress = {r["code"]: r for r in dict_rows(conn.execute("SELECT * FROM agent_progress").fetchall())}
+    return [{**c, **progress[c["code"]]} for c in fetch_curriculum(conn)["current_courses"] if c["code"] in progress]
+
+
+# --- Documents -----------------------------------------------------------------------
+
+_TEXT = {
+    "en": {
+        "student_certificate": "Student Certificate", "transcript": "Transcript", "course_result": "Course Result",
+        "body": "{name} is enrolled in the {major} programme, year {year}, semester {semester}.",
+        "cols": ["Semester", "Code", "Course", "Credits", "Grade"], "gpa": "GPA", "date": "Date",
+        "sample": "SAMPLE from the WeAta demo. Not an official document.",
+    },
+    "tr": {
+        "student_certificate": "Öğrenci Belgesi", "transcript": "Transkript", "course_result": "Ders Sonuç Belgesi",
+        "body": "{name}, {major} programında {year}. sınıf, {semester}. yarıyıl öğrencisidir.",
+        "cols": ["Yarıyıl", "Kod", "Ders", "Kredi", "Not"], "gpa": "AGNO", "date": "Tarih",
+        "sample": "ÖRNEKTİR. WeAta demosunda üretildi, resmî belge değildir.",
+    },
+}
+
+
+def document_rows(conn, kind: str, course: str | None) -> list[dict[str, Any]]:
+    if kind == "student_certificate":
+        return []
+    rows = results(conn)
+    if kind == "course_result":
+        if not course:
+            raise ValueError("Which course should the document cover?")
+        rows = [find_course(rows, course)]
+    if not rows:
+        raise ValueError("There is no completed course to list yet.")
+    return rows
+
+
+def issue_document(conn, kind: str, language: str, course: str | None) -> dict[str, Any]:
+    t, rows, profile = _TEXT[language], document_rows(conn, kind, course), fetch_curriculum(conn)["profile"]
+    text = t["body"].format(name=profile["student_name"], major=profile["major"], year=profile["current_year"], semester=profile["current_semester"])
+    listing = ""
+    if rows:
+        head = "".join(f"<th>{escape(c)}</th>" for c in t["cols"])
+        body = "".join(f"<tr>{''.join(f'<td>{escape(str(v))}</td>' for v in (r['semester'], r['code'], r['name'], r['credits'], r['grade']))}</tr>" for r in rows)
+        listing = f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>" + (f"<p><b>{t['gpa']}: {gpa(rows):.2f}</b></p>" if kind == "transcript" else "")
+    title = t[kind] + (f": {rows[0]['code']}" if kind == "course_result" else "")
+    html = (
+        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'
+        "<style>body{max-width:760px;margin:40px auto;padding:0 24px;font:16px/1.6 system-ui,sans-serif;color:#17202a;background:#fff}h1{margin:0 0 24px}table{width:100%;border-collapse:collapse;margin:24px 0}"
+        "th,td{padding:8px;text-align:left;border-bottom:1px solid #ccd3da}.sample{padding:10px 14px;margin-bottom:32px;border:2px solid #a33;color:#a33;font-weight:700}</style></head>"
+        f'<body><p class="sample">{escape(t["sample"])}</p><h1>{escape(title)}</h1><p>{escape(text)}</p>{listing}<p>{t["date"]}: {utc_now().date().isoformat()}</p></body></html>'
+    )
+    token = secrets.token_urlsafe(24)
+    conn.execute("INSERT INTO agent_documents VALUES (?,?,?,?)", (token, title, html, iso_now()))
+    return {"message": f"{title} is ready.", "url": f"/api/agent/documents/{token}"}

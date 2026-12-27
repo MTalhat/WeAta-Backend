@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from itertools import combinations
 from pathlib import Path
@@ -25,6 +26,7 @@ db.DB_PATH = Path(_tmp.name) / "test.db"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+import agent_records as records  # noqa: E402
 from main import app  # noqa: E402
 from planning import best_course_plan, build_study_schedule, slots_overlap  # noqa: E402
 from routers import agent  # noqa: E402
@@ -103,96 +105,186 @@ class ApiTest(unittest.TestCase):
         _tmp.cleanup()
 
     def setUp(self):
-        conn = agent._connect()
-        for t in ("agent_retakes", "agent_course_plan", "agent_study_sessions", "agent_drafts"):
+        conn = records.connect()
+        for t in ("agent_registration", "agent_sessions", "agent_messages", "agent_documents", "agent_actions"):
             conn.execute(f"DELETE FROM {t}")
         conn.commit()
         conn.close()
+
+    def run_tool(self, tool, **args):
+        return self.api.post("/api/agent/run", json={"tool": tool, "args": args}).json()
+
+    def prepare(self, tool, **args):
+        result = self.run_tool(tool, **args)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["action"]["status"], "pending")
+        return result["action"]
+
+    def decide(self, action, what="approve"):
+        return self.api.post(f"/api/agent/actions/{action['id']}/{what}")
+
+    def count(self, table):
+        conn = records.connect()
+        try:
+            return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        finally:
+            conn.close()
 
     def chat(self, *steps, message="hi"):
         model = ScriptedModel(*steps)
         with patch.object(agent, "_complete", model):
             return self.api.post("/api/agent/chat", json={"message": message}), model
 
-    def test_course_plan_puts_the_retake_first_and_explains_the_rest(self):
-        self.assertEqual(self.api.put("/api/agent/retakes", json={"codes": ["phys102", "MATH101"]}).status_code, 200)
-        plan = self.api.post("/api/agent/course-plan", json={}).json()
-        self.assertIn("PHYS102", [c["code"] for c in plan["courses"]])
-        reasons = {x["code"]: x["reason"] for x in plan["left_out"]}
-        self.assertEqual(reasons, {"MATH101": "offered in Fall", "CS204": "overlaps PHYS102"})
-        self.assertFalse(plan["applied"])
-        monday_free = self.api.post("/api/agent/course-plan", json={"free_day": "Monday"}).json()
-        self.assertNotIn("Monday", [c["day"] for c in monday_free["courses"]])
-        self.assertEqual(self.api.post("/api/agent/course-plan", json={"free_day": "Someday"}).status_code, 422)
+    MESSAGE = {"recipient": "Academic advisor", "subject": "Course selection", "body": "Dear Professor, may I visit you this week?"}
 
-    def test_apply_checks_the_rules_again(self):
-        self.api.put("/api/agent/retakes", json={"codes": ["PHYS102"]})
-        apply = lambda codes, **kw: self.api.post("/api/agent/course-plan/apply", json={"codes": codes, **kw})  # noqa: E731
-        self.assertIn("overlaps", apply(["PHYS102", "CS204"]).json()["detail"])
-        self.assertIn("exceed", apply(["CS202", "CS206"], max_credits=5).json()["detail"])
-        self.assertIn("Not available", apply(["CS401"]).json()["detail"])
-        self.assertEqual(apply(["cs202", "CS202", "CS206"]).json()["total_credits"], 7)
+    # --- looking things up ---
 
-    def test_schedule_keeps_finished_sessions_when_rebuilt(self):
-        first = self.api.post("/api/agent/study-schedule", json={"daily_minutes": 100}).json()
-        done = first["today"][0]
-        self.assertTrue(self.api.patch(f"/api/agent/study-schedule/{done['id']}").json()["today"][0]["done"])
-        again = self.api.post("/api/agent/study-schedule", json={"daily_minutes": 50}).json()
-        kept = [s for s in again["sessions"] if s["done"]]
-        self.assertEqual([(s["id"], s["minutes"]) for s in kept], [(done["id"], done["minutes"])])
-        self.assertEqual(self.api.patch("/api/agent/study-schedule/999999").status_code, 422)
+    def test_lookups_answer_at_once(self):
+        week = self.run_tool("my_timetable")
+        self.assertEqual([r[0] for r in week["rows"]], ["Monday", "Tuesday", "Wednesday", "Thursday"])
+        self.assertEqual(self.run_tool("my_timetable", day="Friday")["note"], "No classes.")
+        self.assertEqual(len(self.run_tool("my_grades", course="data structures")["rows"]), 1)
+        self.assertIn("EE201, STAT201", self.run_tool("my_attendance")["note"])
+        self.assertTrue(self.run_tool("exam_calendar")["rows"])
+        self.assertEqual(self.count("agent_actions"), 0)
 
-    def test_bad_exam_date_is_reported_and_deleting_a_final_removes_its_sessions(self):
-        good = self.api.post("/api/study/finals", json={"course": "Temp", "exam_date": (db.utc_now().date() + timedelta(days=9)).isoformat()}).json()["final"]["id"]
-        bad = self.api.post("/api/study/finals", json={"course": "Odd", "exam_date": "next week"}).json()["final"]["id"]
-        plan = self.api.post("/api/agent/study-schedule", json={}).json()
-        self.assertEqual(plan["skipped"], [{"course": "Odd", "reason": "exam date is not YYYY-MM-DD"}])
-        self.assertIn(good, [s["final_id"] for s in plan["sessions"]])
-        for i in (good, bad):
-            self.api.delete(f"/api/study/finals/{i}")
-        self.assertNotIn(good, [s["final_id"] for s in self.api.get("/api/agent/study-schedule").json()["sessions"]])
+    def test_transcript_and_gpa(self):
+        everything = self.run_tool("my_transcript")
+        # 3.0*4 + 2.0*4 + 4.0*4 + 2.5*4 + 0*4 + 3.5*3 = 56.5 over 23 credits
+        self.assertEqual(everything["note"], "GPA 2.46. To retake: PHYS102.")
+        self.assertEqual(self.run_tool("my_transcript", course="CS101")["rows"], [[1, "CS101 Intro to Programming", 4, "AA"]])
 
-    def test_draft_life_cycle(self):
-        text = {"recipient": "Academic advisor", "subject": "Course selection", "body": "Dear Professor, may I visit you this week?"}
-        self.assertIn("[Your Name]", self.api.post("/api/agent/drafts", json={**text, "body": "Regards, [Your Name] and thanks"}).json()["detail"])
-        draft = self.api.post("/api/agent/drafts", json=text).json()
-        self.assertEqual(draft["status"], "draft")
-        url = f"/api/agent/drafts/{draft['id']}"
-        self.api.put(url, json={**text, "body": "Dear Professor, may I visit you on Friday?"})
-        sent = self.api.post(f"{url}/approve").json()
-        self.assertEqual((sent["status"], sent["delivered"]), ("approved", False))
-        self.assertIn("Friday", sent["body"])
-        self.assertEqual(self.api.put(url, json=text).status_code, 422)
-        self.assertEqual(self.api.delete(url).status_code, 200)
-        self.assertEqual(self.api.delete(url).status_code, 404)
+    def test_final_needed(self):
+        need = lambda **a: self.run_tool("final_needed", **a)["rows"][0][2]  # noqa: E731
+        self.assertEqual(need(course="CS201"), 45)  # 42 by the maths, but 45 is the minimum
+        self.assertEqual(need(course="STAT201", target=70), 90)
+        self.assertEqual(need(course="STAT201", target=95), "not reachable")
 
-    def test_model_has_no_tool_that_approves_or_applies(self):
-        self.assertFalse([n for n in agent.TOOLS if any(w in n for w in ("approve", "apply", "send", "enrol", "delete"))])
-        reply, _ = self.chat(call("approve_draft", draft_id=1), {"content": "I cannot send it."})
-        self.assertEqual(reply.json()["actions"][0]["result"], {"ok": False, "error": "Unknown tool: approve_draft"})
+    def test_unclear_course_is_not_guessed(self):
+        self.assertIn("Several courses match", self.run_tool("my_transcript", course="Calc")["error"])
+        self.assertIn("No course matches", self.run_tool("my_grades", course="Chemistry")["error"])
 
-    def test_chat_runs_tools_and_reports_what_happened(self):
-        reply, model = self.chat(call("create_study_schedule", daily_minutes=100), {"content": "Your schedule is ready."})
-        body = reply.json()
-        self.assertEqual((body["reply"], body["actions"][0]["ok"]), ("Your schedule is ready.", True))
-        self.assertNotIn("sessions", body["actions"][0]["result"])
-        self.assertTrue(self.api.get("/api/agent/study-schedule").json()["sessions"])
-        self.assertEqual(model.seen[1][0][-1]["role"], "tool")
+    # --- approval ---
+
+    def test_nothing_is_finished_before_approval(self):
+        self.prepare("prepare_registration")
+        self.prepare("prepare_study_schedule")
+        self.prepare("prepare_document", kind="student_certificate")
+        self.prepare("prepare_message", **self.MESSAGE)
+        for table in ("agent_registration", "agent_sessions", "agent_documents", "agent_messages"):
+            self.assertEqual(self.count(table), 0, table)
+
+    def test_cancelled_action_cannot_be_approved(self):
+        action = self.prepare("prepare_message", **self.MESSAGE)
+        self.assertEqual(self.decide(action, "cancel").json()["status"], "cancelled")
+        self.assertEqual(self.decide(action).status_code, 409)
+        self.assertEqual(self.count("agent_messages"), 0)
+        self.assertEqual(self.api.post("/api/agent/actions/nope/approve").status_code, 404)
+
+    def test_double_click_runs_once(self):
+        action = self.prepare("prepare_message", **self.MESSAGE)
+        with ThreadPoolExecutor(6) as pool:
+            codes = sorted(r.status_code for r in pool.map(lambda _: self.decide(action), range(6)))
+        self.assertEqual(codes, [200] + [409] * 5)
+        self.assertEqual(self.count("agent_messages"), 1)
+
+    def test_registration_puts_the_retake_first(self):
+        action = self.prepare("prepare_registration")
+        self.assertTrue(any("PHYS102" in c and "(retake)" in c for c in action["details"]["Courses"]))
+        self.assertEqual(action["details"]["Left out"], ["CS204: overlaps PHYS102"])
+        self.assertIn("PHYS102", self.decide(action).json()["result"]["message"])
+        self.assertEqual(self.count("agent_registration"), 3)
+
+    def test_new_registration_replaces_the_waiting_one(self):
+        old = self.prepare("prepare_registration")
+        new = self.prepare("prepare_registration", free_day="Monday")
+        self.assertFalse(any("Monday" in c for c in new["details"]["Courses"]))
+        self.assertEqual(self.decide(old).status_code, 409)
+        self.assertEqual(self.decide(new).status_code, 200)
+
+    def test_rules_are_checked_again_on_approval(self):
+        action = self.prepare("prepare_study_schedule", course="Calc II")
+        conn = records.connect()
+        saved = [tuple(r) for r in conn.execute("SELECT * FROM finals")]
+        conn.execute("DELETE FROM finals")
+        conn.commit()
+        try:
+            self.assertEqual(self.decide(action).status_code, 422)
+            self.assertEqual(self.api.get("/api/agent/actions").json()["actions"][0]["status"], "pending")
+        finally:
+            conn.executemany(f"INSERT INTO finals VALUES ({','.join('?' * len(saved[0]))})", saved)
+            conn.commit()
+            conn.close()
+
+    # --- errands ---
+
+    def test_study_schedule_has_topics_and_keeps_finished_sessions(self):
+        self.decide(self.prepare("prepare_study_schedule", daily_minutes=100))
+        today = self.run_tool("study_progress")["rows"]
+        self.assertEqual(sum(r[3] for r in today), 100)
+        self.assertNotIn("Course notes", [r[2] for r in today])
+        self.assertEqual(self.run_tool("set_session_done", session_id=today[0][0])["rows"][0][4], "yes")
+        self.decide(self.prepare("prepare_study_schedule", daily_minutes=50))
+        self.assertIn([*today[0][:4], "yes"], self.run_tool("study_progress")["rows"])
+        self.assertFalse(self.run_tool("set_session_done", session_id=999999)["ok"])
+
+    def test_documents_are_marked_as_samples_and_escaped(self):
+        self.api.put("/api/curriculum/profile", json={"student_name": "<script>x</script>", "current_year": 2, "current_semester": 3})
+        try:
+            for kind, extra, expected in (("student_certificate", {}, "Öğrenci Belgesi"), ("transcript", {"language": "en"}, "GPA: 2.46"), ("course_result", {"course": "CS101"}, "Intro to Programming")):
+                page = self.api.get(self.decide(self.prepare("prepare_document", kind=kind, **extra)).json()["result"]["url"])
+                self.assertIn(expected, page.text)
+                self.assertRegex(page.text, "ÖRNEKTİR|SAMPLE")
+                self.assertNotIn("<script>", page.text)
+        finally:
+            self.api.put("/api/curriculum/profile", json={"student_name": "Student", "current_year": 2, "current_semester": 3})
+        self.assertIn("Which course", self.run_tool("prepare_document", kind="course_result")["error"])
+        self.assertEqual(self.api.get("/api/agent/documents/guess").status_code, 404)
+
+    def test_message_can_be_corrected_before_approval(self):
+        self.assertIn("[Your Name]", self.run_tool("prepare_message", **{**self.MESSAGE, "body": "Regards, [Your Name] and thanks"})["error"])
+        action = self.prepare("prepare_message", **self.MESSAGE)
+        edited = {**self.MESSAGE, "body": "Dear Professor, may I visit you on Friday?"}
+        url = f"/api/agent/actions/{action['id']}/message"
+        self.assertEqual(self.api.put(url, json=edited).json()["details"]["Message"], edited["body"])
+        self.assertFalse(self.decide(action).json()["result"]["delivered"])
+        conn = records.connect()
+        self.assertEqual(conn.execute("SELECT body FROM agent_messages").fetchone()[0], edited["body"])
+        conn.close()
+        self.assertEqual(self.api.put(url, json=edited).status_code, 409)
+
+    # --- chat ---
+
+    def test_model_cannot_approve_and_never_sees_the_action_id(self):
+        self.assertFalse([n for n in agent.TOOLS if any(w in n for w in ("approve", "confirm", "send", "issue"))])
+        reply, model = self.chat(call("prepare_message", **self.MESSAGE), {"content": "It is ready for your approval."})
+        action = reply.json()["actions"][0]["action"]
+        self.assertEqual(action["status"], "pending")
+        tool_text = model.seen[1][0][-1]["content"]
+        self.assertIn("not done yet", tool_text)
+        self.assertNotIn(action["id"], tool_text)
+        reply, _ = self.chat(call("approve", action_id=action["id"]), {"content": "I cannot."})
+        self.assertEqual(reply.json()["actions"][0]["error"], "Unknown tool: approve")
+        self.assertEqual(self.count("agent_messages"), 0)
+
+    def test_several_errands_in_one_message(self):
+        reply, _ = self.chat(call("prepare_document", kind="transcript"), call("prepare_study_schedule"), {"content": "Two things are waiting."})
+        self.assertEqual([a["action"]["kind"] for a in reply.json()["actions"]], ["document", "study_schedule"])
 
     def test_bad_tool_arguments_go_back_to_the_model(self):
-        broken = {"content": "", "tool_calls": [{"id": "x", "function": {"name": "create_study_schedule", "arguments": "{oops"}}]}
-        reply, _ = self.chat(call("create_study_schedule", daily_minutes=5), broken, {"content": "Sorry."})
+        broken = {"content": "", "tool_calls": [{"id": "x", "function": {"name": "prepare_study_schedule", "arguments": "{oops"}}]}
+        reply, _ = self.chat(call("prepare_study_schedule", daily_minutes=5), broken, {"content": "Sorry."})
         self.assertEqual([a["ok"] for a in reply.json()["actions"]], [False, False])
-        self.assertEqual(self.api.get("/api/agent/study-schedule").json()["sessions"], [])
+        self.assertEqual(self.count("agent_actions"), 0)
 
     def test_chat_stops_after_the_step_limit(self):
-        reply, model = self.chat(*[call("academic_overview")] * agent.MAX_STEPS, {"content": "Done."})
+        reply, model = self.chat(*[call("my_grades")] * agent.MAX_STEPS, {"content": "Done."})
         self.assertEqual((reply.json()["reply"], len(model.seen), model.seen[-1][1]), ("Done.", agent.MAX_STEPS + 1, []))
 
-    def test_offline_model_gives_503_and_the_rest_still_works(self):
+    def test_offline_model_gives_503_and_buttons_still_work(self):
         reply, _ = self.chat(httpx.ConnectError("refused"))
         self.assertEqual(reply.status_code, 503)
-        self.assertEqual(self.api.post("/api/agent/course-plan", json={}).status_code, 200)
+        self.assertTrue(self.run_tool("my_timetable")["ok"])
 
     def test_existing_routes_still_answer(self):
         for path in ("/api/study/summary", "/api/curriculum", "/api/lost-found", "/openapi.json"):
