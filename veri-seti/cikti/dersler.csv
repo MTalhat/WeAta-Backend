@@ -1,38 +1,205 @@
-﻿id,kod,ad,yariyil,tur,t,u,l,kredi,akts,grup,gun,bas,bit
-MYZ103,MYZ103,Algoritma ve Programlamaya Giriş,1,Z,3,2,0,4,6,,Pazartesi,09:00,12:00
-FFZ121,FFZ121,Fizik I,1,Z,3,0,2,4,6,,Salı,09:00,12:00
-FMT161,FMT161,Lineer Cebir,1,Z,3,0,0,3,5,,Çarşamba,09:00,12:00
-FMT151,FMT151,Matematik I,1,Z,4,0,0,4,6,,Perşembe,09:00,13:00
-YDZ101,YDZ101,Yabancı Dil I,1,Z,2,0,0,2,2,,Cuma,09:00,11:00
-MYZ101,MYZ101,Yapay Zekâ Mühendisliğine Giriş,1,Z,2,0,0,2,3,,Pazartesi,13:00,15:00
-MYZ105,MYZ105,"Yapay Zekâ, Etik ve Hukuk",1,Z,2,0,0,2,2,,Salı,13:00,15:00
-FMT170,FMT170,Ayrık Matematik,2,Z,3,0,0,3,5,,Pazartesi,09:00,12:00
-FFZ122,FFZ122,Fizik II,2,Z,3,0,2,4,6,,Salı,09:00,12:00
-FMT152,FMT152,Matematik II,2,Z,4,0,0,4,6,,Çarşamba,09:00,13:00
-MYZ102,MYZ102,Nesneye Yönelik Programlama,2,Z,3,2,0,4,5,,Perşembe,09:00,12:00
-MYZ104,MYZ104,Veri Biliminin Temelleri,2,Z,3,0,0,3,3,,Cuma,09:00,12:00
-YDZ102,YDZ102,Yabancı Dil II,2,Z,2,0,0,2,2,,Pazartesi,13:00,15:00
-MYZ1-110A,MYZ1-110,Bilişim ve Kariyer Planlama,2,S,2,0,0,2,3,S2,Salı,13:00,15:00
-MYZ1-110B,MYZ1-110,Girişimcilik,2,S,2,0,0,2,3,S2,Salı,15:00,17:00
-AIT101,AIT101,Atatürk İlkeleri ve İnkılap Tarihi I,3,Z,2,0,0,2,2,,Cuma,13:00,15:00
-MYZ203,MYZ203,Denetimli Öğrenmenin Temelleri,3,Z,3,0,2,4,6,,Pazartesi,09:00,12:00
-MYZ201,MYZ201,Makine Öğrenmesi için Matematik,3,Z,3,0,0,3,6,,Salı,09:00,12:00
-MYZ205,MYZ205,Olasılık ve İstatistiksel Çıkarım,3,Z,3,0,0,3,6,,Çarşamba,13:00,16:00
-TDZ101,TDZ101,Türk Dili I,3,Z,2,0,0,2,2,,Cuma,15:00,17:00
-MYZ207,MYZ207,Veri Yapıları ve Algoritmalar,3,Z,3,0,0,3,5,,Perşembe,13:00,16:00
-MYZ2-209,MYZ2-209,İşletim Sistemi Teknolojileri,3,S,2,0,0,2,3,S3,Pazartesi,13:00,15:00
-AIT102,AIT102,Atatürk İlkeleri ve İnkılap Tarihi II,4,Z,2,0,0,2,2,,Cuma,13:00,15:00
-MYZ206,MYZ206,Denetimsiz Öğrenme,4,Z,3,0,0,3,5,,Pazartesi,15:00,18:00
-MYZ208,MYZ208,Optimizasyon Teknikleri,4,Z,3,0,0,3,6,,Salı,13:00,16:00
-TDZ102,TDZ102,Türk Dili II,4,Z,2,0,0,2,2,,Cuma,15:00,17:00
-MYZ202,MYZ202,Veri Biliminde Frekans Uzayı Dönüşümleri,4,Z,3,0,0,3,6,,Çarşamba,13:00,16:00
-MYZ204,MYZ204,Yapay Sinir Ağları,4,Z,3,0,2,4,6,,Perşembe,13:00,16:00
-MYZ3-210,MYZ3-210,Sistem Programlama,4,S,2,0,0,2,3,S4,Pazartesi,13:00,15:00
-MYZ301,MYZ301,Derin Öğrenmeye Giriş,5,Z,3,0,2,4,6,,Pazartesi,09:00,12:00
-MYZ303,MYZ303,Olasılıksal Makine Öğrenmesi,5,Z,3,0,0,3,4,,Salı,09:00,12:00
-MYZ309,MYZ309,Otonom Sistemler ve Kontrol,5,Z,3,0,0,3,4,,Çarşamba,09:00,12:00
-MYZ305,MYZ305,Sayısal Tasarım,5,Z,3,0,2,4,6,,Perşembe,09:00,12:00
-MYZ307,MYZ307,Sinyal ve Görüntü Analitiği,5,Z,3,0,0,3,4,,Cuma,09:00,12:00
-MYZ4-351A,MYZ4-351,Az Kodlu Platform Uygulama ve Mimari Geliştirme,5,S,2,0,0,2,3,S5,Pazartesi,13:00,15:00
-MYZ4-351B,MYZ4-351,Bulut Bilişim ve Yapay Zekâ Teknolojileri,5,S,2,0,0,2,3,S5,Pazartesi,15:00,17:00
-USD1,ÜSD,Üniversite Seçmeli I,5,S,2,0,0,2,3,US5,Salı,13:00,15:00
+﻿id,bolum,kod,ad,yariyil,tur,t,u,l,kredi,akts,grup,gun,bas,bit
+YZV-MYZ103,YZV,MYZ103,Algoritma ve Programlamaya Giriş,1,Z,3,2,0,4,6,,Pazartesi,09:00,12:00
+YZV-FFZ121,YZV,FFZ121,Fizik I,1,Z,3,0,2,4,6,,Salı,09:00,12:00
+YZV-FMT161,YZV,FMT161,Lineer Cebir,1,Z,3,0,0,3,5,,Çarşamba,09:00,12:00
+YZV-FMT151,YZV,FMT151,Matematik I,1,Z,4,0,0,4,6,,Perşembe,09:00,13:00
+YZV-YDZ101,YZV,YDZ101,Yabancı Dil I,1,Z,2,0,0,2,2,,Cuma,09:00,11:00
+YZV-MYZ101,YZV,MYZ101,Yapay Zekâ Mühendisliğine Giriş,1,Z,2,0,0,2,3,,Pazartesi,13:00,15:00
+YZV-MYZ105,YZV,MYZ105,"Yapay Zekâ, Etik ve Hukuk",1,Z,2,0,0,2,2,,Salı,13:00,15:00
+YZV-FMT170,YZV,FMT170,Ayrık Matematik,2,Z,3,0,0,3,5,,Pazartesi,09:00,12:00
+YZV-FFZ122,YZV,FFZ122,Fizik II,2,Z,3,0,2,4,6,,Salı,09:00,12:00
+YZV-FMT152,YZV,FMT152,Matematik II,2,Z,4,0,0,4,6,,Çarşamba,09:00,13:00
+YZV-MYZ102,YZV,MYZ102,Nesneye Yönelik Programlama,2,Z,3,2,0,4,5,,Perşembe,09:00,12:00
+YZV-MYZ104,YZV,MYZ104,Veri Biliminin Temelleri,2,Z,3,0,0,3,3,,Cuma,09:00,12:00
+YZV-YDZ102,YZV,YDZ102,Yabancı Dil II,2,Z,2,0,0,2,2,,Pazartesi,13:00,15:00
+YZV-MYZ1-110A,YZV,MYZ1-110,Bilişim ve Kariyer Planlama,2,S,2,0,0,2,3,YZV-S2,Salı,13:00,15:00
+YZV-MYZ1-110B,YZV,MYZ1-110,Girişimcilik,2,S,2,0,0,2,3,YZV-S2,Salı,15:00,17:00
+YZV-AIT101,YZV,AIT101,Atatürk İlkeleri ve İnkılap Tarihi I,3,Z,2,0,0,2,2,,Cuma,13:00,15:00
+YZV-MYZ203,YZV,MYZ203,Denetimli Öğrenmenin Temelleri,3,Z,3,0,2,4,6,,Pazartesi,09:00,12:00
+YZV-MYZ201,YZV,MYZ201,Makine Öğrenmesi için Matematik,3,Z,3,0,0,3,6,,Salı,09:00,12:00
+YZV-MYZ205,YZV,MYZ205,Olasılık ve İstatistiksel Çıkarım,3,Z,3,0,0,3,6,,Çarşamba,13:00,16:00
+YZV-TDZ101,YZV,TDZ101,Türk Dili I,3,Z,2,0,0,2,2,,Cuma,15:00,17:00
+YZV-MYZ207,YZV,MYZ207,Veri Yapıları ve Algoritmalar,3,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+YZV-MYZ2-209,YZV,MYZ2-209,İşletim Sistemi Teknolojileri,3,S,2,0,0,2,3,YZV-S3,Pazartesi,13:00,15:00
+YZV-AIT102,YZV,AIT102,Atatürk İlkeleri ve İnkılap Tarihi II,4,Z,2,0,0,2,2,,Cuma,13:00,15:00
+YZV-MYZ206,YZV,MYZ206,Denetimsiz Öğrenme,4,Z,3,0,0,3,5,,Pazartesi,15:00,18:00
+YZV-MYZ208,YZV,MYZ208,Optimizasyon Teknikleri,4,Z,3,0,0,3,6,,Salı,13:00,16:00
+YZV-TDZ102,YZV,TDZ102,Türk Dili II,4,Z,2,0,0,2,2,,Cuma,15:00,17:00
+YZV-MYZ202,YZV,MYZ202,Veri Biliminde Frekans Uzayı Dönüşümleri,4,Z,3,0,0,3,6,,Çarşamba,13:00,16:00
+YZV-MYZ204,YZV,MYZ204,Yapay Sinir Ağları,4,Z,3,0,2,4,6,,Perşembe,13:00,16:00
+YZV-MYZ3-210,YZV,MYZ3-210,Sistem Programlama,4,S,2,0,0,2,3,YZV-S4,Pazartesi,13:00,15:00
+YZV-MYZ301,YZV,MYZ301,Derin Öğrenmeye Giriş,5,Z,3,0,2,4,6,,Pazartesi,09:00,12:00
+YZV-MYZ303,YZV,MYZ303,Olasılıksal Makine Öğrenmesi,5,Z,3,0,0,3,4,,Salı,09:00,12:00
+YZV-MYZ309,YZV,MYZ309,Otonom Sistemler ve Kontrol,5,Z,3,0,0,3,4,,Çarşamba,09:00,12:00
+YZV-MYZ305,YZV,MYZ305,Sayısal Tasarım,5,Z,3,0,2,4,6,,Perşembe,09:00,12:00
+YZV-MYZ307,YZV,MYZ307,Sinyal ve Görüntü Analitiği,5,Z,3,0,0,3,4,,Cuma,09:00,12:00
+YZV-MYZ4-351A,YZV,MYZ4-351,Az Kodlu Platform Uygulama ve Mimari Geliştirme,5,S,2,0,0,2,3,YZV-S5,Pazartesi,13:00,15:00
+YZV-MYZ4-351B,YZV,MYZ4-351,Bulut Bilişim ve Yapay Zekâ Teknolojileri,5,S,2,0,0,2,3,YZV-S5,Pazartesi,15:00,17:00
+YZV-USD1,YZV,ÜSD,Üniversite Seçmeli I,5,S,2,0,0,2,3,YZV-US5,Salı,13:00,15:00
+BIL-MBM101,BIL,MBM101,Bilgisayar Mühendisliğine Giriş,1,Z,2,0,0,2,2,,Pazartesi,09:00,11:00
+BIL-MBM105,BIL,MBM105,Bilişim Teknolojilerine Giriş,1,Z,2,0,0,2,2,,Salı,09:00,11:00
+BIL-FFZ121,BIL,FFZ121,Fizik I,1,Z,3,0,2,4,6,,Çarşamba,09:00,12:00
+BIL-FKM123,BIL,FKM123,Kimya,1,Z,3,0,2,4,6,,Perşembe,09:00,12:00
+BIL-FMT151,BIL,FMT151,Matematik I,1,Z,4,0,0,4,6,,Cuma,09:00,13:00
+BIL-MBM103,BIL,MBM103,Programlamaya Giriş,1,Z,3,0,2,4,6,,Pazartesi,13:00,16:00
+BIL-YDZ101,BIL,YDZ101,Yabancı Dil I,1,Z,2,0,0,2,2,,Salı,11:00,13:00
+BIL-FMT170,BIL,FMT170,Ayrık Matematik,2,Z,3,0,0,3,5,,Pazartesi,09:00,12:00
+BIL-FFZ122,BIL,FFZ122,Fizik II,2,Z,3,0,2,4,6,,Salı,09:00,12:00
+BIL-FMT162,BIL,FMT162,Lineer Cebir,2,Z,3,0,0,3,5,,Çarşamba,09:00,12:00
+BIL-FMT152,BIL,FMT152,Matematik II,2,Z,4,0,0,4,6,,Perşembe,09:00,13:00
+BIL-MBM104,BIL,MBM104,Nesneye Yönelik Programlama,2,Z,3,2,0,4,6,,Cuma,09:00,12:00
+BIL-YDZ102,BIL,YDZ102,Yabancı Dil II,2,Z,2,0,0,2,2,,Pazartesi,13:00,15:00
+BIL-AIT101,BIL,AIT101,Atatürk İlkeleri ve İnkılap Tarihi I,3,Z,2,0,0,2,2,,Pazartesi,11:00,13:00
+BIL-FMT171,BIL,FMT171,Diferansiyel Denklemler,3,Z,3,0,0,3,5,,Salı,13:00,16:00
+BIL-MBM205,BIL,MBM205,Görsel Programlama,3,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+BIL-MBM207,BIL,MBM207,Programlama Dilleri,3,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+BIL-MBM201,BIL,MBM201,Sayısal Tasarım,3,Z,3,0,2,4,6,,Cuma,13:00,16:00
+BIL-TDZ101,BIL,TDZ101,Türk Dili I,3,Z,2,0,0,2,2,,Pazartesi,09:00,11:00
+BIL-MBM203,BIL,MBM203,Veri Yapıları ve Algoritmalar,3,Z,3,0,0,3,5,,Çarşamba,09:00,12:00
+BIL-AIT102,BIL,AIT102,Atatürk İlkeleri ve İnkılap Tarihi II,4,Z,2,0,0,2,2,,Salı,13:00,15:00
+BIL-MBM202,BIL,MBM202,Bilgisayar Organizasyonu ve Tasarımı,4,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+BIL-MBM208,BIL,MBM208,Elektronik Devreler,4,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+BIL-FST102,BIL,FST102,Olasılık ve İstatistik,4,Z,3,0,0,3,4,,Cuma,13:00,16:00
+BIL-MBM204,BIL,MBM204,Otomata Teorisi,4,Z,3,0,0,3,4,,Pazartesi,09:00,12:00
+BIL-MBM210,BIL,MBM210,Sinyaller ve Sistemler,4,Z,3,0,0,3,4,,Salı,09:00,12:00
+BIL-TDZ102,BIL,TDZ102,Türk Dili II,4,Z,2,0,0,2,2,,Pazartesi,15:00,17:00
+BIL-MBM206,BIL,MBM206,Web Programlama,4,Z,3,0,0,3,4,,Çarşamba,09:00,12:00
+BIL-MBM301,BIL,MBM301,İşletim Sistemleri,5,Z,3,0,0,3,5,,Perşembe,09:00,12:00
+BIL-MBM305,BIL,MBM305,Mikrodenetleyiciler,5,Z,3,0,0,3,6,,Cuma,09:00,12:00
+BIL-MBM307,BIL,MBM307,Veri Tabanı Yönetim Sistemleri,5,Z,3,0,0,3,5,,Pazartesi,13:00,16:00
+BIL-MBM303,BIL,MBM303,Yazılım Mühendisliği,5,Z,3,0,0,3,5,,Salı,13:00,16:00
+BIL-MBM1-351A,BIL,MBM1-351,Bulut Bilişim ve Yapay Zekâ Teknolojileri,5,S,2,0,0,2,3,BIL-S5A,Çarşamba,13:00,15:00
+BIL-MBM1-351B,BIL,MBM1-351,Büyük Veri ve Analitiği,5,S,2,0,0,2,3,BIL-S5A,Salı,09:00,11:00
+BIL-MBM1-351C,BIL,MBM1-351,Kabuk Programlama,5,S,2,0,0,2,3,BIL-S5A,Pazartesi,11:00,13:00
+BIL-MBM1-351D,BIL,MBM1-351,Yazılım Mühendisliği Proje Yönetimi,5,S,2,0,0,2,3,BIL-S5A,Çarşamba,13:00,15:00
+BIL-MBM1-351E,BIL,MBM1-351,Zeki Sistemlere Giriş,5,S,2,0,0,2,3,BIL-S5A,Perşembe,13:00,15:00
+BIL-MBM2-353A,BIL,MBM2-353,İstatistiksel Öğrenme,5,S,2,0,0,2,3,BIL-S5B,Cuma,13:00,15:00
+BIL-MBM2-353B,BIL,MBM2-353,Java Programlama,5,S,2,0,0,2,3,BIL-S5B,Salı,11:00,13:00
+BIL-MBM2-353C,BIL,MBM2-353,Kablosuz Algılayıcı Ağları,5,S,2,0,0,2,3,BIL-S5B,Cuma,13:00,15:00
+BIL-MBM2-353D,BIL,MBM2-353,Kenar Bilişim ve Uygulamaları,5,S,2,0,0,2,3,BIL-S5B,Çarşamba,15:00,17:00
+BIL-MBM2-353E,BIL,MBM2-353,R Programlama,5,S,2,0,0,2,3,BIL-S5B,Perşembe,15:00,17:00
+BIL-MBM2-353F,BIL,MBM2-353,Yapay Zekâ ile Öneri Sistemleri,5,S,2,0,0,2,3,BIL-S5B,Salı,11:00,13:00
+BIL-SOS1,BIL,USDI,Sosyal Çalışma I,5,S,2,0,0,2,3,BIL-US5,Cuma,15:00,17:00
+BIL-USD1,BIL,ÜSDI,Üniversite Seçmeli I,5,S,2,0,0,2,3,BIL-US5,Cuma,15:00,17:00
+BIL-MBM302,BIL,MBM302,Algoritmaların Tasarım ve Analizi,6,Z,3,0,0,3,5,,Perşembe,09:00,12:00
+BIL-MBM304,BIL,MBM304,Bilgisayar Ağları,6,Z,3,0,0,3,6,,Cuma,09:00,12:00
+BIL-MBM308,BIL,MBM308,Kontrol Sistemleri,6,Z,3,0,0,3,5,,Salı,13:00,16:00
+BIL-MBM306,BIL,MBM306,Paralel Programlamaya Giriş,6,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+BIL-MBM3-352A,BIL,MBM3-352,Görüntü İşlemenin Temelleri,6,S,2,0,0,2,3,BIL-S6A,Pazartesi,13:00,15:00
+BIL-MBM3-352B,BIL,MBM3-352,Güncel Açık-Kaynak Yazılım Teknolojileri,6,S,2,0,0,2,3,BIL-S6A,Pazartesi,13:00,15:00
+BIL-MBM3-352C,BIL,MBM3-352,Java ile Web Programlama,6,S,2,0,0,2,3,BIL-S6A,Perşembe,13:00,15:00
+BIL-MBM3-352D,BIL,MBM3-352,Makine Öğrenmesine Giriş,6,S,2,0,0,2,3,BIL-S6A,Cuma,13:00,15:00
+BIL-MBM3-352E,BIL,MBM3-352,Siber Güvenlik,6,S,2,0,0,2,3,BIL-S6A,Pazartesi,13:00,15:00
+BIL-MBM4-354A,BIL,MBM4-354,Bilgisayar Mimarilerinde Yenilikçi Yaklaşımlar,6,S,2,0,0,2,3,BIL-S6B,Perşembe,15:00,17:00
+BIL-MBM4-354B,BIL,MBM4-354,Gömülü Sistem Tasarımı,6,S,2,0,0,2,3,BIL-S6B,Cuma,15:00,17:00
+BIL-MBM4-354C,BIL,MBM4-354,Otomasyon Sistem Tasarımı,6,S,2,0,0,2,3,BIL-S6B,Pazartesi,15:00,17:00
+BIL-MBM4-354D,BIL,MBM4-354,Python Programlama,6,S,2,0,0,2,3,BIL-S6B,Perşembe,15:00,17:00
+BIL-MBM4-354E,BIL,MBM4-354,Yazılım Doğrulama ve Geçerleme,6,S,2,0,0,2,3,BIL-S6B,Cuma,15:00,17:00
+BIL-MBM4-354F,BIL,MBM4-354,Yazılım Tabanlı Ağ Teknolojileri,6,S,2,0,0,2,3,BIL-S6B,Pazartesi,15:00,17:00
+BIL-SOS2,BIL,USDII,Sosyal Çalışma II,6,S,2,0,0,2,3,BIL-US6,Salı,09:00,11:00
+BIL-USD2,BIL,ÜSDII,Üniversite Seçmeli II,6,S,2,0,0,2,3,BIL-US6,Çarşamba,09:00,11:00
+YAZ-MYM103,YAZ,MYM103,Algoritma ve Programlamaya Giriş,1,Z,3,2,0,4,6,,Pazartesi,09:00,12:00
+YAZ-MYM105,YAZ,MYM105,Bilişim Teknolojilerine Giriş,1,Z,2,0,0,2,2,,Salı,09:00,11:00
+YAZ-FFZ121,YAZ,FFZ121,Fizik I,1,Z,3,0,2,4,6,,Çarşamba,09:00,12:00
+YAZ-FKM123,YAZ,FKM123,Kimya,1,Z,3,0,2,4,6,,Perşembe,09:00,12:00
+YAZ-FMT151,YAZ,FMT151,Matematik I,1,Z,4,0,0,4,6,,Cuma,09:00,13:00
+YAZ-YDZ101,YAZ,YDZ101,Yabancı Dil I,1,Z,2,0,0,2,2,,Salı,11:00,13:00
+YAZ-MYM101,YAZ,MYM101,Yazılım Mühendisliğine Giriş,1,Z,2,0,0,2,2,,Pazartesi,13:00,15:00
+YAZ-FMT170,YAZ,FMT170,Ayrık Matematik,2,Z,3,0,0,3,5,,Pazartesi,09:00,12:00
+YAZ-FFZ122,YAZ,FFZ122,Fizik II,2,Z,3,0,2,4,6,,Salı,09:00,12:00
+YAZ-FMT152,YAZ,FMT152,Matematik II,2,Z,4,0,0,4,6,,Çarşamba,09:00,13:00
+YAZ-MYM102,YAZ,MYM102,Nesneye Yönelik Programlama,2,Z,3,2,0,4,5,,Perşembe,09:00,12:00
+YAZ-FST102,YAZ,FST102,Olasılık ve İstatistik,2,Z,3,0,0,3,4,,Cuma,09:00,12:00
+YAZ-MYM104,YAZ,MYM104,Web Teknolojileri,2,Z,2,0,0,2,2,,Pazartesi,13:00,15:00
+YAZ-YDZ102,YAZ,YDZ102,Yabancı Dil II,2,Z,2,0,0,2,2,,Salı,13:00,15:00
+YAZ-AIT101,YAZ,AIT101,Atatürk İlkeleri ve İnkılap Tarihi I,3,Z,2,0,0,2,2,,Salı,13:00,15:00
+YAZ-MYM205,YAZ,MYM205,Bilgisayar Organizasyonu ve Mimarisi,3,Z,3,0,0,3,4,,Çarşamba,13:00,16:00
+YAZ-FMT171,YAZ,FMT171,Diferansiyel Denklemler,3,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+YAZ-MYM207,YAZ,MYM207,Görsel Programlama,3,Z,3,0,0,3,4,,Cuma,13:00,16:00
+YAZ-TDZ101,YAZ,TDZ101,Türk Dili I,3,Z,2,0,0,2,2,,Pazartesi,15:00,17:00
+YAZ-MYM203,YAZ,MYM203,Veri Yapıları,3,Z,3,2,0,4,6,,Pazartesi,09:00,12:00
+YAZ-MYM201,YAZ,MYM201,Yazılım Gereksinimleri ve Analizi,3,Z,3,0,0,3,4,,Çarşamba,09:00,12:00
+YAZ-MYM1-251A,YAZ,MYM1-251,Bilgi Sistemleri ve Güvenliği,3,S,2,0,0,2,3,YAZ-S3,Salı,15:00,17:00
+YAZ-MYM1-251B,YAZ,MYM1-251,Üretken Yapay Zekâya Giriş,3,S,2,0,0,2,3,YAZ-S3,Salı,15:00,17:00
+YAZ-MYM1-251C,YAZ,MYM1-251,Veri Bilimi,3,S,2,0,0,2,3,YAZ-S3,Salı,15:00,17:00
+YAZ-AIT102,YAZ,AIT102,Atatürk İlkeleri ve İnkılap Tarihi II,4,Z,2,0,0,2,2,,Çarşamba,13:00,15:00
+YAZ-MYM208,YAZ,MYM208,İnsan Bilgisayar Etkileşimi,4,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+YAZ-MYM204,YAZ,MYM204,İşletim Sistemleri,4,Z,3,0,0,3,4,,Cuma,13:00,16:00
+YAZ-FMT162,YAZ,FMT162,Lineer Cebir,4,Z,3,0,0,3,5,,Pazartesi,09:00,12:00
+YAZ-TDZ102,YAZ,TDZ102,Türk Dili II,4,Z,2,0,0,2,2,,Salı,15:00,17:00
+YAZ-MYM202,YAZ,MYM202,Web Programlama,4,Z,3,0,0,3,5,,Salı,09:00,12:00
+YAZ-MYM206,YAZ,MYM206,Yazılım Mimarisi ve Tasarımı,4,Z,3,0,0,3,4,,Çarşamba,09:00,12:00
+YAZ-MYM2-212A,YAZ,MYM2-212,Grafik ve Animasyon Tasarımı,4,S,2,0,0,2,3,YAZ-S4,Pazartesi,15:00,17:00
+YAZ-MYM2-212B,YAZ,MYM2-212,İşletmelerde E-Dönüşüm,4,S,2,0,0,2,3,YAZ-S4,Pazartesi,15:00,17:00
+YAZ-MYM2-212C,YAZ,MYM2-212,Sayısal Görüntü İşleme,4,S,2,0,0,2,3,YAZ-S4,Çarşamba,15:00,17:00
+YAZ-MYM2-212D,YAZ,MYM2-212,Veri Madenciliği,4,S,2,0,0,2,3,YAZ-S4,Pazartesi,15:00,17:00
+YAZ-MYM307,YAZ,MYM307,Mobil Programlama,5,Z,3,0,0,3,5,,Perşembe,09:00,12:00
+YAZ-MYM305,YAZ,MYM305,Veri İletişimi ve Bilgisayar Ağları,5,Z,3,0,0,3,5,,Cuma,09:00,12:00
+YAZ-MYM303,YAZ,MYM303,Veritabanı Yönetim Sistemleri,5,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+YAZ-MYM301,YAZ,MYM301,Yazılım Doğrulama ve Geçerleme,5,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+YAZ-MYM309,YAZ,MYM309,Yazılım Güvenliği,5,Z,3,0,0,3,4,,Cuma,13:00,16:00
+YAZ-MYM3-351A,YAZ,MYM3-351,3D Modelleme ve Animasyon,5,S,2,0,0,2,3,YAZ-S5,Salı,09:00,11:00
+YAZ-MYM3-351B,YAZ,MYM3-351,Bulut Bilişim ve Yapay Zekâ Teknolojileri,5,S,2,0,0,2,3,YAZ-S5,Pazartesi,13:00,15:00
+YAZ-MYM3-351C,YAZ,MYM3-351,Yapay Zekâ,5,S,2,0,0,2,3,YAZ-S5,Salı,09:00,11:00
+YAZ-MYM3-351D,YAZ,MYM3-351,Yeni Eğilimler ve Yükselen Teknolojiler,5,S,2,0,0,2,3,YAZ-S5,Pazartesi,13:00,15:00
+YAZ-USD1,YAZ,ÜSDI,Üniversite Seçmeli I,5,S,2,0,0,2,3,YAZ-US5,Salı,11:00,13:00
+YAZ-MYM306,YAZ,MYM306,Algoritma Tasarımı ve Analizi,6,Z,3,0,0,3,5,,Perşembe,09:00,12:00
+YAZ-MYM308,YAZ,MYM308,Bulut Bilişimi ve Sanallaştırma,6,Z,3,0,0,3,4,,Cuma,09:00,12:00
+YAZ-MYM304,YAZ,MYM304,İleri Programlama,6,Z,3,0,0,3,4,,Perşembe,13:00,16:00
+YAZ-MYM310,YAZ,MYM310,Oyun Tasarımı ve Programlama,6,Z,3,0,0,3,5,,Cuma,13:00,16:00
+YAZ-MYM302,YAZ,MYM302,Yazılım Proje Yönetimi,6,Z,3,0,0,3,6,,Pazartesi,09:00,12:00
+YAZ-MTH4-312,YAZ,MTH4-312,Akıllı Üretim ve İnovatif Tasarım Yaklaşımları,6,S,2,0,0,2,3,YAZ-S6,Salı,13:00,15:00
+YAZ-MYM4-312A,YAZ,MYM4-312,Büyük Veri Teknolojileri,6,S,2,0,0,2,3,YAZ-S6,Çarşamba,13:00,15:00
+YAZ-MYM4-312B,YAZ,MYM4-312,Java Programlama,6,S,2,0,0,2,3,YAZ-S6,Pazartesi,13:00,15:00
+YAZ-MYM4-312C,YAZ,MYM4-312,Örüntü Tanıma,6,S,2,0,0,2,3,YAZ-S6,Salı,13:00,15:00
+YAZ-USD2,YAZ,ÜSDII,Üniversite Seçmeli II,6,S,2,0,0,2,3,YAZ-US6,Çarşamba,15:00,17:00
+END-AIT101,END,AIT101,Atatürk İlkeleri ve İnkılap Tarihi I,1,Z,2,0,0,2,2,,Pazartesi,09:00,11:00
+END-MUH102,END,MUH102,Bilgisayar Programlama,1,Z,1,2,0,2,3,,Salı,09:00,12:00
+END-MEN101,END,MEN101,Endüstri Mühendisliğine Giriş,1,Z,2,0,0,2,2,,Çarşamba,09:00,11:00
+END-FFZ121,END,FFZ121,Fizik I,1,Z,3,0,2,4,6,,Perşembe,09:00,12:00
+END-FKM123,END,FKM123,Kimya,1,Z,3,0,2,4,6,,Cuma,09:00,12:00
+END-FMT151,END,FMT151,Matematik I,1,Z,4,0,0,4,6,,Pazartesi,13:00,17:00
+END-MUH101,END,MUH101,Teknik Resim,1,Z,1,2,0,2,3,,Salı,13:00,16:00
+END-YDZ101,END,YDZ101,Yabancı Dil I,1,Z,2,0,0,2,2,,Çarşamba,11:00,13:00
+END-AIT102,END,AIT102,Atatürk İlkeleri ve İnkılap Tarihi II,2,Z,2,0,0,2,2,,Pazartesi,09:00,11:00
+END-MEN104,END,MEN104,Bilgisayar Programlama II,2,Z,3,0,0,3,5,,Salı,09:00,12:00
+END-FFZ122,END,FFZ122,Fizik II,2,Z,3,0,2,4,6,,Çarşamba,09:00,12:00
+END-IKT103,END,IKT103,Genel Ekonomi,2,Z,3,0,0,3,4,,Perşembe,09:00,12:00
+END-FMT152,END,FMT152,Matematik II,2,Z,4,0,0,4,6,,Cuma,09:00,13:00
+END-MEN102,END,MEN102,Olasılığa Giriş,2,Z,3,0,0,3,5,,Pazartesi,13:00,16:00
+END-YDZ102,END,YDZ102,Yabancı Dil II,2,Z,2,0,0,2,2,,Salı,13:00,15:00
+END-FMT171,END,FMT171,Diferansiyel Denklemler,3,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+END-MEN205,END,MEN205,İnsan Kaynakları Yönetimi,3,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+END-MEN203,END,MEN203,Maliyet Muhasebesi,3,Z,3,0,0,3,5,,Cuma,13:00,16:00
+END-MUH104,END,MUH104,Malzeme Bilimi,3,Z,3,0,0,3,4,,Pazartesi,09:00,12:00
+END-MEN201,END,MEN201,Mühendislik İstatistiği I,3,Z,3,0,0,3,4,,Salı,09:00,12:00
+END-TDZ101,END,TDZ101,Türk Dili I,3,Z,2,0,0,2,2,,Çarşamba,09:00,11:00
+END-MEN207,END,MEN207,Yönetim ve Organizasyon,3,Z,3,0,0,3,5,,Perşembe,09:00,12:00
+END-MEN204,END,MEN204,Endüstri Mühendisliği Matematik Uygulamaları,4,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+END-MEN202,END,MEN202,Ergonomi,4,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+END-MEN206,END,MEN206,Mühendislik İstatistiği II,4,Z,3,0,0,3,5,,Cuma,13:00,16:00
+END-FMT178,END,FMT178,Sayısal Yöntemler,4,Z,3,0,0,3,4,,Pazartesi,09:00,12:00
+END-MEN210,END,MEN210,Sistem Analizi,4,Z,2,0,0,2,3,,Salı,15:00,17:00
+END-TDZ102,END,TDZ102,Türk Dili II,4,Z,2,0,0,2,2,,Salı,09:00,11:00
+END-MEN212,END,MEN212,Üretim Yöntemleri,4,Z,2,0,0,2,3,,Çarşamba,09:00,11:00
+END-MEN208,END,MEN208,Yöneylem Araştırması I,4,Z,2,0,0,2,3,,Perşembe,09:00,11:00
+END-MEN305,END,MEN305,Benzetim,5,Z,3,0,0,3,5,,Cuma,09:00,12:00
+END-MEN303,END,MEN303,İstatistiksel Kalite Kontrolü,5,Z,3,0,0,3,4,,Pazartesi,13:00,16:00
+END-MEN307,END,MEN307,İş Etüdü,5,Z,3,0,0,3,5,,Salı,13:00,16:00
+END-MEN309,END,MEN309,Mühendislik Ekonomisi,5,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+END-MEN301,END,MEN301,Yöneylem Araştırması II,5,Z,3,0,0,3,5,,Perşembe,13:00,16:00
+END-MEN1-351A,END,MEN1-351,Karar Analizi,5,S,2,0,0,2,3,END-S5,Pazartesi,11:00,13:00
+END-MEN1-351B,END,MEN1-351,Yalın Üretim,5,S,2,0,0,2,3,END-S5,Çarşamba,11:00,13:00
+END-SOS1,END,USDI,Sosyal Çalışma I,5,S,2,0,0,2,3,END-US5,Cuma,13:00,15:00
+END-USD1,END,ÜSDI,Üniversite Seçmeli I,5,S,2,0,0,2,3,END-US5,Cuma,13:00,15:00
+END-MEN308,END,MEN308,Kalite Mühendisliğine Giriş,6,Z,3,0,0,3,5,,Cuma,09:00,12:00
+END-MEN306,END,MEN306,Tesis Tasarımı ve Planlaması,6,Z,3,0,0,3,5,,Pazartesi,13:00,16:00
+END-MEN310,END,MEN310,Üretim Planlama ve Kontrol,6,Z,3,0,0,3,5,,Çarşamba,13:00,16:00
+END-MEN304,END,MEN304,Üretim Sistemleri,6,Z,3,0,0,3,4,,Perşembe,13:00,16:00
+END-MEN302,END,MEN302,Yöneylem Araştırması III,6,Z,3,0,0,3,5,,Cuma,13:00,16:00
+END-MTH2-352,END,MTH2-352,Akıllı Üretim ve İnovatif Tasarım Yaklaşımları,6,S,2,0,0,2,3,END-S6,Salı,11:00,13:00
+END-MEN2-352A,END,MEN2-352,Çok Ölçütlü Karar Verme Problemleri,6,S,2,0,0,2,3,END-S6,Pazartesi,11:00,13:00
+END-MEN2-352B,END,MEN2-352,Dijital Dönüşüm Ekosistemi,6,S,2,0,0,2,3,END-S6,Salı,11:00,13:00
+END-MEN2-352C,END,MEN2-352,Endüstri Mühendisliğinde Bilgisayar Uygulamaları,6,S,2,0,0,2,3,END-S6,Çarşamba,11:00,13:00
+END-SOS2,END,USDII,Sosyal Çalışma II,6,S,2,0,0,2,3,END-US6,Perşembe,11:00,13:00
+END-USD2,END,ÜSDII,Üniversite Seçmeli II,6,S,2,0,0,2,3,END-US6,Perşembe,11:00,13:00

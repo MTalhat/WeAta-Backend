@@ -6,7 +6,7 @@ from pathlib import Path
 
 K = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "cikti"
 oku = lambda ad: list(csv.DictReader(open(K / f"{ad}.csv", encoding="utf-8-sig")))
-ogr, ders, notlar, ozet, sinif = map(oku, ["ogrenciler", "dersler", "notlar", "donem_ozeti", "siniflar"])
+ogr, ders, notlar, ozet, sinif, bolum = map(oku, ["ogrenciler", "dersler", "notlar", "donem_ozeti", "siniflar", "bolumler"])
 HARF = ["AA", "BA", "BB", "CB", "CC", "DC", "DD"]
 T1 = [88, 81, 74, 67, 60, 53, 50]
 T2 = {70: "59 54 49 44 39 34 29", 62.5: "61 56 51 46 41 36 31", 57.5: "63 58 53 48 43 38 33", 52.5: "65 60 55 50 45 40 35", 47.5: "67 62 57 52 47 42 37", 42.5: "69 64 59 54 49 44 40", 0: "71 66 61 56 51 47 43"}
@@ -21,6 +21,11 @@ no = {o["no"] for o in ogr}
 bak(len(no) == len(ogr), "öğrenci numarası tekrarı")
 bak(len({(n["ogrenci_no"], n["donem"], n["ders_id"]) for n in notlar}) == len(notlar), "aynı dönemde çift ders kaydı")
 bak(all(n["ogrenci_no"] in no and n["ders_id"] in akts for n in notlar), "yetim kayıt")
+
+bl = {o["no"]: o["bolum"] for o in ogr}; db = {d["id"]: d["bolum"] for d in ders}
+bak(all(bl[n["ogrenci_no"]] == db[n["ders_id"]] for n in notlar), "başka bölümün dersi")
+for b in bolum: bak(int(b["ogrenci_sayisi"]) == sum(x == b["id"] for x in bl.values()) > 0, f"bölüm mevcudu {b['id']}")
+bak(set(bl.values()) == set(db.values()) == {b["id"] for b in bolum}, "tanımsız bölüm")
 
 def harf(h, son, ort, ss, yontem):
     if h >= 100: return "AA"

@@ -1,21 +1,21 @@
-﻿no,ad,soyad,giris,sinif,danisman,durum,agno,tamamlanan_akts
-DEMO-0001,Eylül,Gökpusula,2026,1,Danışman 1,aktif,,0
-DEMO-0002,Kaan,Akfener,2026,1,Danışman 2,aktif,,0
-DEMO-0003,Duru,Sissarmal,2026,1,Danışman 3,aktif,,0
-DEMO-0004,Sude,Sisnokta,2026,1,Danışman 4,aktif,,0
-DEMO-0005,Hazal,Kumgemi,2026,1,Danışman 5,aktif,,0
-DEMO-0006,Yağız,Yelköprü,2026,1,Danışman 6,aktif,,0
-DEMO-0007,Burak,Kumvadi,2026,1,Danışman 7,aktif,,0
-DEMO-0008,Sarp,Morsarmal,2025,2,Danışman 8,aktif,2.02,48
-DEMO-0009,Deniz,Aknokta,2025,2,Danışman 9,aktif,1.98,57
-DEMO-0010,Berk,Gündesen,2025,2,Danışman 10,aktif,1.11,49
-DEMO-0011,Elif,Yılmercek,2025,2,Danışman 1,aktif,2.33,60
-DEMO-0012,Ada,Puskanat,2025,2,Danışman 2,aktif,0.58,22
-DEMO-0013,Poyraz,Moriklim,2025,2,Danışman 3,aktif,1.11,34
-DEMO-0014,Ozan,Tuzdalga,2025,2,Danışman 4,aktif,0.28,10
-DEMO-0015,Eren,Tuziklim,2024,3,Danışman 5,aktif,1.31,102
-DEMO-0016,Yaman,Yelvadi,2024,3,Danışman 6,aktif,3.3,120
-DEMO-0017,Koray,Çamdizge,2024,3,Danışman 7,aktif,0.82,50
-DEMO-0018,İpek,Közgemi,2024,3,Danışman 8,aktif,2.4,114
-DEMO-0019,Şevval,Sistünel,2024,3,Danışman 9,aktif,2.45,120
-DEMO-0020,Ela,Çiymercek,2024,3,Danışman 10,aktif,1.61,73
+﻿no,ad,soyad,bolum,giris,sinif,danisman,durum,agno,tamamlanan_akts
+DEMO-0001,Eylül,Gökpusula,YZV,2026,1,Danışman YZV-1,aktif,,0
+DEMO-0002,Kaan,Akfener,BIL,2026,1,Danışman BIL-1,aktif,,0
+DEMO-0003,Pelin,Siskanat,YAZ,2026,1,Danışman YAZ-1,aktif,,0
+DEMO-0004,Koray,Kırmercek,END,2026,1,Danışman END-1,aktif,,0
+DEMO-0005,Koray,Gökyörünge,YZV,2026,1,Danışman YZV-2,aktif,,0
+DEMO-0006,Uzay,Kırköprü,BIL,2026,1,Danışman BIL-2,aktif,,0
+DEMO-0007,Uzay,Akmercek,YAZ,2026,1,Danışman YAZ-2,aktif,,0
+DEMO-0008,Ege,Çiyköprü,END,2025,2,Danışman END-2,aktif,2.84,60
+DEMO-0009,Koray,Kumyörünge,YZV,2025,2,Danışman YZV-3,aktif,0.53,21
+DEMO-0010,Asya,Kırköprü,BIL,2025,2,Danışman BIL-3,aktif,1.41,48
+DEMO-0011,Doruk,Yılköprü,YAZ,2025,2,Danışman YAZ-3,aktif,1.18,43
+DEMO-0012,Koray,Balkanat,END,2025,2,Danışman END-3,aktif,0.3,14
+DEMO-0013,Ozan,Sisdizge,YZV,2025,2,Danışman YZV-1,kayıt dondurmuş,1.28,43
+DEMO-0014,Zeynep,Közdizge,BIL,2025,2,Danışman BIL-1,aktif,2.88,60
+DEMO-0015,Naz,Tuztablo,YAZ,2024,3,Danışman YAZ-1,aktif,1.27,95
+DEMO-0016,Yiğit,Yeldalga,END,2024,3,Danışman END-1,aktif,1.85,110
+DEMO-0017,Ilgın,Tuztünel,YZV,2024,3,Danışman YZV-2,aktif,1.07,62
+DEMO-0018,Yaman,Mortablo,BIL,2024,3,Danışman BIL-2,aktif,1.63,112
+DEMO-0019,Cansu,Çiydizge,YAZ,2024,3,Danışman YAZ-2,aktif,2.53,116
+DEMO-0020,Eren,Tuzyörünge,END,2024,3,Danışman END-2,aktif,3.08,120
