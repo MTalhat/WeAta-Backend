@@ -1,0 +1,25 @@
+{
+ "match_id": 1,
+ "match_status": "ACTIVE",
+ "is_locked": false,
+ "viewer_role": "owner",
+ "viewer_alias": "Eşyayı Arayan",
+ "messages": [
+  {
+   "id": 1,
+   "match_id": 1,
+   "sender_id": "other-phone",
+   "sender_alias": "Eşyayı Bulan",
+   "content": "Merhaba, kulaklık bende.",
+   "created_at": "2026-12-27T22:11:48+00:00"
+  },
+  {
+   "id": 2,
+   "match_id": 1,
+   "sender_id": "test-phone",
+   "sender_alias": "Eşyayı Arayan",
+   "content": "Yarın 12:00 uygun mu?",
+   "created_at": "2026-12-27T22:11:48+00:00"
+  }
+ ]
+}

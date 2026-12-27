@@ -1,0 +1,429 @@
+{
+ "items": [
+  {
+   "id": 12,
+   "entry_type": "lost",
+   "category": "clothing",
+   "is_sensitive": false,
+   "public_title": "Bordo Püsküllü Atkım Kayboldu",
+   "public_description": "Mühendislik kantininde bordo püsküllü atkımı unuttum.",
+   "image_path": null,
+   "location_text": "Mühendislik Kantini",
+   "building": "Mühendislik",
+   "status": "open",
+   "reporter_alias": "Elif (Arayan)",
+   "created_at": "2026-12-27T21:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Atkı/Giysi",
+   "attributes": {
+    "primary_color": "bordo",
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "puskullu",
+     "atki"
+    ]
+   },
+   "event_time": "2026-12-27T21:03:27+00:00",
+   "custody_type": null,
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 11,
+   "entry_type": "found",
+   "category": "keys",
+   "is_sensitive": false,
+   "public_title": "Kırmızı İpli Yurt Anahtarlığı",
+   "public_description": "Üzerinde 3 anahtar ve mini kedi figürü bulunan anahtarlık.",
+   "image_path": null,
+   "location_text": "Yemekhane Girişi",
+   "building": "Yemekhane",
+   "status": "open",
+   "reporter_alias": "Selin (Bulan)",
+   "created_at": "2026-12-27T21:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Anahtar",
+   "attributes": {
+    "primary_color": "kirmizi",
+    "secondary_color": "gumus",
+    "brand": null,
+    "material": "metal",
+    "size": "kucuk",
+    "distinctive_tags": [
+     "kedi",
+     "anahtarlik",
+     "yurt"
+    ]
+   },
+   "event_time": "2026-12-27T21:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 10,
+   "entry_type": "found",
+   "category": "glasses",
+   "is_sensitive": false,
+   "public_title": "Siyah Çerçeveli Gözlük ve Gri Kılıf",
+   "public_description": "Ring durağı bankında sert kılıfı içinde numaralı gözlük bulundu.",
+   "image_path": null,
+   "location_text": "Ana Ring Durağı",
+   "building": "Ring Durağı",
+   "status": "open",
+   "reporter_alias": "Kerem (Bulan)",
+   "created_at": "2026-12-27T19:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Gözlük",
+   "attributes": {
+    "primary_color": "siyah",
+    "secondary_color": "gri",
+    "brand": null,
+    "material": "plastik",
+    "size": "kucuk",
+    "distinctive_tags": [
+     "kilifli",
+     "numarali",
+     "gozluk"
+    ]
+   },
+   "event_time": "2026-12-27T19:03:27+00:00",
+   "custody_type": "DROPPED_OFF",
+   "dropoff_location": "Merkez Kütüphane Danışma",
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 9,
+   "entry_type": "found",
+   "category": "bottle",
+   "is_sensitive": false,
+   "public_title": "Lacivert Metal Termos",
+   "public_description": "Yemekhane önünde üzerinde kamp stickerları olan çelik termos.",
+   "image_path": null,
+   "location_text": "Yemekhane Önü",
+   "building": "Yemekhane",
+   "status": "open",
+   "reporter_alias": "Zeynep (Bulan)",
+   "created_at": "2026-12-27T20:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Termos/Matara",
+   "attributes": {
+    "primary_color": "lacivert",
+    "secondary_color": "gumus",
+    "brand": "Stanley",
+    "material": "metal",
+    "size": "orta",
+    "distinctive_tags": [
+     "stickerli",
+     "termos",
+     "cizik"
+    ]
+   },
+   "event_time": "2026-12-27T20:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 8,
+   "entry_type": "found",
+   "category": "clothing",
+   "is_sensitive": false,
+   "public_title": "Bordo Püsküllü Örgü Atkı",
+   "public_description": "Mühendislik kantininde sandalyede unutulmuş markasız bordo örgü atkı.",
+   "image_path": null,
+   "location_text": "Mühendislik Kantini",
+   "building": "Mühendislik",
+   "status": "open",
+   "reporter_alias": "Mert (Bulan)",
+   "created_at": "2026-12-27T22:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Atkı/Giysi",
+   "attributes": {
+    "primary_color": "bordo",
+    "secondary_color": null,
+    "brand": null,
+    "material": "orgu",
+    "size": "orta",
+    "distinctive_tags": [
+     "puskullu",
+     "atki",
+     "orgu"
+    ]
+   },
+   "event_time": "2026-12-27T22:03:27+00:00",
+   "custody_type": "DROPPED_OFF",
+   "dropoff_location": "Mühendislik B Kapısı Güvenlik",
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 7,
+   "entry_type": "found",
+   "category": "headphones",
+   "is_sensitive": false,
+   "public_title": "Siyah JBL Bluetooth Kulaklık",
+   "public_description": "Kütüphane 2. kat sessiz çalışma masasında silikon kılıflı kutusuyla bulundu.",
+   "image_path": null,
+   "location_text": "Kütüphane 2. Kat",
+   "building": "Kütüphane",
+   "status": "open",
+   "reporter_alias": "Ayşe (Bulan)",
+   "created_at": "2026-12-27T21:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Kulaklık",
+   "attributes": {
+    "primary_color": "siyah",
+    "secondary_color": null,
+    "brand": "JBL",
+    "material": "plastik",
+    "size": "kucuk",
+    "distinctive_tags": [
+     "bluetooth",
+     "kilifli",
+     "kulaklik"
+    ]
+   },
+   "event_time": "2026-12-27T21:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 6,
+   "entry_type": "lost",
+   "category": "id_card",
+   "is_sensitive": true,
+   "public_title": "Lost Id Card (Private Match)",
+   "public_description": "Reported missing — contact via private claim.",
+   "image_path": null,
+   "location_text": "Campus",
+   "building": "Central Library",
+   "status": "returned",
+   "reporter_alias": "Sahip 1",
+   "created_at": "2026-12-27T23:03:27+00:00",
+   "has_private_owner_record": true,
+   "category_label": "Öğrenci Kartı/Kimlik",
+   "attributes": {
+    "primary_color": null,
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "kimlik"
+    ]
+   },
+   "event_time": "2026-12-20T00:00:00Z",
+   "custody_type": null,
+   "dropoff_location": null,
+   "lifecycle_status": "RESOLVED"
+  },
+  {
+   "id": 5,
+   "entry_type": "found",
+   "category": "id_card",
+   "is_sensitive": true,
+   "public_title": "Sensitive Id Card (Redacted)",
+   "public_description": "Personal document redacted for privacy.",
+   "image_path": null,
+   "location_text": "Kasa",
+   "building": "Yemekhane",
+   "status": "returned",
+   "reporter_alias": "Bulan 1",
+   "created_at": "2026-12-27T23:03:27+00:00",
+   "has_private_owner_record": true,
+   "category_label": "Öğrenci Kartı/Kimlik",
+   "attributes": {
+    "primary_color": null,
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "kimlik"
+    ]
+   },
+   "event_time": "2026-12-27T23:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "RESOLVED"
+  },
+  {
+   "id": 4,
+   "entry_type": "lost",
+   "category": "bottle",
+   "is_sensitive": false,
+   "public_title": "Teal Insulated Water Bottle",
+   "public_description": "Has a small mountain sticker near the bottom. Lost after afternoon lecture.",
+   "image_path": null,
+   "location_text": "CS Building Room 204",
+   "building": "CS Building",
+   "status": "open",
+   "reporter_alias": "Deniz",
+   "created_at": "2026-12-27T18:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Termos/Matara",
+   "attributes": {
+    "primary_color": "turkuaz",
+    "secondary_color": null,
+    "brand": null,
+    "material": "metal",
+    "size": "kucuk",
+    "distinctive_tags": [
+     "teal",
+     "insulated",
+     "water",
+     "bottle",
+     "small",
+     "mountain",
+     "sticker",
+     "bottom"
+    ]
+   },
+   "event_time": "2026-12-27T18:03:27+00:00",
+   "custody_type": null,
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 3,
+   "entry_type": "found",
+   "category": "mouse",
+   "is_sensitive": false,
+   "public_title": "Matte Black Wireless Mouse",
+   "public_description": "Compact Bluetooth mouse left near the power strip at Atrium Table 2.",
+   "image_path": null,
+   "location_text": "Engineering Hall Atrium",
+   "building": "Engineering Hall",
+   "status": "open",
+   "reporter_alias": "Sam K.",
+   "created_at": "2026-12-27T16:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Elektronik/Mouse",
+   "attributes": {
+    "primary_color": "siyah",
+    "secondary_color": "mavi",
+    "brand": null,
+    "material": null,
+    "size": "kucuk",
+    "distinctive_tags": [
+     "matte",
+     "black",
+     "wireless",
+     "mouse",
+     "compact",
+     "bluetooth",
+     "power",
+     "strip"
+    ]
+   },
+   "event_time": "2026-12-27T16:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 2,
+   "entry_type": "found",
+   "category": "charger",
+   "is_sensitive": false,
+   "public_title": "White 65W USB-C Laptop Charger",
+   "public_description": "Braided white USB-C cable with 65W brick found under a desk.",
+   "image_path": null,
+   "location_text": "Central Library 2F Desk Area",
+   "building": "Central Library",
+   "status": "open",
+   "reporter_alias": "Desk Staff",
+   "created_at": "2026-12-27T19:03:27+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Elektronik/Şarj Aleti",
+   "attributes": {
+    "primary_color": "beyaz",
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "white",
+     "65w",
+     "usb",
+     "laptop",
+     "charger",
+     "braided",
+     "cable",
+     "brick"
+    ]
+   },
+   "event_time": "2026-12-27T19:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 1,
+   "entry_type": "found",
+   "category": "id_card",
+   "is_sensitive": true,
+   "public_title": "Sensitive Student ID Found (Redacted)",
+   "public_description": "Student ID card recovered near Engineering Hall entrance. Full name, photo, and ID number are hidden for privacy. Use Verify Match to claim.",
+   "image_path": null,
+   "location_text": "Engineering Hall Lobby",
+   "building": "Engineering Hall",
+   "status": "open",
+   "reporter_alias": "Maya (Finder)",
+   "created_at": "2026-12-27T21:03:27+00:00",
+   "has_private_owner_record": true,
+   "category_label": "Öğrenci Kartı/Kimlik",
+   "attributes": {
+    "primary_color": "kirmizi",
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "sensitive",
+     "student",
+     "redacted",
+     "card",
+     "recovered",
+     "entrance",
+     "full",
+     "name"
+    ]
+   },
+   "event_time": "2026-12-27T21:03:27+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "lifecycle_status": "OPEN"
+  }
+ ],
+ "matches": [
+  {
+   "id": 2,
+   "lost_item_id": 12,
+   "found_item_id": 8,
+   "score": 100.0,
+   "status": "ACTIVE",
+   "created_at": "2026-12-27T23:03:27+00:00",
+   "message_count": 0
+  },
+  {
+   "id": 1,
+   "lost_item_id": 6,
+   "found_item_id": 5,
+   "score": 99.0,
+   "status": "RESOLVED",
+   "created_at": "2026-12-27T23:03:27+00:00",
+   "message_count": 1
+  }
+ ],
+ "stats": {
+  "open_found_count": 8,
+  "open_lost_count": 2,
+  "active_matches_count": 1,
+  "resolved_count": 2
+ }
+}

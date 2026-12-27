@@ -125,9 +125,15 @@ class _ShellState extends State<Shell> {
           AppTab.complaints => const ComplaintsScreen(),
           AppTab.study => StudyScreen(onGoLibrary: () => go(AppTab.library)),
           AppTab.agent => AgentScreen(
-              onNavigate: (target) => go(switch (target) {
+              onOpen: (page) => go(switch (page) {
                 'clubs' => AppTab.clubs,
                 'exam_prep' => AppTab.examPrep,
+                'library' => AppTab.library,
+                'meal' => AppTab.yogunluk, // the server still calls the crowd page this
+                'rag' => AppTab.rag,
+                'lost-found' => AppTab.lostFound,
+                'complaints' => AppTab.complaints,
+                'study' => AppTab.study,
                 _ => AppTab.home,
               }),
             ),

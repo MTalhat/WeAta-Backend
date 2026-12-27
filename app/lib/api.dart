@@ -79,6 +79,25 @@ Future<Json> api(String path, {String method = 'GET', Object? body, Map<String, 
   }, usesModel ? _slow : _quick);
 }
 
+/// One JSON object per line, as the server writes them.
+Stream<Json> apiLines(String path, Object body) async* {
+  try {
+    final request = http.Request('POST', _uri(path))
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode(body);
+    if (_personal.any(path.startsWith)) request.headers.addAll(await asMe());
+    final r = await httpClient.send(request).timeout(_slow);
+    if (r.statusCode != 200) _read(await http.Response.fromStream(r)); // throws the server's message
+    await for (final line in r.stream.transform(utf8.decoder).transform(const LineSplitter()).timeout(_slow)) {
+      if (line.isNotEmpty) yield jsonDecode(line) as Json;
+    }
+  } on TimeoutException {
+    throw ApiError('The server took too long. Please try again.');
+  } on http.ClientException {
+    throw ApiError('Could not reach the server. Is it running?');
+  }
+}
+
 Future<Json> apiForm(
   String path,
   Map<String, String> fields, {
@@ -114,6 +133,9 @@ Future<String> _savedId(String key) async {
 
 /// Temporary identity until the shared campus login exists.
 Future<Map<String, String>> asMe() async => {'X-User-Id': await _savedId('weata-user-id')};
+
+/// Lost & Found sends this id to everyone who is connected, so it must not be the user id.
+Future<Map<String, String>> asLostFound() async => {'X-User-Id': await _savedId('weata-lost-found-id')};
 
 /// Who gets "seat is free" alerts. The server shows it to every client, so it must not be the user id.
 Future<String> watcherId() => _savedId('weata-watcher-id');

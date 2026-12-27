@@ -2840,6 +2840,31 @@ def api_list_lost_found(
         conn.close()
 
 
+@router.get("/api/lost-found/admin")
+def api_admin_lost_found(x_staff_code: str | None = Header(default=None, alias="X-Staff-Code")):
+    """Staff view: every listing, read only. No ID details, user ids or chat content."""
+    expected = os.environ.get("LOST_FOUND_STAFF_CODE", "1")
+    if not secrets.compare_digest((x_staff_code or "").encode(), expected.encode()):
+        raise HTTPException(403, "Staff code is wrong.")
+    conn = get_conn()
+    try:
+        _ensure_lf_tables(conn)
+        rows = dict_rows(conn.execute("SELECT * FROM lost_found_items ORDER BY id DESC").fetchall())
+        items = [{k: v for k, v in _enrich_public_item(conn, r).items() if k != "user_id"} for r in rows]
+        matches = dict_rows(
+            conn.execute(
+                """
+                SELECT m.id, m.lost_item_id, m.found_item_id, m.score, m.status, m.created_at,
+                       (SELECT COUNT(*) FROM lf_match_messages x WHERE x.match_id = m.id AND x.sender_id != 'system') AS message_count
+                FROM lf_item_matches m ORDER BY m.id DESC
+                """
+            ).fetchall()
+        )
+        return {"items": items, "matches": matches, "stats": _private_pool_stats(conn)}
+    finally:
+        conn.close()
+
+
 @router.get("/api/lost-found/my-items")
 def api_get_my_items(
     user_id: str | None = Query(default=None),

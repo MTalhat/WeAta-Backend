@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'l10n.dart';
@@ -262,12 +263,12 @@ class Btn extends StatelessWidget {
 }
 
 class Field extends StatelessWidget {
-  const Field(this.controller, this.hint, {super.key, this.lines = 1, this.max, this.number = false, this.onChanged, this.onSubmitted});
+  const Field(this.controller, this.hint, {super.key, this.lines = 1, this.max, this.number = false, this.hidden = false, this.onChanged, this.onSubmitted});
   final TextEditingController controller;
   final String hint;
   final int lines;
   final int? max;
-  final bool number;
+  final bool number, hidden;
   final ValueChanged<String>? onChanged, onSubmitted;
 
   @override
@@ -276,6 +277,7 @@ class Field extends StatelessWidget {
         minLines: lines,
         maxLines: lines == 1 ? 1 : lines + 3,
         maxLength: max,
+        obscureText: hidden,
         keyboardType: number ? TextInputType.number : null,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
@@ -299,7 +301,7 @@ class Pick<T> extends StatelessWidget {
             value: value,
             isExpanded: true,
             dropdownColor: context.colors.surface,
-            style: TextStyle(fontSize: 15, color: context.colors.text),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 15, color: context.colors.text),
             items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(tr(e.value), overflow: TextOverflow.ellipsis))],
             onChanged: (v) => v == null ? null : onChanged(v),
           ),
@@ -328,6 +330,9 @@ class Tabs<T> extends StatelessWidget {
           ),
       ]);
 }
+
+/// Opens a web page over the app. Replaced in tests.
+Future<void> Function(String url) openLink = (url) => launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
 
 /// Asks camera or gallery, then returns a photo already reduced for upload. Replaced in tests.
 Future<Uint8List?> Function(BuildContext context) pickPhoto = _pickPhoto;
@@ -422,6 +427,20 @@ class PhotoThumb extends StatelessWidget {
 }
 
 void toast(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(text))));
+
+Future<bool> confirm(BuildContext context, String title, String text, String yes) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr(title)),
+        content: Text(tr(text)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: Text(tr(yes))),
+        ],
+      ),
+    ) ==
+    true;
 
 Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildContext) body) => showModalBottomSheet<T>(
       context: context,

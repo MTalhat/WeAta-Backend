@@ -2,16 +2,18 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../ui.dart';
+import 'agent_cards.dart';
+import 'agent_chat.dart';
 
 class AgentScreen extends StatefulWidget {
-  const AgentScreen({super.key, this.onNavigate});
-  final ValueChanged<String>? onNavigate;
+  const AgentScreen({super.key, required this.onOpen});
+
+  /// Takes a page name as the server writes it.
+  final ValueChanged<String> onOpen;
 
   @override
   State<AgentScreen> createState() => _AgentScreenState();
 }
-
-final List<({String role, String text, List<Json> results})> _savedAgentMessages = [];
 
 const _lookUpShortcuts = <(String, String, Json)>[
   ('Finals', 'exam_calendar', {}),
@@ -36,246 +38,115 @@ const _quickPrompts = <String>[
   'Bu hafta ne var?',
 ];
 
-class _AgentScreenState extends LoaderState<AgentScreen> {
-  final _input = TextEditingController();
-  final _scroll = ScrollController();
-  List<({String role, String text, List<Json> results})> get _messages => _savedAgentMessages;
-  List<Json> _actions = [];
-  bool _sending = false;
-  bool _acting = false;
+/// Pages the assistant can open, as the server names them.
+const _pages = {
+  'home': 'Board',
+  'library': 'Library',
+  'meal': 'Yoğunluk',
+  'rag': 'Ask Campus',
+  'lost-found': 'Lost & Found',
+  'complaints': 'Reports',
+  'study': 'Study',
+  'clubs': 'Clubs',
+};
 
-  void _clearChat() {
-    setState(() {
-      _messages.clear();
-      error = null;
-    });
-  }
+class _AgentScreenState extends LoaderState<AgentScreen> {
+  final _input = TextEditingController(), _scroll = ScrollController();
+  final chat = agentChat;
+  int _seen = 0;
+  bool _wasBusy = false;
 
   @override
-  Future<void> load() async {
-    final d = await api('/api/agent/actions');
-    update(() => _actions = listOf(d['actions']));
+  void initState() {
+    super.initState();
+    chat.addListener(_changed);
+    _seen = chat.messages.length;
+    if (_seen > 0) _toEnd();
   }
 
   @override
   void dispose() {
+    chat.removeListener(_changed);
     _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  void _scrollBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  @override
+  Future<void> load() => chat.sync();
+
+  void _changed() {
+    update(() {});
+    // Follow the conversation, but stay put when only a card changes.
+    if (chat.messages.length > _seen || chat.busy || _wasBusy) _toEnd();
+    _seen = chat.messages.length;
+    _wasBusy = chat.busy;
   }
 
-  Future<void> _send([String? preset]) async {
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      });
+
+  Future<void> _then(Future<String?> turn) async {
+    final page = await turn;
+    if (mounted && _pages.containsKey(page)) widget.onOpen(page!);
+  }
+
+  void _send([String? preset]) {
     final text = (preset ?? _input.text).trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty || chat.busy) return;
     FocusScope.of(context).unfocus();
-    final history = _messages
-        .map((m) => {'role': m.role, 'content': m.text})
-        .toList();
-    setState(() {
-      _messages.add((role: 'user', text: text, results: const []));
-      _input.clear();
-      _sending = true;
-      error = null;
-    });
-    _scrollBottom();
-    try {
-      final res = await api(
-        '/api/agent/chat',
-        method: 'POST',
-        body: {'message': text, 'history': history},
-        usesModel: true,
-      );
-      final reply = '${res['reply'] ?? ''}'.trim();
-      final results = listOf(res['actions']);
-      update(() {
-        _messages.add((
-          role: 'assistant',
-          text: reply.isEmpty ? tr('Done — check the cards below.') : reply,
-          results: results,
-        ));
-      });
-      await refresh(quiet: true);
-    } on ApiError catch (e) {
-      update(() => error = e.message);
-    } finally {
-      update(() => _sending = false);
-      _scrollBottom();
+    _input.clear();
+    _then(chat.ask(text));
+  }
+
+  void _run(String label, String tool, [Json args = const {}]) => _then(chat.run(label, tool, args));
+
+  Widget? _result(Json r) {
+    if (cardId(r) case final id?) return ActionCard(chat, chat.cards[id] ?? r['action'] as Json, key: ValueKey(id));
+    if (r['tool'] == 'exam_question') return PracticeCard(chat, r, onUpload: () => widget.onOpen('exam_prep'));
+    if (r['tool'] == 'open_page') {
+      final name = _pages[r['page']];
+      return name == null ? null : Btn('Go to $name', () => widget.onOpen('${r['page']}'), tonal: true, icon: Icons.arrow_forward);
     }
+    if (r['columns'] == null) return null;
+    return TableCard(r, next: chat.busy
+        ? null
+        : switch (r['tool']) {
+            'my_grades' => (label: 'Final needed?', run: (row) => _run(tr('Final needed: ${row[0]}'), 'final_needed', {'course': '${row[0]}'})),
+            'my_transcript' => (label: 'Issue doc', run: (row) => _run(tr('Course result: ${row[1]}'), 'prepare_document', {'kind': 'course_result', 'course': '${row[1]}'})),
+            _ => null,
+          });
   }
 
-  Future<void> _runQuick(String label, String tool, [Json args = const {}]) async {
-    if (_sending) return;
-    setState(() {
-      _messages.add((role: 'user', text: label, results: const []));
-      _sending = true;
-      error = null;
-    });
-    _scrollBottom();
-    try {
-      final res = await api(
-        '/api/agent/run',
-        method: 'POST',
-        body: {'tool': tool, 'args': args},
-      );
-      final ok = truthy(res['ok']);
-      final msg = !ok
-          ? '${res['error'] ?? 'Could not run that.'}'
-          : truthy(res['needs_approval'])
-              ? 'Review the card below and approve if it looks good.'
-              : '${res['title'] ?? res['note'] ?? 'Done.'}';
-      update(() {
-        _messages.add((
-          role: 'assistant',
-          text: tr(msg),
-          results: ok ? [res] : const [],
-        ));
-      });
-      await refresh(quiet: true);
-    } on ApiError catch (e) {
-      update(() => error = e.message);
-    } finally {
-      update(() => _sending = false);
-      _scrollBottom();
-    }
-  }
-
-  Future<void> _decide(String actionId, String decision) async {
-    setState(() => _acting = true);
-    await act(() async {
-      await api('/api/agent/actions/$actionId/$decision', method: 'POST');
-      await load();
-    });
-    update(() => _acting = false);
-  }
-
-  Widget _actionCard(Json a) {
-    final status = '${a['status'] ?? 'pending'}';
-    final isPending = status == 'pending';
-    final isDone = status == 'done';
-    final details = a['details'] is Map ? (a['details'] as Map) : const {};
-    final res = a['result'] is Json ? a['result'] as Json : null;
-    final tone = isPending ? Tone.warning : (isDone ? Tone.success : Tone.neutral);
-
-    return Panel(
-      tone: isPending ? tone : null,
-      children: [
-        Row(children: [
-          Icon(
-            isPending ? Icons.shield_outlined : (isDone ? Icons.check_circle_outline : Icons.cancel_outlined),
-            color: context.colors.tone(tone).base,
-            size: 18,
+  Widget _bubble(String text, {bool mine = false}) => Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 310),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+          decoration: BoxDecoration(
+            color: mine ? context.colors.primary : context.colors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: mine ? context.colors.primary : context.colors.line),
           ),
-          const SizedBox(width: 8),
-          Expanded(child: strong('${a['title'] ?? 'Action'}')),
-          Pill(status, tone: tone),
-        ]),
-        for (final entry in details.entries)
-          small('${entry.key}: ${entry.value is List ? (entry.value as List).join(', ') : entry.value}', tone: Tone.neutral),
-        if (res != null && '${res['message'] ?? ''}'.isNotEmpty)
-          Notice('${res['message']}', tone: Tone.success),
-        if (isPending)
-          Row(children: [
-            Expanded(
-              child: Btn(
-                'Approve',
-                _acting ? null : () => _decide('${a['id']}', 'approve'),
-                busy: _acting,
-                icon: Icons.check,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Btn(
-                'Cancel',
-                _acting ? null : () => _decide('${a['id']}', 'cancel'),
-                tone: Tone.danger,
-                tonal: true,
-                icon: Icons.close,
-              ),
-            ),
-          ]),
-      ],
-    );
-  }
-
-  Widget _resultCard(Json r) {
-    if (truthy(r['needs_approval']) && r['action'] is Json) {
-      return _actionCard(r['action'] as Json);
-    }
-    final tool = '${r['tool'] ?? ''}';
-    final title = '${r['title'] ?? tool}';
-    final rows = r['rows'] is List ? (r['rows'] as List) : const [];
-    final cols = r['columns'] is List ? (r['columns'] as List).map((e) => '$e').toList() : const <String>[];
-    final note = '${r['note'] ?? ''}';
-    if (title.isEmpty && rows.isEmpty && note.isEmpty) return const SizedBox.shrink();
-    return Panel(
-      children: [
-        if (title.isNotEmpty) strong(title, size: 13.5),
-        if (rows.isNotEmpty)
-          for (final row in rows.take(12)) ...[
-            if (row is List)
-              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                Expanded(
-                  child: small(
-                    [
-                      for (var i = 0; i < row.length; i++)
-                        i < cols.length ? '${cols[i]}: ${row[i]}' : '${row[i]}',
-                    ].join(' · '),
-                    tone: Tone.neutral,
-                  ),
-                ),
-                if (tool == 'my_grades' && row.isNotEmpty)
-                  TextButton(
-                    onPressed: _sending
-                        ? null
-                        : () => _runQuick(
-                              tr('Final needed: ${row[0]}'),
-                              'final_needed',
-                              {'course': '${row[0]}'},
-                            ),
-                    child: Text(tr('Final needed?'), style: const TextStyle(fontSize: 11.5)),
-                  ),
-                if (tool == 'my_transcript' && row.length > 1)
-                  TextButton(
-                    onPressed: _sending
-                        ? null
-                        : () => _runQuick(
-                              tr('Course result: ${row[1]}'),
-                              'prepare_document',
-                              {'kind': 'course_result', 'course': '${row[1]}'},
-                            ),
-                    child: Text(tr('Issue doc'), style: const TextStyle(fontSize: 11.5)),
-                  ),
-              ])
-            else
-              small('$row', tone: Tone.neutral),
-          ],
-        if (note.isNotEmpty) small(note),
-      ],
-    );
-  }
-
-  Widget _shortcutChip(String label, String tool, Json args, {Tone tone = Tone.neutral}) => ActionChip(
-        label: Text(tr(label), style: const TextStyle(fontSize: 12.5)),
-        onPressed: _sending ? null : () => _runQuick(tr(label), tool, args),
-        side: BorderSide(color: tone == Tone.primary ? context.colors.primary : context.colors.line),
+          child: mine ? Text(text, style: TextStyle(color: context.colors.onPrimary, fontSize: 13.5, height: 1.4)) : MarkdownBody(text),
+        ),
       );
+
+  Widget _chip(String label, VoidCallback onTap, {bool strong = false}) => ActionChip(
+        label: Text(tr(label), style: const TextStyle(fontSize: 12.5)),
+        onPressed: chat.busy ? null : onTap,
+        side: BorderSide(color: strong ? context.colors.primary : context.colors.line),
+      );
+
+  Widget _shortcut((String, String, Json) s) => _chip(s.$1, () => _run(tr(s.$1), s.$2, s.$3), strong: s.$2.startsWith('prepare_'));
+
+  Widget _group(String title, List<Widget> chips) => Panel(children: [strong(title, size: 14), Wrap(spacing: 6, runSpacing: 6, children: chips)]);
 
   @override
   Widget build(BuildContext context) {
-    final pending = _actions.where((a) => a['status'] == 'pending').toList();
+    final messages = chat.messages, loose = chat.looseCards;
+    final waiting = loose.where((a) => a['status'] == 'pending').length;
     return Column(
       children: [
         Expanded(
@@ -284,6 +155,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
             child: ListView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
               children: spaced([
                 Row(children: [
@@ -294,92 +166,46 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                       small('Timetables, exams, clubs & errands — every write asks your approval first.'),
                     ]),
                   ),
-                  if (_messages.isNotEmpty)
-                    Btn('Clear', _clearChat, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
+                  if (messages.isNotEmpty) Btn('Clear', chat.busy ? null : chat.clear, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
                 ]),
-                if (widget.onNavigate != null)
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    Btn('Exam Prep', () => widget.onNavigate!('exam_prep'), tonal: true, icon: Icons.quiz_outlined),
-                    Btn('Clubs', () => widget.onNavigate!('clubs'), tonal: true, icon: Icons.groups_outlined),
-                  ]),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  Btn('Exam Prep', () => widget.onOpen('exam_prep'), tonal: true, icon: Icons.quiz_outlined),
+                  Btn('Clubs', () => widget.onOpen('clubs'), tonal: true, icon: Icons.groups_outlined),
+                ]),
                 if (error != null) Notice(error!, tone: Tone.danger),
-                if (pending.isNotEmpty) ...[
-                  small('Pending approvals (${pending.length})', tone: Tone.warning, weight: FontWeight.w600),
-                  for (final a in pending) _actionCard(a),
+                if (loose.isNotEmpty) ...[
+                  waiting > 0 ? small('Pending approvals ($waiting)', tone: Tone.warning, weight: FontWeight.w600) : small('Actions', weight: FontWeight.w600),
+                  for (final a in loose) ActionCard(chat, a, key: ValueKey('${a['id']}')),
                 ],
-                if (_messages.isEmpty) ...[
-                  Panel(children: [
-                    strong('Ask a quick question', size: 14),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final q in _quickPrompts)
-                        ActionChip(
-                          label: Text(tr(q), style: const TextStyle(fontSize: 12.5)),
-                          onPressed: _sending ? null : () => _send(tr(q)),
-                          side: BorderSide(color: context.colors.primary),
-                        ),
-                    ]),
-                  ]),
-                  Panel(children: [
-                    strong('Look up', size: 14),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final s in _lookUpShortcuts) _shortcutChip(s.$1, s.$2, s.$3),
-                    ]),
-                  ]),
-                  Panel(children: [
-                    strong('Actions', size: 14),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final s in _errandShortcuts) _shortcutChip(s.$1, s.$2, s.$3, tone: Tone.primary),
-                    ]),
-                  ]),
+                if (messages.isEmpty) ...[
+                  _group('Ask a quick question', [for (final q in _quickPrompts) _chip(q, () => _send(tr(q)), strong: true)]),
+                  _group('Look up', [for (final s in _lookUpShortcuts) _shortcut(s)]),
+                  _group('Actions', [for (final s in _errandShortcuts) _shortcut(s)]),
                 ],
-                for (final m in _messages) ...[
-                  Align(
-                    alignment: m.role == 'user' ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Container(
-                      constraints: const BoxConstraints(maxWidth: 310),
-                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: m.role == 'user' ? context.colors.primary : context.colors.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: m.role == 'user' ? context.colors.primary : context.colors.line),
-                      ),
-                      child: m.role == 'user'
-                          ? Text(m.text, style: TextStyle(color: context.colors.onPrimary, fontSize: 13.5, height: 1.4))
-                          : MarkdownBody(m.text),
-                    ),
-                  ),
-                  for (final r in m.results) _resultCard(r),
+                for (final m in messages) ...[
+                  if (m.text.isNotEmpty) _bubble(m.text, mine: m.role == 'user'),
+                  for (final r in m.results) ?_result(r),
                 ],
-                if (_sending)
+                if (chat.busy && chat.partial.isNotEmpty)
+                  _bubble(chat.partial)
+                else if (chat.busy)
                   Row(children: [
                     const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                     const SizedBox(width: 8),
-                    small('Thinking locally…'),
+                    Expanded(child: small(chat.status.isEmpty ? 'Looking into your question…' : chat.status)),
                   ]),
+                if (chat.error != null) Notice(chat.error!, tone: Tone.danger), // at the end, where the student is reading
               ], 12),
             ),
           ),
         ),
-        if (_messages.isNotEmpty)
+        if (messages.isNotEmpty)
           DecoratedBox(
-            decoration: BoxDecoration(
-              color: context.colors.surface,
-              border: Border(top: BorderSide(color: context.colors.line)),
-            ),
+            decoration: BoxDecoration(color: context.colors.surface, border: Border(top: BorderSide(color: context.colors.line))),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(children: [
-                for (final s in [..._errandShortcuts, ..._lookUpShortcuts]) ...[
-                  _shortcutChip(
-                    s.$1,
-                    s.$2,
-                    s.$3,
-                    tone: s.$2.startsWith('prepare_') ? Tone.primary : Tone.neutral,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-              ]),
+              child: Row(children: [for (final s in [..._errandShortcuts, ..._lookUpShortcuts]) Padding(padding: const EdgeInsets.only(right: 6), child: _shortcut(s))]),
             ),
           ),
         DecoratedBox(
@@ -387,11 +213,12 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             child: Row(children: [
-              Expanded(child: Field(_input, 'Ask the campus agent…')),
+              Expanded(child: Field(_input, 'Ask the campus agent…', max: 2000, onSubmitted: (_) => _send())),
               const SizedBox(width: 8),
               IconButton.filled(
+                tooltip: tr('Send message'),
                 style: IconButton.styleFrom(foregroundColor: context.colors.onPrimary),
-                onPressed: _sending ? null : () => _send(),
+                onPressed: chat.busy ? null : _send,
                 icon: const Icon(Icons.send),
               ),
             ]),

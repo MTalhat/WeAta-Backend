@@ -30,9 +30,13 @@ void main() {
   late Map<String, dynamic>? seat; // session at LIB-02
   late String? seatOwner; // its token
   late List<Json> alerts;
+  late Map<String, Object> replies; // to Lost & Found actions
+  late bool staffList; // the server has the staff endpoint
 
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'weata-lost-found-id': 'test-phone'}); // the owner of the recorded listings
+    replies = {};
+    staffList = true;
     language.value = 'en';
     mine = [];
     seen = [];
@@ -60,6 +64,8 @@ void main() {
         mine.first['status'] = 'open';
         return ok({'report': detail()});
       }
+      if (path == 'lost-found/admin' && !staffList) return http.Response('{"detail":"no"}', 422);
+      if (path.startsWith('lost-found') && r.method != 'GET') return ok(replies[path] ?? const <String, dynamic>{});
       if (path == 'tables/watch-alerts') {
         final now = alerts;
         alerts = [];
@@ -182,6 +188,29 @@ void main() {
       await tab(t, icon);
       await settle(t);
       await read();
+      if (icon == Icons.search) {
+        for (final view in ['Eşyamı Kaybettim', 'Eşya Buldum', 'İlanlarım (5)']) {
+          await t.drag(find.byType(ListView).first, const Offset(0, 9000), warnIfMissed: false);
+          await settle(t);
+          await t.tap(find.text(view));
+          await settle(t);
+          await read();
+        }
+        await t.drag(find.byType(ListView).first, const Offset(0, 9000), warnIfMissed: false);
+        await settle(t);
+        await t.tap(find.text('Yetkili Girişi'));
+        await settle(t);
+        all.addAll(written(t));
+        await t.enterText(find.byType(TextField).last, '1');
+        await t.tap(find.text('Giriş yap'));
+        await settle(t);
+        expect(find.text('Tüm kayıp eşya ilanları'), findsOneWidget);
+        expect(find.textContaining('Etkin eşleşme: 1'), findsOneWidget);
+        expect(find.textContaining('%100 eşleşme · 0 mesaj'), findsWidgets);
+        await read();
+        Navigator.of(t.element(find.byType(ListView).first)).pop();
+        await settle(t);
+      }
       if (icon == Icons.report_problem_outlined) {
         await t.drag(find.byType(ListView).first, const Offset(0, 6000), warnIfMissed: false);
         await settle(t);
@@ -327,6 +356,188 @@ void main() {
     }
     expect(find.byIcon(Icons.location_on), findsOneWidget);
     expect(find.text('Use this location'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  String bodyOf(String path) => latin1.decode((seen.lastWhere((r) => r.url.path.endsWith(path)) as http.Request).bodyBytes);
+  bool called(String path) => seen.any((r) => r.url.path.endsWith(path));
+
+  testWidgets('matches show the drop-off place and can be rejected after confirming', (t) async {
+    await start(t, height: 3000);
+    await tab(t, Icons.search);
+    expect(find.text('Matches (3)'), findsOneWidget);
+    expect(find.text('Left at: Mühendislik B kapısı, güvenlik'), findsOneWidget);
+    expect(find.text('Colour ✓'), findsWidgets);
+    expect(find.text('verified_id_match'), findsNothing);
+    await t.tap(find.text('Not my item').first);
+    await settle(t);
+    await t.tap(find.text('Cancel'));
+    await settle(t);
+    expect(called('/reject'), isFalse);
+    await t.tap(find.text('Not my item').first);
+    await settle(t);
+    await t.tap(find.text('Yes, remove the match'));
+    await settle(t);
+    expect(called('/reject'), isTrue);
+    await t.tap(find.text('Mark all as read'));
+    await settle(t);
+    expect(called('/notifications/read-all'), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the chat knows which messages are mine', (t) async {
+    await start(t, height: 3000);
+    await tab(t, Icons.search);
+    await t.tap(find.descendant(of: find.byKey(const ValueKey('m1')), matching: find.text('Open chat')));
+    await settle(t);
+    final other = t.getTopLeft(find.text('Merhaba, kulaklık bende.')).dx, mine = t.getTopLeft(find.text('Yarın 12:00 uygun mu?')).dx;
+    expect(mine, greaterThan(other + 40));
+    expect(find.text('You are looking for this item'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, 'Olur');
+    await t.tap(find.byTooltip('Send message'));
+    await settle(t);
+    expect(jsonDecode(utf8.decode((seen.lastWhere((r) => r.method == 'POST') as http.Request).bodyBytes)), {'content': 'Olur'});
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a lost listing needs a time and sends what the AI filled in', (t) async {
+    replies['lost-found/extract-text'] = {
+      'category': 'clothing', 'title': 'Bordo atkı', 'location_zone': 'kantin', 'building': 'mühendislik', // as the real model answers
+      'attributes': {'primary_color': 'bordo', 'secondary_color': null, 'brand': null, 'material': 'örgü', 'size': null, 'distinctive_tags': ['püskül']},
+    };
+    await start(t, height: 1800);
+    await tab(t, Icons.search);
+    await t.tap(find.text('I lost something'));
+    await settle(t);
+    await t.enterText(find.byType(TextField).first, 'atkımı unuttum');
+    await settle(t);
+    await t.tap(find.text('Save and look for a match'), warnIfMissed: false);
+    await settle(t);
+    expect(called('/lost'), isFalse);
+    await t.tap(find.text('Fill the form with AI'));
+    await settle(t);
+    expect(find.text('bordo'), findsOneWidget);
+    await t.tap(find.text('Yesterday'));
+    await settle(t);
+    await t.tap(find.text('Save and look for a match'));
+    await settle(t);
+    final sent = jsonDecode(utf8.decode((seen.lastWhere((r) => r.url.path.endsWith('/lost')) as http.Request).bodyBytes)) as Json, now = DateTime.now();
+    expect((sent['category'], sent['title'], sent['building'], sent['location_text'], sent['use_ai']), ('clothing', 'Bordo atkı', 'Mühendislik', 'kantin', false));
+    expect(sent['attributes']['distinctive_tags'], ['püskül']);
+    expect(DateTime.parse('${sent['event_time']}').toLocal(), DateTime(now.year, now.month, now.day - 1));
+    expect(find.textContaining('saved privately'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a private card never gives its text to the AI', (t) async {
+    await start(t, height: 1800);
+    await tab(t, Icons.search);
+    await t.tap(find.text('I lost something'));
+    await settle(t);
+    await t.tap(find.text('Let the AI decide'));
+    await settle(t);
+    await t.tap(find.text('Student ID card (private)').last);
+    await settle(t);
+    expect(find.text('Fill the form with AI'), findsNothing);
+    await t.enterText(find.byType(TextField).at(2), '4821');
+    await t.tap(find.text('Today'));
+    await settle(t);
+    await t.tap(find.text('Save and look for a match'));
+    await settle(t);
+    final sent = jsonDecode(bodyOf('/lost')) as Json;
+    expect((sent['use_ai'], sent['id_last4'], sent.containsKey('free_text')), (false, '4821', false));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a found item left somewhere needs the place, and its photo is always checked', (t) async {
+    await start(t, height: 1800);
+    await tab(t, Icons.search);
+    await t.tap(find.text('I found something'));
+    await settle(t);
+    await t.tap(find.text('Photo of the found item or ID card'));
+    await settle(t);
+    await t.tap(find.text('I left it somewhere'));
+    await settle(t);
+    await t.tap(find.text('Save and look for a match'), warnIfMissed: false);
+    await settle(t);
+    expect(called('/found'), isFalse);
+    await t.enterText(find.widgetWithText(TextField, 'e.g. Engineering gate B, security'), 'B gate');
+    await settle(t);
+    await t.tap(find.text('Save and look for a match'));
+    await settle(t);
+    final sent = bodyOf('/found');
+    for (final (name, value) in [('custody_type', 'DROPPED_OFF'), ('dropoff_location', 'B gate'), ('use_ai', 'true')]) {
+      expect(sent, contains('name="$name"\r\n\r\n$value'));
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an alert does not empty a half-filled form', (t) async {
+    await start(t, height: 1800);
+    await tab(t, Icons.search);
+    await t.tap(find.text('I lost something'));
+    await settle(t);
+    await t.enterText(find.byType(TextField).first, 'atkımı unuttum');
+    live.add({'type': 'lf_message', 'match_id': 1, 'message': {'sender_id': 'other-phone'}});
+    await settle(t);
+    expect(find.text('New message about your match'), findsOneWidget);
+    expect(find.text('atkımı unuttum'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('delete asks first; a new message shows an alert', (t) async {
+    await start(t, height: 3000);
+    await tab(t, Icons.search);
+    live.add({'type': 'lf_message', 'match_id': 99, 'message': {'sender_id': 'someone'}}); // not my match
+    live.add({'type': 'lf_message', 'match_id': 1, 'message': {'sender_id': 'test-phone'}}); // my own
+    await settle(t);
+    expect(find.text('New message about your match'), findsNothing);
+    live.add({'type': 'lf_message', 'match_id': 1, 'message': {'sender_id': 'other-phone'}});
+    await settle(t);
+    expect(find.text('New message about your match'), findsOneWidget);
+    await t.tap(find.text('My listings (5)'));
+    await settle(t);
+    expect(find.text('Waiting for a match'), findsOneWidget); // only the keys have no match
+    await t.tap(find.byTooltip('Delete listing').first);
+    await settle(t);
+    expect(seen.any((r) => r.method == 'DELETE'), isFalse);
+    await t.tap(find.text('Yes, delete it'));
+    await settle(t);
+    expect(seen.any((r) => r.method == 'DELETE'), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  Future<void> staff(WidgetTester t, String password) async {
+    await start(t, height: 3200);
+    await tab(t, Icons.search);
+    await t.tap(find.text('Staff login'));
+    await settle(t);
+    await t.enterText(find.byType(TextField).last, password);
+    await t.tap(find.text('Log in'));
+    await settle(t);
+  }
+
+  testWidgets('staff see every listing, but only with the password', (t) async {
+    await staff(t, '2');
+    expect(find.text('Wrong password.'), findsOneWidget);
+    expect(called('/admin'), isFalse);
+    await t.enterText(find.byType(TextField).last, '1');
+    await t.tap(find.text('Log in'));
+    await settle(t);
+    expect(find.text('All lost & found listings'), findsOneWidget);
+    expect(find.text('All (12)'), findsOneWidget);
+    expect(find.textContaining('Matched with:'), findsWidgets);
+    await t.tap(find.textContaining('Returned (').last);
+    await settle(t);
+    expect(find.text('Name, ID number and photo are hidden.'), findsWidgets);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a server without the staff list shows only the totals', (t) async {
+    staffList = false;
+    await staff(t, '1');
+    expect(find.textContaining('only the totals are shown'), findsOneWidget);
+    expect(find.textContaining('All ('), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

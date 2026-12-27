@@ -1,1 +1,541 @@
-{"visibility":"private_match_only","items":[],"claims":[],"matches":[],"notifications":[],"unread_notifications":0,"stats":{"open_found_count":3,"open_lost_count":1,"active_matches_count":0,"resolved_count":0}}
+{
+ "visibility": "private_match_only",
+ "viewer_id": "test-phone",
+ "items": [
+  {
+   "id": 12,
+   "entry_type": "found",
+   "category": "id_card",
+   "is_sensitive": true,
+   "public_title": "Sensitive Id Card (Redacted)",
+   "public_description": "Personal document redacted for privacy.",
+   "image_path": null,
+   "location_text": "Kasa önü",
+   "building": "Yemekhane",
+   "status": "matched",
+   "reporter_alias": "Bulan 4821",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "has_private_owner_record": true,
+   "category_label": "Öğrenci Kartı/Kimlik",
+   "attributes": {
+    "primary_color": null,
+    "secondary_color": null,
+    "brand": null,
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "kimlik"
+    ]
+   },
+   "event_time": "2026-12-27T22:11:48+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "user_id": "REDACTED",
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 10,
+   "entry_type": "found",
+   "category": "mouse",
+   "is_sensitive": false,
+   "public_title": "Gri Logitech fare",
+   "public_description": "Gri Logitech fare",
+   "image_path": null,
+   "location_text": "Giriş",
+   "building": "Kütüphane",
+   "status": "returned",
+   "reporter_alias": "Bulan 4821",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Elektronik/Mouse",
+   "attributes": {
+    "primary_color": "gri",
+    "secondary_color": null,
+    "brand": "Logitech",
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "fare"
+    ]
+   },
+   "event_time": "2026-12-27T22:11:48+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "user_id": "test-phone",
+   "lifecycle_status": "RESOLVED"
+  },
+  {
+   "id": 9,
+   "entry_type": "lost",
+   "category": "keys",
+   "is_sensitive": false,
+   "public_title": "Üç anahtarlı mavi anahtarlık",
+   "public_description": "Üç anahtarlı mavi anahtarlık",
+   "image_path": null,
+   "location_text": "Campus",
+   "building": "",
+   "status": "open",
+   "reporter_alias": "Öğrenci 4821",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Anahtar",
+   "attributes": {
+    "primary_color": "mavi",
+    "secondary_color": null,
+    "brand": "Mavi",
+    "material": null,
+    "size": null,
+    "distinctive_tags": [
+     "anahtarli",
+     "anahtarlik"
+    ]
+   },
+   "event_time": "2026-12-20T00:00:00Z",
+   "custody_type": null,
+   "dropoff_location": null,
+   "user_id": "test-phone",
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 8,
+   "entry_type": "lost",
+   "category": "clothing",
+   "is_sensitive": false,
+   "public_title": "Bordo örgü atkı",
+   "public_description": "Bordo örgü atkı",
+   "image_path": null,
+   "location_text": "Kantin",
+   "building": "Mühendislik",
+   "status": "open",
+   "reporter_alias": "Öğrenci 4821",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Atkı/Giysi",
+   "attributes": {
+    "primary_color": "bordo",
+    "secondary_color": null,
+    "brand": null,
+    "material": "orgu",
+    "size": null,
+    "distinctive_tags": [
+     "atki"
+    ]
+   },
+   "event_time": "2026-12-20T00:00:00Z",
+   "custody_type": null,
+   "dropoff_location": null,
+   "user_id": "test-phone",
+   "lifecycle_status": "OPEN"
+  },
+  {
+   "id": 6,
+   "entry_type": "lost",
+   "category": "headphones",
+   "is_sensitive": false,
+   "public_title": "Siyah JBL kulaklık",
+   "public_description": "Siyah JBL kulaklık",
+   "image_path": null,
+   "location_text": "Kütüphane",
+   "building": "Kütüphane",
+   "status": "open",
+   "reporter_alias": "Öğrenci 4821",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "has_private_owner_record": false,
+   "category_label": "Kulaklık",
+   "attributes": {
+    "primary_color": "siyah",
+    "secondary_color": null,
+    "brand": "JBL",
+    "material": null,
+    "size": "kucuk",
+    "distinctive_tags": [
+     "çıkartma",
+     "kulaklik"
+    ]
+   },
+   "event_time": "2026-12-20T00:00:00Z",
+   "custody_type": null,
+   "dropoff_location": null,
+   "user_id": "test-phone",
+   "lifecycle_status": "OPEN"
+  }
+ ],
+ "claims": [
+  {
+   "id": 1,
+   "found_item_id": 12,
+   "claimant_alias": "Verified Owner",
+   "claim_code": "REDACTED",
+   "match_confidence": 99,
+   "handoff_note": "Private verified handoff — owner shows code or last 4 digits.",
+   "status": "verified",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "public_title": "Sensitive Id Card (Redacted)",
+   "is_sensitive": true,
+   "location_text": "Kasa önü",
+   "match_id": 4
+  }
+ ],
+ "matches": [
+  {
+   "id": 3,
+   "lost_item_id": 11,
+   "found_item_id": 10,
+   "score": 100.0,
+   "matched_fields": [
+    "Kategori ✓",
+    "Renk ✓",
+    "Marka ✓",
+    "Konum ✓",
+    "Etiketler ✓"
+   ],
+   "status": "RESOLVED",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "chat_available": true,
+   "chat_locked": true,
+   "lost_item": {
+    "id": 11,
+    "entry_type": "lost",
+    "category": "mouse",
+    "is_sensitive": false,
+    "public_title": "Gri Logitech fare",
+    "public_description": "Gri Logitech fare",
+    "image_path": null,
+    "location_text": "Giriş",
+    "building": "Kütüphane",
+    "status": "returned",
+    "reporter_alias": "Öğrenci 9",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Elektronik/Mouse",
+    "attributes": {
+     "primary_color": "gri",
+     "secondary_color": null,
+     "brand": "Logitech",
+     "material": null,
+     "size": null,
+     "distinctive_tags": [
+      "fare"
+     ]
+    },
+    "event_time": "2026-12-20T00:00:00Z",
+    "custody_type": null,
+    "dropoff_location": null,
+    "user_id": "other-phone",
+    "lifecycle_status": "RESOLVED"
+   },
+   "found_item": {
+    "id": 10,
+    "entry_type": "found",
+    "category": "mouse",
+    "is_sensitive": false,
+    "public_title": "Gri Logitech fare",
+    "public_description": "Gri Logitech fare",
+    "image_path": null,
+    "location_text": "Giriş",
+    "building": "Kütüphane",
+    "status": "returned",
+    "reporter_alias": "Bulan 4821",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Elektronik/Mouse",
+    "attributes": {
+     "primary_color": "gri",
+     "secondary_color": null,
+     "brand": "Logitech",
+     "material": null,
+     "size": null,
+     "distinctive_tags": [
+      "fare"
+     ]
+    },
+    "event_time": "2026-12-27T22:11:48+00:00",
+    "custody_type": "WITH_FINDER",
+    "dropoff_location": null,
+    "user_id": "test-phone",
+    "lifecycle_status": "RESOLVED"
+   }
+  },
+  {
+   "id": 2,
+   "lost_item_id": 8,
+   "found_item_id": 7,
+   "score": 100.0,
+   "matched_fields": [
+    "Kategori ✓",
+    "Renk ✓",
+    "Konum ✓",
+    "Etiketler ✓",
+    "Materyal ✓"
+   ],
+   "status": "ACTIVE",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "custody_type": "DROPPED_OFF",
+   "dropoff_location": "Mühendislik B kapısı, güvenlik",
+   "chat_available": false,
+   "chat_locked": false,
+   "lost_item": {
+    "id": 8,
+    "entry_type": "lost",
+    "category": "clothing",
+    "is_sensitive": false,
+    "public_title": "Bordo örgü atkı",
+    "public_description": "Bordo örgü atkı",
+    "image_path": null,
+    "location_text": "Kantin",
+    "building": "Mühendislik",
+    "status": "open",
+    "reporter_alias": "Öğrenci 4821",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Atkı/Giysi",
+    "attributes": {
+     "primary_color": "bordo",
+     "secondary_color": null,
+     "brand": null,
+     "material": "orgu",
+     "size": null,
+     "distinctive_tags": [
+      "atki"
+     ]
+    },
+    "event_time": "2026-12-20T00:00:00Z",
+    "custody_type": null,
+    "dropoff_location": null,
+    "user_id": "test-phone",
+    "lifecycle_status": "OPEN"
+   },
+   "found_item": {
+    "id": 7,
+    "entry_type": "found",
+    "category": "clothing",
+    "is_sensitive": false,
+    "public_title": "Bordo örgü atkı",
+    "public_description": "Bordo örgü atkı",
+    "image_path": null,
+    "location_text": "Kantin",
+    "building": "Mühendislik",
+    "status": "open",
+    "reporter_alias": "Bulan 2214",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Atkı/Giysi",
+    "attributes": {
+     "primary_color": "bordo",
+     "secondary_color": null,
+     "brand": null,
+     "material": "orgu",
+     "size": null,
+     "distinctive_tags": [
+      "atki"
+     ]
+    },
+    "event_time": "2026-12-27T22:11:48+00:00",
+    "custody_type": "DROPPED_OFF",
+    "dropoff_location": "Mühendislik B kapısı, güvenlik",
+    "user_id": "other-phone",
+    "lifecycle_status": "OPEN"
+   }
+  },
+  {
+   "id": 4,
+   "lost_item_id": 13,
+   "found_item_id": 12,
+   "score": 99.0,
+   "matched_fields": [
+    "verified_id_match"
+   ],
+   "status": "ACTIVE",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "chat_available": true,
+   "chat_locked": false,
+   "lost_item": {
+    "id": 13,
+    "entry_type": "lost",
+    "category": "id_card",
+    "is_sensitive": true,
+    "public_title": "Claim for Sensitive Id Card (Redacted)",
+    "public_description": "Direct match / claim initiated by owner.",
+    "image_path": null,
+    "location_text": "Kasa önü",
+    "building": "Yemekhane",
+    "status": "matched",
+    "reporter_alias": "Sahibi",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Öğrenci Kartı/Kimlik",
+    "attributes": {
+     "primary_color": null,
+     "secondary_color": null,
+     "brand": null,
+     "material": null,
+     "size": null,
+     "distinctive_tags": []
+    },
+    "event_time": "2026-12-27T22:11:48+00:00",
+    "custody_type": null,
+    "dropoff_location": null,
+    "user_id": "REDACTED",
+    "lifecycle_status": "OPEN"
+   },
+   "found_item": {
+    "id": 12,
+    "entry_type": "found",
+    "category": "id_card",
+    "is_sensitive": true,
+    "public_title": "Sensitive Id Card (Redacted)",
+    "public_description": "Personal document redacted for privacy.",
+    "image_path": null,
+    "location_text": "Kasa önü",
+    "building": "Yemekhane",
+    "status": "matched",
+    "reporter_alias": "Bulan 4821",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": true,
+    "category_label": "Öğrenci Kartı/Kimlik",
+    "attributes": {
+     "primary_color": null,
+     "secondary_color": null,
+     "brand": null,
+     "material": null,
+     "size": null,
+     "distinctive_tags": [
+      "kimlik"
+     ]
+    },
+    "event_time": "2026-12-27T22:11:48+00:00",
+    "custody_type": "WITH_FINDER",
+    "dropoff_location": null,
+    "user_id": "REDACTED",
+    "lifecycle_status": "OPEN"
+   }
+  },
+  {
+   "id": 1,
+   "lost_item_id": 6,
+   "found_item_id": 5,
+   "score": 95.3,
+   "matched_fields": [
+    "Kategori ✓",
+    "Renk ✓",
+    "Marka ✓",
+    "Konum ✓",
+    "Etiketler ✓"
+   ],
+   "status": "ACTIVE",
+   "created_at": "2026-12-27T22:11:48+00:00",
+   "custody_type": "WITH_FINDER",
+   "dropoff_location": null,
+   "chat_available": true,
+   "chat_locked": false,
+   "lost_item": {
+    "id": 6,
+    "entry_type": "lost",
+    "category": "headphones",
+    "is_sensitive": false,
+    "public_title": "Siyah JBL kulaklık",
+    "public_description": "Siyah JBL kulaklık",
+    "image_path": null,
+    "location_text": "Kütüphane",
+    "building": "Kütüphane",
+    "status": "open",
+    "reporter_alias": "Öğrenci 4821",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Kulaklık",
+    "attributes": {
+     "primary_color": "siyah",
+     "secondary_color": null,
+     "brand": "JBL",
+     "material": null,
+     "size": "kucuk",
+     "distinctive_tags": [
+      "çıkartma",
+      "kulaklik"
+     ]
+    },
+    "event_time": "2026-12-20T00:00:00Z",
+    "custody_type": null,
+    "dropoff_location": null,
+    "user_id": "test-phone",
+    "lifecycle_status": "OPEN"
+   },
+   "found_item": {
+    "id": 5,
+    "entry_type": "found",
+    "category": "headphones",
+    "is_sensitive": false,
+    "public_title": "Siyah JBL kulaklık",
+    "public_description": "Siyah JBL kulaklık",
+    "image_path": null,
+    "location_text": "2. kat",
+    "building": "Kütüphane",
+    "status": "open",
+    "reporter_alias": "Bulan 2214",
+    "created_at": "2026-12-27T22:11:48+00:00",
+    "has_private_owner_record": false,
+    "category_label": "Kulaklık",
+    "attributes": {
+     "primary_color": "siyah",
+     "secondary_color": null,
+     "brand": "JBL",
+     "material": null,
+     "size": null,
+     "distinctive_tags": [
+      "kulaklik"
+     ]
+    },
+    "event_time": "2026-12-27T22:11:48+00:00",
+    "custody_type": "WITH_FINDER",
+    "dropoff_location": null,
+    "user_id": "other-phone",
+    "lifecycle_status": "OPEN"
+   }
+  }
+ ],
+ "notifications": [
+  {
+   "id": 6,
+   "user_id": "test-phone",
+   "match_id": 4,
+   "message": "Owner (Sahibi) matched 'Sensitive Id Card (Redacted)' — open chat to coordinate meetup.",
+   "is_read": false,
+   "created_at": "2026-12-27T22:11:48+00:00"
+  },
+  {
+   "id": 5,
+   "user_id": "test-phone",
+   "match_id": 3,
+   "message": "Bulduğun 'Gri Logitech fare' için %100 oranında bir kayıp bildirimi eşleşti.",
+   "is_read": false,
+   "created_at": "2026-12-27T22:11:48+00:00"
+  },
+  {
+   "id": 3,
+   "user_id": "test-phone",
+   "match_id": 2,
+   "message": "%100 eşleşme bulundu: 'Bordo örgü atkı'. Bırakılan yer: Mühendislik B kapısı, güvenlik.",
+   "is_read": false,
+   "created_at": "2026-12-27T22:11:48+00:00"
+  },
+  {
+   "id": 1,
+   "user_id": "test-phone",
+   "match_id": 1,
+   "message": "%95 eşleşme bulundu: 'Siyah JBL kulaklık'. Anonim sohbet başlatarak teslim alabilirsin.",
+   "is_read": false,
+   "created_at": "2026-12-27T22:11:48+00:00"
+  }
+ ],
+ "unread_notifications": 4,
+ "stats": {
+  "open_found_count": 2,
+  "open_lost_count": 3,
+  "active_matches_count": 3,
+  "resolved_count": 2
+ }
+}
