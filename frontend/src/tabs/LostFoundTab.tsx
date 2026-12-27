@@ -115,9 +115,19 @@ export default function LostFoundTab() {
     await load()
   }
 
-  const completeClaim = async (id: number) => {
-    await apiJson(`/api/lost-found/claims/${id}/verify`, { method: 'POST', body: JSON.stringify({}) })
-    await load()
+  const completeClaim = async (claim: any) => {
+    try {
+      let body: Record<string, string> = {}
+      if (claim.is_sensitive) {
+        const entered = window.prompt('Enter the claim code (ID-XXXX) or last 4 digits of the ID to complete handoff:')
+        if (!entered) return
+        body = /^ID-/i.test(entered.trim()) ? { claim_code: entered.trim() } : { last4: entered.trim() }
+      }
+      await apiJson(`/api/lost-found/claims/${claim.id}/verify`, { method: 'POST', body: JSON.stringify(body) })
+      await load()
+    } catch (e: any) {
+      window.alert(e.message || 'Verification failed')
+    }
   }
 
   return (
@@ -222,8 +232,8 @@ export default function LostFoundTab() {
                     <span className="text-slate-400 ml-2">→ {c.claimant_alias} ({c.handoff_note})</span>
                   </div>
                   {c.status !== 'completed' ? (
-                    <button onClick={() => completeClaim(c.id)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">
-                      Mark Returned
+                    <button onClick={() => completeClaim(c)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">
+                      {c.is_sensitive ? 'Verify & Return' : 'Mark Returned'}
                     </button>
                   ) : (
                     <span className="text-emerald-400 font-semibold">Completed</span>

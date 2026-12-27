@@ -1,20 +1,53 @@
-# CampusBrain
+# WeAta Backend (CampusBrain)
 
-Local-first AI campus companion powered by **Qwen4-35B-A3B + Vision (`mmproj-F16.gguf`)** running on `http://127.0.0.1:8081/v1`.
+Local-first AI campus backend + mobile mockup UI powered by **Qwen4-35B-A3B + Vision (`mmproj-F16.gguf`)** at `http://127.0.0.1:8081/v1`.
 
-## Modules
-1. **Library & Seats (`/library`, `/t/:tableId`)** — Zone-tagged QR Pomodoro:
-   - `zone=library`: strict Pomodoro focus only (timer, chime, break hold, distraction check).
-   - `zone=campus`: Pomodoro + optional opt-in collaborative mode & P2P study pings.
-2. **Meal (`/meal`)** — Snap dining queue → local VLM estimates headcount & wait time, then discards photo in RAM.
-3. **RAG (`/rag`)** — Live local Qwen4 Q&A over seats, meal waits, public-safe Lost & Found, complaints & campus hours (zero PII leaks).
-4. **Lost & Found (`/lost-found`)** — Peer-to-peer privacy firewall: safe items shown openly; IDs/cards auto-redacted with private Verify Match (`Alex Morgan` / `4821` in seed data).
-5. **Complaints (`/complaints`)** — VLM triage, severity scoring, spatial deduplication, and Student vs. Dean/Ops dispatch view + AI briefing.
-6. **Study Assistant (`/study`)** — Weekly study minutes, focus integrity (tab/phone switch detection during Pomodoro), finals calendar & local `"Where should I start?"` AI planner. *(Notes upload / knowledge quiz intentionally deferred for later.)*
+## Team Structure (Zero Merge-Conflict Layout)
+Each teammate works inside their own router file — **no need to edit `backend/main.py`**.
 
-## Run
+```text
+backend/
+├── main.py              # App init, CORS, router mounts & SPA fallback
+├── db.py                # SQLite schema & idempotent seed data
+├── llm.py               # Shared Qwen4-35B-A3B client + -np 1 asyncio lock
+├── helpers.py           # Shared sanitization, session & summary helpers
+├── requirements.txt     # Python dependencies
+├── .env.example         # LLM_BASE_URL / LLM_MODEL config template
+└── routers/
+    ├── overview.py      # /api/overview, /api/ai/status, /api/snap
+    ├── library.py       # /api/tables/*, /api/collab/*, /api/qr/*
+    ├── meal.py          # /api/meal/*
+    ├── lost_found.py    # /api/lost-found/* (PII firewall + verified P2P claims)
+    ├── complaints.py    # /api/complaints/* (dedup + Dean/Ops briefing)
+    ├── study.py         # /api/study/*, /api/curriculum/* (4-year classes)
+    └── rag.py           # /api/rag/* (privacy-safe live RAG)
+```
+
+## Fresh Clone Setup
 ```bash
-chmod +x run.sh
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # edit LLM_BASE_URL if needed
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+Or run backend + built mockup UI together from the root:
+```bash
 ./run.sh
 ```
-Open `http://localhost:8000` (or `http://<your-lan-ip>:8000` from phones on the same Wi-Fi).
+
+## API Docs
+* **Interactive Swagger UI:** `http://localhost:8000/docs`
+* **OpenAPI JSON (for mobile codegen):** `http://localhost:8000/openapi.json`
+
+## Teammate Git Workflow
+```bash
+git pull origin main
+git checkout -b feat/<your-module>
+# edit only your file under backend/routers/
+git add backend/routers/<your-module>.py
+git commit -m "Update <your-module> endpoints"
+git push -u origin feat/<your-module>
+```
+
+> **Privacy note:** `campus_brain.db*`, `uploads/*`, `.env`, and `.venv/` are gitignored. Never commit real student ID photos or databases.
