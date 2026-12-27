@@ -40,6 +40,12 @@ async def api_overview():
         meals = dict_rows(conn.execute("SELECT * FROM meal_pulses ORDER BY id DESC").fetchall())
         latest_wait = meals[0]["est_wait_min"] if meals else 0
         best_meal = min((m for m in meals[:3]), key=lambda x: x["est_wait_min"], default=None)
+        density_summary = {
+            "latest_wait_min": latest_wait,
+            "best_venue": best_meal["venue"] if best_meal else None,
+            "best_wait_min": best_meal["est_wait_min"] if best_meal else 0,
+            "best_crowd_level": best_meal["crowd_level"] if best_meal else "low",
+        }
 
         lf_open = conn.execute("SELECT COUNT(*) FROM lost_found_items WHERE status != 'returned'").fetchone()[0]
         lf_sensitive = conn.execute("SELECT COUNT(*) FROM lost_found_items WHERE is_sensitive=1 AND status != 'returned'").fetchone()[0]
@@ -51,7 +57,8 @@ async def api_overview():
 
         return {
             "library": {"free_library": free_lib, "free_campus": free_cmp, "collab_active": collab_active, "next_free_min": min(soon) if soon else 0},
-            "meal": {"latest_wait_min": latest_wait, "best_venue": best_meal["venue"] if best_meal else None, "best_wait_min": best_meal["est_wait_min"] if best_meal else 0},
+            "yogunluk": density_summary,
+            "meal": density_summary,
             "lost_found": {"active": lf_open, "sensitive_redacted": lf_sensitive},
             "complaints": {"open": comp_open, "urgent": comp_urgent},
             "study": {"weekly_hours": study["total_hours"], "avg_focus": study["avg_focus_score"], "next_final": next_final["course"] if next_final else None, "next_final_days": next_final["days_left"] if next_final else None},

@@ -291,6 +291,25 @@ Future<Uint8List?> _pickPhoto(BuildContext context) async {
   return file?.readAsBytes();
 }
 
+/// Asks camera or gallery, then returns a short video clip for local Qwen4 density analysis.
+Future<({Uint8List bytes, String filename})?> pickVideo(BuildContext context) async {
+  final source = await showModalBottomSheet<ImageSource>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.videocam_outlined), title: const Text('Video çek'), onTap: () => Navigator.pop(context, ImageSource.camera)),
+        ListTile(leading: const Icon(Icons.video_library_outlined), title: const Text('Galeriden video seç'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+      ]),
+    ),
+  );
+  if (source == null) return null;
+  final file = await ImagePicker().pickVideo(source: source, maxDuration: const Duration(seconds: 30));
+  if (file == null) return null;
+  final bytes = await file.readAsBytes();
+  final name = file.name.isNotEmpty ? file.name : 'crowd.mp4';
+  return (bytes: bytes, filename: name);
+}
+
 class PhotoBox extends StatelessWidget {
   const PhotoBox({super.key, required this.photo, required this.onChanged, required this.label});
   final Uint8List? photo;
