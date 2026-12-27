@@ -11,14 +11,18 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-import anthropic
-from dotenv import dotenv_values
+try:
+    import anthropic
+except ImportError:
+    anthropic = None  # type: ignore[assignment]
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
 from db import dict_row, dict_rows, get_conn, iso_now
-from helpers import make_cluster_id, save_safe_image
-from llm import analyze_complaint, generate_ops_briefing, resize_image_bytes
+from helpers import make_cluster_id, save_safe_image_async
+from llm import analyze_complaint, generate_ops_briefing, load_backend_env, resize_image_bytes
+
+load_backend_env()
 
 router = APIRouter(tags=["Complaints & Ops"])
 log = logging.getLogger("weata.complaints")
@@ -258,7 +262,8 @@ ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 def setting(name: str, default: str = "") -> str:
-    return os.environ.get(name) or dotenv_values(ENV_FILE).get(name) or default
+    load_backend_env()
+    return os.environ.get(name) or default
 
 
 class ModelUnavailable(Exception):
@@ -300,6 +305,8 @@ BRIEFING_SYSTEM = "You are a campus operations coordinator writing an executive 
 
 
 async def call_claude(system: str, content: Any, output_format: type[BaseModel] | None = None) -> Any:
+    if anthropic is None:
+        raise ModelUnavailable("anthropic package not installed")
     model = setting("COMPLAINT_LLM_MODEL", "claude-opus-5-6")
     kwargs: dict[str, Any] = {
         "model": model,
@@ -369,7 +376,7 @@ def normalize_triage(raw: dict[str, Any], note: str) -> dict[str, Any]:
 
 async def triage(image: bytes | None, note: str, building: str, location: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
     """Never raises for a model problem: the report must be saved either way."""
-    provider = setting("COMPLAINT_LLM_PROVIDER", "anthropic").lower()
+    provider = setting("COMPLAINT_LLM_PROVIDER", "local").lower()
     try:
         if provider == "anthropic":
             raw = await asyncio.wait_for(triage_anthropic(image, note, building, location, candidates), AI_TOTAL_TIMEOUT)
@@ -481,7 +488,7 @@ async def api_complaint_snap(
     t = await triage(photo, note, building, location_text, candidates)
     ms = int((time.perf_counter() - started) * 1000)
 
-    image_path = save_safe_image(photo, "cmp")
+    image_path = await save_safe_image_async(photo, "cmp")
     cluster = make_cluster_id(building.translate(TURKISH_TO_ASCII), t["category"], t["title"].translate(TURKISH_TO_ASCII))
     now = iso_now()
     conn = open_db()
@@ -635,7 +642,7 @@ async def api_complaints_briefing():
 
     started = time.perf_counter()
     try:
-        if setting("COMPLAINT_LLM_PROVIDER", "anthropic").lower() == "local":
+        if setting("COMPLAINT_LLM_PROVIDER", "local").lower() == "local":
             text, _ = await generate_ops_briefing(ctx)
         else:
             prompt = (

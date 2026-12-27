@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,9 +26,9 @@ def iso_offset(minutes: int = 0, hours: int = 0, days: int = 0) -> str:
 
 
 def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
@@ -35,6 +36,7 @@ def get_conn() -> sqlite3.Connection:
 def init_db() -> None:
     conn = get_conn()
     try:
+        conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS tables (
@@ -46,7 +48,8 @@ def init_db() -> None:
                 has_outlet INTEGER NOT NULL DEFAULT 1,
                 capacity INTEGER NOT NULL DEFAULT 4,
                 pos_x INTEGER NOT NULL DEFAULT 0,
-                pos_y INTEGER NOT NULL DEFAULT 0
+                pos_y INTEGER NOT NULL DEFAULT 0,
+                qr_code TEXT
             );
 
             CREATE TABLE IF NOT EXISTS table_sessions (
@@ -62,7 +65,8 @@ def init_db() -> None:
                 collab_note TEXT,
                 distraction_count INTEGER NOT NULL DEFAULT 0,
                 away_seconds INTEGER NOT NULL DEFAULT 0,
-                session_token TEXT NOT NULL
+                session_token TEXT NOT NULL,
+                owner_alias TEXT
             );
 
             CREATE TABLE IF NOT EXISTS collab_pings (
@@ -176,66 +180,147 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS curriculum_courses (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                faculty TEXT NOT NULL DEFAULT 'Bilgisayar Mühendisliği',
                 code TEXT NOT NULL,
                 name TEXT NOT NULL,
                 year INTEGER NOT NULL CHECK (year BETWEEN 1 AND 4),
                 semester INTEGER NOT NULL CHECK (semester BETWEEN 1 AND 8),
                 term TEXT NOT NULL CHECK (term IN ('Fall', 'Spring')),
-                credits INTEGER NOT NULL DEFAULT 3,
+                credits REAL NOT NULL DEFAULT 3.0,
+                instructor TEXT,
+                grade TEXT,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS seat_watchers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                table_id TEXT NOT NULL REFERENCES tables(id) ON DELETE CASCADE,
+                watcher_id TEXT NOT NULL,
+                notified INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                UNIQUE(table_id, watcher_id)
             );
             """
         )
         conn.commit()
+        _migrate_curriculum_columns(conn)
         _seed_if_empty(conn)
         _seed_curriculum_if_empty(conn)
     finally:
         conn.close()
 
 
+FACULTIES = [
+    "Bilgisayar Mühendisliği",
+    "Endüstri Mühendisliği",
+    "Yazılım Mühendisliği",
+    "Yapay Zeka Mühendisliği",
+]
+
+
+def _migrate_curriculum_columns(conn: sqlite3.Connection) -> None:
+    """Safely upgrade existing SQLite DBs without touching Lost & Found or other user data."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(curriculum_courses)").fetchall()}
+    if "faculty" not in cols:
+        conn.execute("ALTER TABLE curriculum_courses ADD COLUMN faculty TEXT NOT NULL DEFAULT 'Bilgisayar Mühendisliği'")
+    if "instructor" not in cols:
+        conn.execute("ALTER TABLE curriculum_courses ADD COLUMN instructor TEXT")
+    if "grade" not in cols:
+        conn.execute("ALTER TABLE curriculum_courses ADD COLUMN grade TEXT")
+    sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(table_sessions)").fetchall()}
+    if "owner_alias" not in sess_cols:
+        conn.execute("ALTER TABLE table_sessions ADD COLUMN owner_alias TEXT")
+    tbl_cols = {r[1] for r in conn.execute("PRAGMA table_info(tables)").fetchall()}
+    if "qr_code" not in tbl_cols:
+        conn.execute("ALTER TABLE tables ADD COLUMN qr_code TEXT")
+    for row in conn.execute("SELECT id, qr_code FROM tables").fetchall():
+        if not row[1]:
+            conn.execute("UPDATE tables SET qr_code=? WHERE id=?", (secrets.token_urlsafe(8), row[0]))
+    conn.commit()
+
+
+REAL_MBM_COURSES = [
+    # 1. Yarıyıl (Year 1, Fall)
+    ("Bilgisayar Mühendisliği", "FKM123", "Kimya", 1, 1, "Fall", 6.0, "Prof.Dr. Osman Nuri ATA", "AA"),
+    ("Bilgisayar Mühendisliği", "MBM101", "Bilgisayar Mühendisliğine Giriş", 1, 1, "Fall", 2.0, "Doç.Dr. Barış ÖZYER", "AA"),
+    ("Bilgisayar Mühendisliği", "MBM103", "Programlamaya Giriş", 1, 1, "Fall", 6.0, "Dr. Öğr. Üyesi Esra ÇELİK", "AA"),
+    ("Bilgisayar Mühendisliği", "MBM105", "Bilişim Teknolojilerine Giriş", 1, 1, "Fall", 2.0, "Doç.Dr. Ahmet COŞKUNÇAY", "AA"),
+    ("Bilgisayar Mühendisliği", "YDZ101", "Yabancı Dil I", 1, 1, "Fall", 2.0, None, "BA"),
+    ("Bilgisayar Mühendisliği", "FFZ121", "Fizik I", 1, 1, "Fall", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "BB"),
+    ("Bilgisayar Mühendisliği", "FMT151", "Matematik I", 1, 1, "Fall", 6.0, "Prof.Dr. Halit ORHAN", "BB"),
+    # 2. Yarıyıl (Year 1, Spring)
+    ("Bilgisayar Mühendisliği", "MBM104", "Nesneye Yönelik Programlama", 1, 2, "Spring", 6.0, "Doç.Dr. Deniz DAL", "BA"),
+    ("Bilgisayar Mühendisliği", "YDZ102", "Yabancı Dil II", 1, 2, "Spring", 2.0, None, "BA"),
+    ("Bilgisayar Mühendisliği", "FFZ122", "Fizik II", 1, 2, "Spring", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "CB"),
+    ("Bilgisayar Mühendisliği", "FMT162", "Lineer Cebir", 1, 2, "Spring", 5.0, "Doç.Dr. Sait TAŞ", "CB"),
+    ("Bilgisayar Mühendisliği", "FMT170", "Ayrık Matematik", 1, 2, "Spring", 5.0, "Doç.Dr. Mesut KARABACAK", "CB"),
+    ("Bilgisayar Mühendisliği", "FMT152", "Matematik II", 1, 2, "Spring", 6.0, "Prof.Dr. Halit ORHAN", "CC"),
+    # 3. Yarıyıl (Year 2, Fall — Active)
+    ("Bilgisayar Mühendisliği", "AIT101", "Atatürk İlkeleri ve İnkılap Tarihi I", 2, 3, "Fall", 2.0, "Prof.Dr. Tolga BAŞAK", None),
+    ("Bilgisayar Mühendisliği", "FMT171", "Diferansiyel Denklemler", 2, 3, "Fall", 5.0, "Prof.Dr. Halit ORHAN", None),
+    ("Bilgisayar Mühendisliği", "MBM201", "Sayısal Tasarım", 2, 3, "Fall", 6.0, "Dr. Öğr. Üyesi Bilal USANMAZ", None),
+    ("Bilgisayar Mühendisliği", "MBM203", "Veri Yapıları ve Algoritmalar", 2, 3, "Fall", 5.0, "Dr. Öğr. Üyesi Esra ÇELİK", None),
+    ("Bilgisayar Mühendisliği", "MBM205", "Görsel Programlama", 2, 3, "Fall", 5.0, "Doç.Dr. Gülşah TÜMÜKLÜ ÖZYER", None),
+    ("Bilgisayar Mühendisliği", "MBM207", "Programlama Dilleri", 2, 3, "Fall", 5.0, "Doç.Dr. Önder ÇOBAN", None),
+    ("Bilgisayar Mühendisliği", "TDZ101", "Türk Dili I", 2, 3, "Fall", 2.0, "Öğr.Gör. Ferit AYYILDIZ", None),
+    # 4. Yarıyıl (Year 2, Spring)
+    ("Bilgisayar Mühendisliği", "AIT102", "Atatürk İlkeleri ve İnkılap Tarihi II", 2, 4, "Spring", 2.0, None, None),
+    ("Bilgisayar Mühendisliği", "FST102", "Olasılık ve İstatistik", 2, 4, "Spring", 4.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM202", "Bilgisayar Organizasyonu ve Tasarımı", 2, 4, "Spring", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM204", "Otomata Teorisi", 2, 4, "Spring", 4.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM206", "Web Programlama", 2, 4, "Spring", 4.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM208", "Elektronik Devreler", 2, 4, "Spring", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM210", "Sinyaller ve Sistemler", 2, 4, "Spring", 4.0, None, None),
+    ("Bilgisayar Mühendisliği", "TDZ102", "Türk Dili II", 2, 4, "Spring", 2.0, None, None),
+    # 5. Yarıyıl (Year 3, Fall)
+    ("Bilgisayar Mühendisliği", "MBM301", "İşletim Sistemleri", 3, 5, "Fall", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM303", "Yazılım Mühendisliği", 3, 5, "Fall", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM305", "Mikrodenetleyiciler", 3, 5, "Fall", 6.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM307", "Veri Tabanı Yönetim Sistemleri", 3, 5, "Fall", 5.0, None, None),
+    # 6. Yarıyıl (Year 3, Spring)
+    ("Bilgisayar Mühendisliği", "MBM302", "Algoritmaların Tasarım ve Analizi", 3, 6, "Spring", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM304", "Bilgisayar Ağları", 3, 6, "Spring", 6.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM306", "Paralel Programlamaya Giriş", 3, 6, "Spring", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM308", "Kontrol Sistemleri", 3, 6, "Spring", 5.0, None, None),
+    # 7. Yarıyıl (Year 4, Fall)
+    ("Bilgisayar Mühendisliği", "ISG101", "İş Sağlığı ve Güvenliği I", 4, 7, "Fall", 2.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM401", "Mobil Programlama", 4, 7, "Fall", 6.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM403", "Bilgisayar Grafiği", 4, 7, "Fall", 5.0, None, None),
+    ("Bilgisayar Mühendisliği", "MUH106", "Mühendislik Ekonomisine Giriş", 4, 7, "Fall", 3.0, None, None),
+    ("Bilgisayar Mühendisliği", "MUH107", "Seçmeli Tasarım I", 4, 7, "Fall", 5.0, None, None),
+    # 8. Yarıyıl (Year 4, Spring)
+    ("Bilgisayar Mühendisliği", "MBM402", "Bilgisayar Mühendisliği Laboratuvarı", 4, 8, "Spring", 3.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM404", "Bilgisayar Mühendisliği Uygulamaları", 4, 8, "Spring", 6.0, None, None),
+    ("Bilgisayar Mühendisliği", "MBM444", "İşletmede Mesleki Eğitim", 4, 8, "Spring", 30.0, None, None),
+    ("Bilgisayar Mühendisliği", "MUH108", "Seçmeli Tasarım II", 4, 8, "Spring", 6.0, None, None),
+    ("Bilgisayar Mühendisliği", "MUH109", "Staj", 4, 8, "Spring", 6.0, None, None),
+]
+
+
 def _seed_curriculum_if_empty(conn: sqlite3.Connection) -> None:
     prof_count = conn.execute("SELECT COUNT(*) FROM student_profile").fetchone()[0]
     if prof_count == 0:
         conn.execute(
-            "INSERT INTO student_profile (id, student_name, major, current_year, current_semester, updated_at) VALUES (1, 'Talha', 'Computer Engineering', 2, 3, ?)",
+            "INSERT INTO student_profile (id, student_name, major, current_year, current_semester, updated_at) VALUES (1, 'Student', 'Bilgisayar Mühendisliği', 2, 3, ?)",
             (iso_now(),),
         )
+    else:
+        conn.execute(
+            "UPDATE student_profile SET major='Bilgisayar Mühendisliği', current_year=2, current_semester=3 WHERE id=1 AND major='Computer Engineering'"
+        )
 
-    course_count = conn.execute("SELECT COUNT(*) FROM curriculum_courses").fetchone()[0]
-    if course_count == 0:
-        courses = [
-            # Year 1
-            ("MATH101", "Calc I", 1, 1, "Fall", 4),
-            ("PHYS101", "Physics I", 1, 1, "Fall", 4),
-            ("CS101", "Intro to Programming", 1, 1, "Fall", 4),
-            ("MATH102", "Calc II", 1, 2, "Spring", 4),
-            ("PHYS102", "Physics II", 1, 2, "Spring", 4),
-            ("CS102", "OOP & Design", 1, 2, "Spring", 3),
-            # Year 2 (Default Active: Year 2, Semester 3 Fall)
-            ("CS201", "Data Structures", 2, 3, "Fall", 4),
-            ("MATH201", "Linear Algebra", 2, 3, "Fall", 3),
-            ("EE201", "Digital Logic", 2, 3, "Fall", 3),
-            ("STAT201", "Probability & Stats", 2, 3, "Fall", 3),
-            ("CS202", "Computer Architecture", 2, 4, "Spring", 4),
-            ("CS204", "Algorithms", 2, 4, "Spring", 4),
-            ("CS206", "Database Systems", 2, 4, "Spring", 3),
-            # Year 3
-            ("CS301", "Operating Systems", 3, 5, "Fall", 4),
-            ("CS303", "Computer Networks", 3, 5, "Fall", 3),
-            ("CS305", "Software Engineering", 3, 5, "Fall", 3),
-            ("CS302", "Machine Learning", 3, 6, "Spring", 4),
-            ("CS304", "Compilers", 3, 6, "Spring", 3),
-            ("CS306", "Distributed Systems", 3, 6, "Spring", 3),
-            # Year 4
-            ("CS401", "AI & Vision Systems", 4, 7, "Fall", 3),
-            ("CS403", "Cybersecurity", 4, 7, "Fall", 3),
-            ("CS491", "Senior Capstone I", 4, 7, "Fall", 4),
-            ("CS402", "Cloud & Edge Ops", 4, 8, "Spring", 3),
-            ("CS492", "Senior Capstone II", 4, 8, "Spring", 4),
-        ]
+    has_real_mbm = conn.execute(
+        "SELECT COUNT(*) FROM curriculum_courses WHERE code='MBM203' AND faculty='Bilgisayar Mühendisliği'"
+    ).fetchone()[0]
+    if has_real_mbm == 0:
+        # Replace only the earlier synthetic placeholder courses with the real MBM curriculum.
+        conn.execute("DELETE FROM curriculum_courses WHERE code IN ('MATH101','PHYS101','CS101','MATH102','PHYS102','CS102','CS201','MATH201','EE201','STAT201','CS202','CS204','CS206','CS301','CS303','CS305','CS302','CS304','CS306','CS401','CS403','CS491','CS402','CS492')")
         conn.executemany(
-            "INSERT INTO curriculum_courses (code, name, year, semester, term, credits, created_at) VALUES (?,?,?,?,?,?,?)",
-            [(*c, iso_now()) for c in courses],
+            """
+            INSERT INTO curriculum_courses (faculty, code, name, year, semester, term, credits, instructor, grade, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            """,
+            [(*c, iso_now()) for c in REAL_MBM_COURSES],
         )
     conn.commit()
 
@@ -245,41 +330,21 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
     if count > 0:
         return
 
-    # 1. QR Tables (library = strict pomodoro only, campus = selective collaborative)
+    # 1. Exact 6 QR desks: 3 Library (strict Pomodoro) + 3 Campus (optional collab)
     tables_seed = [
-        ("LIB-01", "Quiet Pod A1", "Central Library", 2, "library", 1, 1, 15, 25),
-        ("LIB-02", "Window Desk A2", "Central Library", 2, "library", 1, 2, 38, 25),
-        ("LIB-03", "Silent Desk B1", "Central Library", 3, "library", 1, 1, 62, 25),
-        ("LIB-04", "Carrel B2", "Central Library", 3, "library", 0, 1, 84, 25),
-        ("LIB-05", "Reading Table C1", "Central Library", 1, "library", 1, 4, 28, 70),
-        ("LIB-06", "Corner Pod C2", "Central Library", 1, "library", 1, 2, 72, 70),
-        ("CMP-01", "Atrium Table 1", "Engineering Hall", 1, "campus", 1, 4, 18, 28),
-        ("CMP-02", "Atrium Table 2", "Engineering Hall", 1, "campus", 1, 4, 50, 28),
-        ("CMP-03", "Cafe Booth 3", "Student Union", 1, "campus", 1, 6, 82, 28),
-        ("CMP-04", "Courtyard Bench 1", "North Lawn", 0, "campus", 0, 4, 22, 72),
-        ("CMP-05", "Lounge Sofa 2", "CS Building", 2, "campus", 1, 5, 52, 72),
-        ("CMP-06", "Maker Table 4", "Innovation Lab", 1, "campus", 1, 6, 82, 72),
+        ("LIB-01", "Library Desk 1", "Central Library", 2, "library", 1, 1, 20, 30),
+        ("LIB-02", "Library Desk 2", "Central Library", 2, "library", 1, 1, 50, 30),
+        ("LIB-03", "Library Desk 3", "Central Library", 3, "library", 1, 2, 80, 30),
+        ("CMP-01", "Campus Table 1", "Engineering Hall", 1, "campus", 1, 4, 20, 70),
+        ("CMP-02", "Campus Table 2", "Student Union", 1, "campus", 1, 4, 50, 70),
+        ("CMP-03", "Campus Table 3", "CS Building", 2, "campus", 1, 6, 80, 70),
     ]
     conn.executemany(
-        "INSERT INTO tables (id, label, building, floor, zone, has_outlet, capacity, pos_x, pos_y) VALUES (?,?,?,?,?,?,?,?,?)",
-        tables_seed,
+        "INSERT INTO tables (id, label, building, floor, zone, has_outlet, capacity, pos_x, pos_y, qr_code) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [(*row, secrets.token_urlsafe(8)) for row in tables_seed],
     )
 
-    # 2. Sample active sessions
-    sessions_seed = [
-        ("LIB-02", "focus", 25, iso_offset(minutes=-13), iso_offset(minutes=12), None, 0, "Calc II", None, 0, 0, "seed-lib-02"),
-        ("LIB-05", "break", 25, iso_offset(minutes=-28), iso_offset(minutes=22), iso_offset(minutes=7), 0, "Physics II", None, 1, 18, "seed-lib-05"),
-        ("CMP-01", "focus", 50, iso_offset(minutes=-20), iso_offset(minutes=30), None, 1, "Data Structures", "Reviewing graph algos — open to quick questions", 0, 0, "seed-cmp-01"),
-        ("CMP-03", "focus", 25, iso_offset(minutes=-9), iso_offset(minutes=16), None, 1, "Linear Algebra", "Coffee break in ~15m, join us!", 1, 24, "seed-cmp-03"),
-    ]
-    conn.executemany(
-        """
-        INSERT INTO table_sessions
-            (table_id, status, duration_min, started_at, ends_at, break_until, collab_enabled, course_tag, collab_note, distraction_count, away_seconds, session_token)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-        """,
-        sessions_seed,
-    )
+    # Start clean — no pre-occupied seed sessions so you can test scanning & claiming all 6 desks!
 
     # 3. Sample meal pulses (zero images stored!)
     meal_seed = [
@@ -368,37 +433,7 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
         complaints_seed,
     )
 
-    # 6. Upcoming Finals Calendar (seeded relative to today!)
-    today = utc_now().date()
-    finals_seed = [
-        ("Calc II", (today + timedelta(days=2)).isoformat(), "09:30", 5, 2, "Hall A-101", "Series convergence, polar integrals, Taylor polynomials"),
-        ("Data Structures", (today + timedelta(days=4)).isoformat(), "13:00", 4, 3, "CS-204", "Graphs, Dijkstra, dynamic programming, AVL trees"),
-        ("Linear Algebra", (today + timedelta(days=6)).isoformat(), "10:00", 3, 4, "Eng-B202", "Eigenvalues, SVD, orthogonality proofs"),
-        ("Physics II", (today + timedelta(days=8)).isoformat(), "14:30", 4, 2, "Sci-110", "Maxwell equations, induction, optics"),
-    ]
-    conn.executemany(
-        "INSERT INTO finals (course, exam_date, exam_time, difficulty, confidence, location, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
-        [(*row, iso_now()) for row in finals_seed],
-    )
-
-    # 7. Past 7 days of study logs
-    logs_seed = [
-        ("Data Structures", "LIB-01", "library", 75, 0, 0, 100, "pomodoro", iso_offset(days=-6, hours=-2)),
-        ("Calc II", "LIB-03", "library", 50, 2, 48, 86, "pomodoro", iso_offset(days=-5, hours=-3)),
-        ("Linear Algebra", "CMP-01", "campus", 60, 1, 22, 92, "pomodoro", iso_offset(days=-4, hours=-1)),
-        ("Data Structures", "LIB-02", "library", 90, 0, 0, 100, "pomodoro", iso_offset(days=-3, hours=-4)),
-        ("Physics II", "CMP-03", "campus", 35, 3, 95, 72, "pomodoro", iso_offset(days=-2, hours=-2)),
-        ("Calc II", "LIB-04", "library", 50, 1, 19, 93, "pomodoro", iso_offset(days=-1, hours=-3)),
-        ("Data Structures", "LIB-02", "library", 25, 0, 0, 100, "pomodoro", iso_offset(hours=-3)),
-    ]
-    conn.executemany(
-        """
-        INSERT INTO study_logs
-            (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
-        VALUES (?,?,?,?,?,?,?,?,?)
-        """,
-        logs_seed,
-    )
+    # Finals & study logs start completely empty — 100% real dynamic data from imports & Pomodoro sessions.
 
     # 8. Static campus knowledge for RAG
     info_seed = [

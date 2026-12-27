@@ -7,9 +7,10 @@ import {
   Home,
   Search,
   Sparkles,
+  User,
   Utensils,
 } from 'lucide-react'
-import { apiJson } from './api'
+import { apiJson, getActiveUser, setActiveUser, useRealtime } from './api'
 import SnapModal from './components/SnapModal'
 import LibraryTab from './tabs/LibraryTab'
 import QrDesk from './tabs/QrDesk'
@@ -22,16 +23,39 @@ import StudyTab from './tabs/StudyTab'
 type TabId = 'home' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>('home')
-  const [deskId, setDeskId] = useState<string | null>(null)
+  const [tab, setTab] = useState<TabId>(() => {
+    const m = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
+    if (m) return 'library'
+    const saved = sessionStorage.getItem('weata_last_tab') as TabId | null
+    return saved || 'home'
+  })
+  const [deskId, setDeskId] = useState<string | null>(() => {
+    const m = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
+    return m ? m[1].toUpperCase() : null
+  })
+  const [deskScanned, setDeskScanned] = useState(() => /^\/t\/([A-Za-z0-9-]+)$/i.test(window.location.pathname))
+  const [deskCode, setDeskCode] = useState<string | null>(() => new URLSearchParams(window.location.search).get('code'))
   const [overview, setOverview] = useState<any>(null)
   const [snapOpen, setSnapOpen] = useState(false)
+  const [user, setUser] = useState<string | null>(() => getActiveUser())
+  const [userModal, setUserModal] = useState(() => !getActiveUser())
+  const [customName, setCustomName] = useState('')
+
+  const pickUser = (name: string) => {
+    const clean = name.trim()
+    if (!clean) return
+    setActiveUser(clean)
+    setUser(clean)
+    setUserModal(false)
+    setCustomName('')
+  }
 
   // Support direct QR URL scanning like /t/LIB-01?zone=library
   useEffect(() => {
     const match = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
     if (match) {
       setDeskId(match[1].toUpperCase())
+      setDeskScanned(true)
       setTab('library')
     }
   }, [])
@@ -47,22 +71,34 @@ export default function App() {
 
   useEffect(() => {
     loadOverview()
-    const iv = setInterval(loadOverview, 12000)
+    const iv = setInterval(loadOverview, 25000)
     return () => clearInterval(iv)
   }, [])
 
+  useRealtime(user, (ev) => {
+    if (ev.type === 'table_updated' || ev.type === 'seat_opened') {
+      loadOverview()
+    }
+  })
+
   const goTab = (id: TabId) => {
     setDeskId(null)
+    setDeskScanned(false)
+    setDeskCode(null)
     setTab(id)
+    sessionStorage.setItem('weata_last_tab', id)
     if (window.location.pathname !== '/') {
       window.history.replaceState({}, '', '/')
     }
   }
 
-  const openDesk = (tableId: string) => {
+  const openDesk = (tableId: string, viaScan = false, qrCode?: string | null) => {
     setDeskId(tableId)
+    setDeskScanned(viaScan)
+    setDeskCode(qrCode || null)
     setTab('library')
-    window.history.replaceState({}, '', `/t/${tableId}`)
+    const qs = qrCode ? `?code=${encodeURIComponent(qrCode)}` : viaScan ? '?scanned=1' : ''
+    window.history.replaceState({}, '', `/t/${tableId}${qs}`)
   }
 
   const tiles = [
@@ -165,6 +201,13 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setUserModal(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-xs font-semibold text-cyan-200 flex items-center gap-1.5"
+              title="Switch user"
+            >
+              <User className="w-3.5 h-3.5" /> {user || 'Sign in'}
+            </button>
             <div className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
               overview?.ai?.online
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
@@ -232,7 +275,7 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'library' && (deskId ? <QrDesk tableId={deskId} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={openDesk} />)}
+        {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
         {tab === 'meal' && <MealTab />}
         {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}
@@ -261,6 +304,29 @@ export default function App() {
       </nav>
 
       <SnapModal open={snapOpen} onClose={() => setSnapOpen(false)} onRouted={(t) => goTab(t as TabId)} />
+
+      {userModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="card-glass w-full max-w-xs rounded-3xl p-5 space-y-4 text-center">
+            <div>
+              <h2 className="text-lg font-bold text-white">Enter your name</h2>
+              <p className="text-xs text-slate-400 mt-0.5">Used for Watch Seat alerts &amp; desk check-ins.</p>
+            </div>
+            <form onSubmit={(e) => { e.preventDefault(); pickUser(customName) }} className="space-y-2.5">
+              <input
+                autoFocus
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder="Your name"
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none px-3.5 py-2.5 text-sm"
+              />
+              <button type="submit" disabled={!customName.trim()} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm">
+                Continue
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

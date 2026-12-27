@@ -1,11 +1,27 @@
+import { useEffect, useRef } from 'react'
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => res.statusText)
+  try {
+    const parsed = JSON.parse(text)
+    if (typeof parsed?.detail === 'string') return parsed.detail
+    if (Array.isArray(parsed?.detail) && parsed.detail[0]?.msg) {
+      const loc = Array.isArray(parsed.detail[0].loc) ? parsed.detail[0].loc.slice(1).join('.') : ''
+      return loc ? `${loc}: ${parsed.detail[0].msg}` : parsed.detail[0].msg
+    }
+  } catch {
+    // not json
+  }
+  return text || `HTTP ${res.status}`
+}
+
 export async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
     ...options,
   })
   if (!res.ok) {
-    const text = await res.text().catch(() => res.statusText)
-    throw new Error(text || `HTTP ${res.status}`)
+    throw new Error(await parseErrorMessage(res))
   }
   return res.json()
 }
@@ -13,8 +29,7 @@ export async function apiJson<T = any>(url: string, options?: RequestInit): Prom
 export async function apiForm<T = any>(url: string, formData: FormData): Promise<T> {
   const res = await fetch(url, { method: 'POST', body: formData })
   if (!res.ok) {
-    const text = await res.text().catch(() => res.statusText)
-    throw new Error(text || `HTTP ${res.status}`)
+    throw new Error(await parseErrorMessage(res))
   }
   return res.json()
 }
@@ -93,3 +108,72 @@ export const BUILDINGS = [
 ]
 
 export const VENUES = ['Main Dining Hall', 'Engineering Cafe', 'North Bistro']
+
+export function getActiveUser(): string | null {
+  return localStorage.getItem('weata_user')
+}
+
+export function setActiveUser(name: string): void {
+  localStorage.setItem('weata_user', name.trim())
+  window.dispatchEvent(new CustomEvent('weata-user-changed', { detail: name.trim() }))
+}
+
+export function getWatcherId(): string {
+  const user = getActiveUser()
+  if (user) return user.toLowerCase()
+  let id = localStorage.getItem('weata_watcher_id')
+  if (!id) {
+    id = `w-${Math.random().toString(36).slice(2, 10)}`
+    localStorage.setItem('weata_watcher_id', id)
+  }
+  return id
+}
+
+/** Auto-reconnecting WebSocket hook for instant phone <-> PC updates. */
+export function useRealtime(user: string | null, onEvent: (ev: any) => void) {
+  const cbRef = useRef(onEvent)
+  cbRef.current = onEvent
+
+  useEffect(() => {
+    let closed = false
+    let ws: WebSocket | null = null
+    let timer: any = null
+    let pingTimer: any = null
+
+    const connect = () => {
+      if (closed) return
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+      const qs = user ? `?user=${encodeURIComponent(user)}` : ''
+      ws = new WebSocket(`${proto}://${window.location.host}/ws${qs}`)
+
+      ws.onopen = () => {
+        pingTimer = setInterval(() => {
+          if (ws?.readyState === WebSocket.OPEN) ws.send('ping')
+        }, 25000)
+      }
+      ws.onmessage = (msg) => {
+        if (msg.data === 'pong') return
+        try {
+          cbRef.current(JSON.parse(msg.data))
+        } catch {
+          // ignore non-json
+        }
+      }
+      ws.onclose = () => {
+        clearInterval(pingTimer)
+        if (!closed) timer = setTimeout(connect, 2000)
+      }
+      ws.onerror = () => {
+        ws?.close()
+      }
+    }
+
+    connect()
+    return () => {
+      closed = true
+      clearTimeout(timer)
+      clearInterval(pingTimer)
+      ws?.close()
+    }
+  }, [user])
+}
