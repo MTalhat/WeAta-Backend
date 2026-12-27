@@ -82,7 +82,7 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
 
   void sendFound() => run(() async {
         final hdrs = await asMe();
-        final res = await apiForm('$_base/found', {'building': building, 'location_text': or(spot, 'Main Lobby'), 'reporter_alias': or(alias, 'Finder'), 'hint': text.text}, image: photo, headers: hdrs);
+        final res = await apiForm('$_base/found', {'building': building, 'location_text': or(spot, tr('Main Lobby')), 'reporter_alias': or(alias, tr('Finder')), 'hint': text.text}, image: photo, headers: hdrs);
         update(() {
           message = '${res['privacy_action']} (${seconds(res['latency_ms'])}, matches: ${res['auto_matches_created']})';
           photo = null;
@@ -94,14 +94,14 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         final secret = _private.contains(category);
         final res = await api('$_base/lost', method: 'POST', headers: hdrs, body: {
           'category': category,
-          'title': or(title, 'Lost Item'),
+          'title': or(title, tr('Lost Item')),
           'description': text.text,
           'free_text': text.text.trim().isNotEmpty ? text.text.trim() : title.text.trim(),
           'owner_name': secret && owner.text.trim().isNotEmpty ? owner.text.trim() : null,
           'id_last4': secret && last4.text.trim().isNotEmpty ? last4.text.trim() : null,
           'building': building,
           'location_text': or(spot, building),
-          'reporter_alias': or(alias, 'Student'),
+          'reporter_alias': or(alias, tr('Student')),
         });
         update(() {
           message = res['auto_matches_created'] > 0
@@ -115,19 +115,19 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
 
   void verify() => run(() async {
         final hdrs = await asMe();
-        final res = await api('$_base/check-match', method: 'POST', headers: hdrs, body: {'owner_name': owner.text, 'id_last4': last4.text, 'claimant_alias': or(alias, or(owner, 'Owner'))});
+        final res = await api('$_base/check-match', method: 'POST', headers: hdrs, body: {'owner_name': owner.text, 'id_last4': last4.text, 'claimant_alias': or(alias, or(owner, tr('Owner')))});
         update(() => matches = truthy(res['matched']) ? listOf(res['matches']) : []);
       });
 
   Future<void> claim(Json item) async {
-    final who = TextEditingController(), where = TextEditingController(text: 'Meet at Student Union lobby');
+    final who = TextEditingController(), where = TextEditingController(text: tr('Meet at Student Union lobby'));
     final ok = await sheet<bool>(context, 'Claim ${item['public_title']}', (context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: spaced([
           Field(who, 'Your name or alias'),
           Field(where, 'Pickup spot & time'),
           Btn('Create handoff code', () => Navigator.pop(context, true)),
         ], 10)));
     if (ok == true && mounted) {
-      await run(() => api('$_base/claims', method: 'POST', body: {'found_item_id': item['id'], 'claimant_alias': or(who, 'Owner'), 'handoff_note': where.text}));
+      await run(() => api('$_base/claims', method: 'POST', body: {'found_item_id': item['id'], 'claimant_alias': or(who, tr('Owner')), 'handoff_note': where.text}));
     }
   }
 

@@ -18,7 +18,7 @@ class _SnapForm extends StatefulWidget {
 class _SnapFormState extends State<_SnapForm> {
   Uint8List? photo;
   String building = 'Engineering Hall';
-  final spot = TextEditingController(text: 'Main Corridor'), note = TextEditingController();
+  final spot = TextEditingController(text: tr('Main Corridor')), note = TextEditingController();
   bool busy = false;
   String? error;
   Json? result;
@@ -50,7 +50,7 @@ class _SnapFormState extends State<_SnapForm> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: spaced(r != null
         ? [
             Notice('Filed under ${'${r['route']}'.replaceAll('_', ' ')} in ${seconds(r['latency_ms'])}. ${r['privacy_note'] ?? ''}'),
-            Btn('Open', () => Navigator.pop(context, '${r['route']}')),
+            Btn('Open it', () => Navigator.pop(context, '${r['route']}')),
           ]
         : [
             small('The local model decides whether the photo is about food, a lost item or a problem. To follow a problem yourself, use the Reports tab.'),

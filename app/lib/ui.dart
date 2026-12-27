@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
+import 'l10n.dart';
 import 'theme.dart';
 
+export 'l10n.dart';
 export 'theme.dart';
 
 /// Loads on open, then on a timer. Failures show as a line at the top.
@@ -86,12 +88,13 @@ List<Widget> spaced(List<Widget> items, double gap) => [
     ];
 
 /// Secondary text. A [tone] makes it stand out; [Tone.neutral] is the main text colour.
-Widget small(String text, {Tone? tone, FontWeight? weight}) => Builder(
-      builder: (context) => Text(text, style: TextStyle(fontSize: 12.5, height: 1.4, color: tone == null ? context.colors.muted : context.colors.tone(tone).text, fontWeight: weight)),
+/// `raw` keeps text written by a person or the AI as it is, without looking up a translation.
+Widget small(String text, {Tone? tone, FontWeight? weight, bool raw = false}) => Builder(
+      builder: (context) => Text(raw ? text : tr(text), style: TextStyle(fontSize: 12.5, height: 1.4, color: tone == null ? context.colors.muted : context.colors.tone(tone).text, fontWeight: weight)),
     );
 
-Widget strong(String text, {double size = 14.5, FontWeight weight = FontWeight.w600}) =>
-    Builder(builder: (context) => Text(text, style: TextStyle(fontSize: size, fontWeight: weight, color: context.colors.text)));
+Widget strong(String text, {double size = 14.5, FontWeight weight = FontWeight.w600, bool raw = false}) =>
+    Builder(builder: (context) => Text(raw ? text : tr(text), style: TextStyle(fontSize: size, fontWeight: weight, color: context.colors.text)));
 
 /// Section heading with the gold line on its left.
 Widget section(String text, {double size = 14.5}) => Container(
@@ -123,7 +126,7 @@ class HeaderBar extends StatelessWidget implements PreferredSizeWidget {
           padding: EdgeInsets.only(left: back ? 4 : 12, right: 10),
           decoration: BoxDecoration(gradient: Brand.header, borderRadius: BorderRadius.circular(32)),
           child: Row(children: [
-            if (back) IconButton(tooltip: 'Back', color: Brand.onHeader, onPressed: () => Navigator.maybePop(context), icon: const Icon(Icons.arrow_back)),
+            if (back) IconButton(tooltip: tr('Back'), color: Brand.onHeader, onPressed: () => Navigator.maybePop(context), icon: const Icon(Icons.arrow_back)),
             if (leading != null) Padding(padding: const EdgeInsets.only(right: 10), child: leading),
             Expanded(
               child: FittedBox(
@@ -132,8 +135,8 @@ class HeaderBar extends StatelessWidget implements PreferredSizeWidget {
                 child: Semantics(
                   header: true,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(title, style: const TextStyle(fontSize: 17, height: 1.25, fontWeight: FontWeight.w700, color: Brand.onHeader)),
-                    Text(subtitle, style: const TextStyle(fontSize: 12, height: 1.3, color: Brand.onHeaderMuted)),
+                    Text(tr(title), style: const TextStyle(fontSize: 17, height: 1.25, fontWeight: FontWeight.w700, color: Brand.onHeader)),
+                    Text(tr(subtitle), style: const TextStyle(fontSize: 12, height: 1.3, color: Brand.onHeaderMuted)),
                   ]),
                 ),
               ),
@@ -193,7 +196,7 @@ class Pill extends StatelessWidget {
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 12, color: t.base)),
-        Flexible(child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: t.text))),
+        Flexible(child: Text(tr(text), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: t.text))),
       ]),
     );
   }
@@ -217,7 +220,7 @@ class Notice extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: tone == Tone.neutral ? c.line : t.base.withValues(alpha: .3)),
         ),
-        child: Text(text, style: TextStyle(fontSize: 13, height: 1.4, color: t.text)),
+        child: Text(tr(text), style: TextStyle(fontSize: 13, height: 1.4, color: t.text)),
       ),
     );
   }
@@ -252,7 +255,7 @@ class Btn extends StatelessWidget {
           const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox.square(dimension: 15, child: CircularProgressIndicator(strokeWidth: 2)))
         else if (icon != null)
           Padding(padding: const EdgeInsets.only(right: 6), child: Icon(icon, size: 17)),
-        Flexible(child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5))),
+        Flexible(child: Text(tr(label), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5))),
       ]),
     );
   }
@@ -277,7 +280,7 @@ class Field extends StatelessWidget {
         onChanged: onChanged,
         onSubmitted: onSubmitted,
         style: const TextStyle(fontSize: 15),
-        decoration: InputDecoration(hintText: hint, counterText: ''),
+        decoration: InputDecoration(hintText: tr(hint), counterText: ''),
       );
 }
 
@@ -290,14 +293,14 @@ class Pick<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InputDecorator(
-        decoration: InputDecoration(labelText: label, contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2)),
+        decoration: InputDecoration(labelText: label == null ? null : tr(label!), contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2)),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<T>(
             value: value,
             isExpanded: true,
             dropdownColor: context.colors.surface,
             style: TextStyle(fontSize: 15, color: context.colors.text),
-            items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+            items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(tr(e.value), overflow: TextOverflow.ellipsis))],
             onChanged: (v) => v == null ? null : onChanged(v),
           ),
         ),
@@ -316,7 +319,7 @@ class Tabs<T> extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 0, children: [
         for (final e in options.entries)
           ChoiceChip(
-            label: Text(e.value),
+            label: Text(tr(e.value)),
             selected: e.key == value,
             onSelected: (_) => onChanged(e.key),
             showCheckmark: false,
@@ -334,8 +337,8 @@ Future<Uint8List?> _pickPhoto(BuildContext context) async {
     context: context,
     builder: (context) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Take a photo'), onTap: () => Navigator.pop(context, ImageSource.camera)),
-        ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Choose from gallery'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+        ListTile(leading: const Icon(Icons.photo_camera_outlined), title: Text(tr('Take a photo')), onTap: () => Navigator.pop(context, ImageSource.camera)),
+        ListTile(leading: const Icon(Icons.photo_library_outlined), title: Text(tr('Choose from gallery')), onTap: () => Navigator.pop(context, ImageSource.gallery)),
       ]),
     ),
   );
@@ -350,8 +353,8 @@ Future<({Uint8List bytes, String filename})?> pickVideo(BuildContext context) as
     context: context,
     builder: (context) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(leading: const Icon(Icons.videocam_outlined), title: const Text('Video çek'), onTap: () => Navigator.pop(context, ImageSource.camera)),
-        ListTile(leading: const Icon(Icons.video_library_outlined), title: const Text('Galeriden video seç'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+        ListTile(leading: const Icon(Icons.videocam_outlined), title: Text(tr('Video çek')), onTap: () => Navigator.pop(context, ImageSource.camera)),
+        ListTile(leading: const Icon(Icons.video_library_outlined), title: Text(tr('Galeriden video seç')), onTap: () => Navigator.pop(context, ImageSource.gallery)),
       ]),
     ),
   );
@@ -391,11 +394,11 @@ class PhotoBox extends StatelessWidget {
             decoration: BoxDecoration(color: context.colors.background, borderRadius: BorderRadius.circular(16), border: Border.all(color: context.colors.line, width: 1.5)),
             child: photo == null
                 ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.photo_camera_outlined, color: context.colors.primary, size: 28), const SizedBox(height: 6), small(label, tone: Tone.neutral)])
-                : ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(photo!, height: 180, fit: BoxFit.contain, semanticLabel: 'Selected photo')),
+                : ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(photo!, height: 180, fit: BoxFit.contain, semanticLabel: tr('Selected photo'))),
           ),
         ),
         if (photo != null)
-          Positioned(top: 4, right: 4, child: IconButton.filledTonal(tooltip: 'Remove photo', onPressed: () => onChanged(null), icon: const Icon(Icons.close, size: 18))),
+          Positioned(top: 4, right: 4, child: IconButton.filledTonal(tooltip: tr('Remove photo'), onPressed: () => onChanged(null), icon: const Icon(Icons.close, size: 18))),
       ]);
 }
 
@@ -418,7 +421,7 @@ class PhotoThumb extends StatelessWidget {
       );
 }
 
-void toast(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+void toast(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(text))));
 
 Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildContext) body) => showModalBottomSheet<T>(
       context: context,
@@ -428,7 +431,7 @@ Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildCon
         padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [Expanded(child: strong(title, size: 17)), IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))]),
+            Row(children: [Expanded(child: strong(title, size: 17)), IconButton(tooltip: tr('Close'), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))]),
             const SizedBox(height: 8),
             body(context),
           ]),

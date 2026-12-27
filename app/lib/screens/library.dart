@@ -107,7 +107,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
         Row(children: [
           Expanded(child: Pick(value: floor ?? _everyFloor, options: {_everyFloor: 'All floors', for (final f in floors) f: 'Floor $f'}, onChanged: (v) => setState(() => floor = v == _everyFloor ? null : v))),
           const SizedBox(width: 10),
-          Expanded(child: FilterChip(label: Text('Power outlet', overflow: TextOverflow.ellipsis, style: TextStyle(color: outletOnly ? context.colors.onPrimary : context.colors.muted)), selected: outletOnly, onSelected: (v) => setState(() => outletOnly = v))),
+          Expanded(child: FilterChip(label: Text(tr('Power outlet'), overflow: TextOverflow.ellipsis, style: TextStyle(color: outletOnly ? context.colors.onPrimary : context.colors.muted)), selected: outletOnly, onSelected: (v) => setState(() => outletOnly = v))),
         ]),
         if (tables.isNotEmpty && list.isEmpty) Center(child: small('No desk matches these filters.')),
         ...list.map(_desk),
@@ -121,7 +121,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
     return Panel(key: ValueKey(id), children: [
       Row(children: [
         Expanded(child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [small(id, tone: Tone.neutral, weight: FontWeight.w700), Pill(lib ? 'Focus only' : 'Collab allowed', tone: lib ? Tone.primary : Tone.info), if (own) const Pill('Your desk', tone: Tone.success)])),
-        if (truthy(t['has_outlet'])) Tooltip(message: 'Power outlet', child: Icon(Icons.power_outlined, size: 20, color: context.colors.muted)),
+        if (truthy(t['has_outlet'])) Tooltip(message: tr('Power outlet'), child: Icon(Icons.power_outlined, size: 20, color: context.colors.muted)),
       ]),
       strong('${t['label']}'),
       small('${t['building']} · Floor ${t['floor']} · ${t['capacity']} ${t['capacity'] == 1 ? 'seat' : 'seats'}'),
@@ -139,7 +139,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
         Row(children: [
           Expanded(child: Btn(own ? 'My timer' : 'Open desk', () => widget.onOpenDesk(id, null), tone: own ? Tone.primary : Tone.neutral, tonal: true)),
           if (!own) ...[const SizedBox(width: 8), _watchButton(t)],
-          if (collab && !own) ...[const SizedBox(width: 8), IconButton.filledTonal(tooltip: 'Ping $id', onPressed: () => ping(t), icon: const Icon(Icons.send_outlined, size: 19))],
+          if (collab && !own) ...[const SizedBox(width: 8), IconButton.filledTonal(tooltip: tr('Ping $id'), onPressed: () => ping(t), icon: const Icon(Icons.send_outlined, size: 19))],
         ]),
     ]);
   }
@@ -147,7 +147,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
   Widget _watchButton(Json t) {
     final on = truthy(t['is_watching']);
     return IconButton.filledTonal(
-      tooltip: on ? 'Stop waiting for ${t['id']}' : 'Tell me when ${t['id']} is free',
+      tooltip: tr(on ? 'Stop waiting for ${t['id']}' : 'Tell me when ${t['id']} is free'),
       isSelected: on,
       onPressed: () => watch(t),
       icon: Icon(on ? Icons.notifications_active : Icons.notifications_none, size: 19, color: on ? context.colors.tone(Tone.warning).base : null),
@@ -172,7 +172,7 @@ class _PingForm extends StatefulWidget {
 
 class _PingFormState extends State<_PingForm> {
   late String selected = widget.from.first;
-  final message = TextEditingController(text: 'Grabbing coffee in 10m, want to review?');
+  final message = TextEditingController(text: tr('Grabbing coffee in 10m, want to review?'));
   bool busy = false;
   String? error;
 

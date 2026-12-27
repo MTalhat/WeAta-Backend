@@ -46,6 +46,21 @@ class ChatGuards(unittest.TestCase):
         with closing(agent_records.connect()) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM agent_actions").fetchone()[0], 0)
 
+    def test_long_chat_keeps_the_last_turns_instead_of_failing(self):
+        """The phone app sends its whole chat, so the seventh question used to get an error."""
+        history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"turn-{i:02d} " + "x" * 5000} for i in range(40)]
+        seen = []
+
+        async def model(messages, tools):
+            seen.extend(m["content"] for m in messages if m["role"] != "system")
+            return {"content": "Merhaba."}
+        with patch.object(agent, "_complete", model):
+            r = self.api.post("/api/agent/chat", json={"message": "Naber", "history": history})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([c[:7] for c in seen], [f"turn-{i}" for i in range(28, 40)] + ["Naber"])
+        for bad in ("text", [{"role": "system", "content": "x"}], [1]):
+            self.assertEqual(self.api.post("/api/agent/chat", json={"message": "Naber", "history": bad}).status_code, 422)
+
     def test_explicit_draft_does_not_deliver(self):
         data = self.chat("Danışmanıma mesaj hazırla. Gönderme, önce ben bakacağım.",
                          call("prepare_message", intent="draft", **self.DRAFT), {"content": "Gönderdim."})

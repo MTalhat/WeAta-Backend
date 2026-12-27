@@ -383,7 +383,7 @@ class _ExamPrepScreenState extends LoaderState<ExamPrepScreen> {
                 Pill('${q['topic'] ?? 'Topic'}', tone: Tone.primary),
                 Pill(_weekName((q['week'] as num?)?.toInt() ?? 1), tone: Tone.info),
               ]),
-              strong('${q['question']}', size: 15.5),
+              strong('${q['question']}', size: 15.5, raw: true),
               for (final (i, opt) in options.indexed) ...[
                 Builder(builder: (_) {
                   final isChosen = chosenIndex == i;
@@ -477,7 +477,7 @@ class _ExamPrepScreenState extends LoaderState<ExamPrepScreen> {
                           ]),
                         ),
                         IconButton(
-                          tooltip: 'Remove ${f['name']}',
+                          tooltip: tr('Remove ${f['name']}'),
                           onPressed: busy ? null : () => removeFile(f),
                           icon: const Icon(Icons.delete_outline, size: 19),
                         ),

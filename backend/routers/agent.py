@@ -21,7 +21,7 @@ from typing import Any, Callable, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 import agent_records as records
 import club_records
@@ -802,6 +802,15 @@ class ChatBody(Strict):
     language: Literal["tr", "en"] = "tr"
     message: str = Field(..., min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=12)
+
+    @field_validator("history", mode="before")
+    @classmethod
+    def recent_history(cls, value: Any) -> Any:
+        """The phone app sends the whole chat. Keep the last turns instead of refusing the message."""
+        if not isinstance(value, list):
+            return value
+        return [{**t, "content": t["content"][:4000]} if isinstance(t, dict) and isinstance(t.get("content"), str) else t
+                for t in value[-12:]]
 
 
 def tool_schemas() -> list[dict[str, Any]]:

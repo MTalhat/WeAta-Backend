@@ -20,7 +20,7 @@ class StudyScreen extends StatefulWidget {
 class _StudyScreenState extends LoaderState<StudyScreen> {
   Json? data, curriculum;
   int year = 0; // 0 = this semester
-  final question = TextEditingController(text: 'I have finals starting soon. Where should I start today?');
+  final question = TextEditingController(text: tr('I have finals starting soon. Where should I start today?'));
   String? plan;
   bool planning = false;
   bool filterActiveSem = true;
@@ -122,7 +122,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   }
 
   Widget _numbers(Json d) {
-    Widget cell(String label, String value, String sub, [Tone tone = Tone.neutral]) => Expanded(child: Panel(gap: 3, children: [small(label), Text(value, style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: context.colors.tone(tone).text)), small(sub)]));
+    Widget cell(String label, String value, String sub, [Tone tone = Tone.neutral]) => Expanded(child: Panel(gap: 3, children: [small(label), Text(tr(value), style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: context.colors.tone(tone).text)), small(sub)]));
     return Column(children: [
       Row(children: [cell('Last 7 days', '${d['total_hours']}h', '${d['session_count']} sessions'), const SizedBox(width: 10), cell('Focus score', '${d['avg_focus_score']}/100', 'average', Tone.success)]),
       const SizedBox(height: 10),
@@ -180,7 +180,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
       for (final x in year == 0 ? now : all.where((x) => x['year'] == year))
         Row(key: ValueKey('c${x['id']}'), children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${x['code']} · ${x['name']}', tone: Tone.neutral, weight: FontWeight.w600), small('Sem ${x['semester']} (${x['term']}) · ${x['credits']} cr')])),
-          IconButton(tooltip: 'Delete ${x['name']}', onPressed: () => send('/api/curriculum/courses/${x['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
+          IconButton(tooltip: tr('Delete ${x['name']}'), onPressed: () => send('/api/curriculum/courses/${x['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
         ]),
     ]);
   }
@@ -215,7 +215,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
                 if ('${f['notes'] ?? ''}'.isNotEmpty) small('${f['notes']}'),
               ], 3)),
             ),
-            IconButton(tooltip: 'Delete ${f['course']}', onPressed: () => send('/api/study/finals/${f['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
+            IconButton(tooltip: tr('Delete ${f['course']}'), onPressed: () => send('/api/study/finals/${f['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
           ]),
         ],
       ]);
