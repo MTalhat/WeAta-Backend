@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -104,8 +105,10 @@ async def _chat(
 ) -> tuple[str, int]:
     global _queue_waiters, _active_task, _last_latency_ms
     _queue_waiters += 1
+    acquired = False
     try:
         async with _llm_lock:
+            acquired = True
             _queue_waiters = max(0, _queue_waiters - 1)
             _active_task = task_name
             t0 = time.perf_counter()
@@ -125,10 +128,10 @@ async def _chat(
             content = body["choices"][0]["message"].get("content", "") or ""
             return content.strip(), latency_ms
     finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
         if _active_task == task_name:
             _active_task = None
-        if _queue_waiters > 0 and not _llm_lock.locked():
-            _queue_waiters = 0
 
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
@@ -303,3 +306,223 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
         temperature=0.3,
         max_tokens=450,
     )
+
+
+FINALS_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_courses",
+            "description": "Return the student's active semester courses (code and name) to filter faculty-wide schedules.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_existing_finals",
+            "description": "Return exams already saved in the student's finals calendar to avoid duplicates.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_final_exam",
+            "description": "Add or update one final exam in the student's calendar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "course": {"type": "string", "description": "Course code and/or name, e.g. 'MBM203 Veri Yapıları ve Algoritmalar'"},
+                    "exam_date": {"type": "string", "description": "ISO date YYYY-MM-DD"},
+                    "exam_time": {"type": "string", "description": "24h time HH:MM"},
+                    "location": {"type": "string", "description": "Room/hall if given, else empty string"},
+                    "notes": {"type": "string", "description": "Extra note like section/group/exam duration"},
+                    "difficulty": {"type": "integer", "minimum": 1, "maximum": 5},
+                },
+                "required": ["course", "exam_date", "exam_time"],
+            },
+        },
+    },
+]
+
+
+async def _chat_raw(
+    messages: list[dict[str, Any]],
+    task_name: str,
+    tools: list[dict[str, Any]] | None = None,
+    temperature: float = 0.1,
+    max_tokens: int = 3072,
+) -> tuple[dict[str, Any], int]:
+    global _queue_waiters, _active_task, _last_latency_ms
+    _queue_waiters += 1
+    acquired = False
+    try:
+        async with _llm_lock:
+            acquired = True
+            _queue_waiters = max(0, _queue_waiters - 1)
+            _active_task = task_name
+            t0 = time.perf_counter()
+            payload: dict[str, Any] = {
+                "model": LLM_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                r.raise_for_status()
+                body = r.json()
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            _last_latency_ms = latency_ms
+            return body["choices"][0]["message"], latency_ms
+    finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
+        if _active_task == task_name:
+            _active_task = None
+
+
+async def _stream_chat(
+    messages: list[dict[str, Any]],
+    task_name: str,
+    temperature: float = 0.25,
+    max_tokens: int = 450,
+) -> AsyncIterator[str]:
+    """Stream SSE text deltas directly from llama-server under the single -np 1 lock."""
+    global _queue_waiters, _active_task, _last_latency_ms
+    _queue_waiters += 1
+    acquired = False
+    try:
+        async with _llm_lock:
+            acquired = True
+            _queue_waiters = max(0, _queue_waiters - 1)
+            _active_task = task_name
+            t0 = time.perf_counter()
+            payload: dict[str, Any] = {
+                "model": LLM_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": True,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
+                    r.raise_for_status()
+                    async for line in r.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                            delta = chunk["choices"][0].get("delta", {}).get("content")
+                            if delta:
+                                yield delta
+                        except Exception:
+                            continue
+            _last_latency_ms = int((time.perf_counter() - t0) * 1000)
+    finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
+        if _active_task == task_name:
+            _active_task = None
+
+
+async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
+    prompt = (
+        "Answer the student's campus question using ONLY the live campus data below.\n"
+        "Strict privacy rule: never invent or reveal private owner names or ID numbers for sensitive/redacted items—tell the student to use Lost & Found 'Verify Match' instead.\n"
+        "Be concise, practical, and direct (bullet points welcome, max ~120 words).\n\n"
+        f"LIVE CAMPUS DATA:\n{context}\n\n"
+        f"QUESTION: {question}"
+    )
+    async for tok in _stream_chat(
+        [
+            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "user", "content": prompt},
+        ],
+        task_name="rag_stream",
+        temperature=0.2,
+        max_tokens=360,
+    ):
+        yield tok
+
+
+async def stream_study_plan(question: str, context: str) -> AsyncIterator[str]:
+    prompt = (
+        "You are a practical university Study Assistant helping a student plan for upcoming finals.\n"
+        "Use their EXACT exam dates, confidence ratings, weekly study hours, and focus/distraction metrics below.\n"
+        "Give a clear priority order, explain why (urgency vs low confidence vs low hours), and suggest specific next Pomodoro blocks (25m or 50m) plus 1 concrete focus tip if distractions are high.\n"
+        "Keep it crisp and actionable (max ~180 words).\n\n"
+        f"STUDENT STUDY DATA:\n{context}\n\n"
+        f"STUDENT QUESTION: {question}"
+    )
+    async for tok in _stream_chat(
+        [
+            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "user", "content": prompt},
+        ],
+        task_name="study_plan_stream",
+        temperature=0.3,
+        max_tokens=450,
+    ):
+        yield tok
+
+
+async def run_finals_single_shot(
+    tool_executor,
+    extracted_text: str | None = None,
+    image_bytes: bytes | None = None,
+    filter_active_semester: bool = True,
+    active_courses_hint: list[str] | None = None,
+    default_year: int = 2027,
+) -> tuple[str, list[dict[str, Any]], int]:
+    """Single-shot structured extraction (1 LLM call instead of a 3-round tool loop)."""
+    filter_rule = (
+        f"ONLY include exams matching the student's active semester courses: {', '.join(active_courses_hint or [])}. Skip all other courses."
+        if (filter_active_semester and active_courses_hint)
+        else "Include ALL final exams visible in the schedule."
+    )
+    sys_prompt = (
+        "Extract final exams as STRICT valid JSON ONLY (no markdown fences, no commentary).\n"
+        f"- {filter_rule}\n"
+        f"- Convert dates like '12.01.2027', '12 Ocak', or '12/01' to ISO YYYY-MM-DD (default year: {default_year}).\n"
+        "- Convert times to 24h HH:MM (default '09:00' if missing).\n"
+        'Schema: {"finals": [{"course": "CODE Name", "exam_date": "YYYY-MM-DD", "exam_time": "HH:MM", "location": "", "notes": "", "difficulty": 3}]}'
+    )
+
+    user_content: Any
+    if image_bytes:
+        resized = resize_image_bytes(image_bytes, max_side=1024, quality=88)
+        user_content = [
+            {"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}},
+            {"type": "text", "text": "Extract all matching final exams from this screenshot as JSON."},
+        ]
+    else:
+        user_content = f"Extract all matching final exams from this table as JSON:\n\n{extracted_text or ''}"
+
+    raw_text, ms = await _chat(
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        task_name="finals_import_fast",
+        temperature=0.05,
+        max_tokens=2048,
+    )
+    data = extract_json(raw_text)
+    exams = data.get("finals") or data.get("exams") or []
+    tool_log: list[dict[str, Any]] = []
+    for ex in exams:
+        if isinstance(ex, dict) and ex.get("course") and ex.get("exam_date"):
+            res = tool_executor("add_final_exam", ex)
+            tool_log.append({"tool": "add_final_exam", "args": ex, "result": res})
+    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot Qwen4 call."
+    return summary, tool_log, ms

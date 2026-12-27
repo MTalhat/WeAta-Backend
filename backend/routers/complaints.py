@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from db import dict_row, dict_rows, get_conn, iso_now
-from helpers import make_cluster_id, save_safe_image
+from helpers import make_cluster_id, read_image_upload, save_safe_image
 from llm import analyze_complaint, generate_ops_briefing
 
 router = APIRouter(tags=["Complaints & Ops"])
@@ -44,7 +44,7 @@ async def api_complaint_snap(
     building: str = Form("Engineering Hall"),
     location_text: str = Form("Main Corridor"),
 ):
-    raw = await image.read() if image else None
+    raw = await read_image_upload(image) if image else None
     if not raw and not note.strip():
         raise HTTPException(400, "Provide a photo or a short description.")
     parsed, ms = await analyze_complaint(raw, note, building)

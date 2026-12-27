@@ -12,6 +12,7 @@ from helpers import (
     fetch_tables_with_state,
     make_cluster_id,
     public_lf_item,
+    read_image_upload,
     sanitize_public_text,
     save_safe_image,
 )
@@ -67,9 +68,7 @@ async def api_universal_snap(
     building: str = Form("Engineering Hall"),
     note: str = Form(""),
 ):
-    raw = await image.read()
-    if not raw:
-        raise HTTPException(400, "Empty image upload.")
+    raw = await read_image_upload(image)
     parsed, ms = await analyze_snap(raw, note)
     route = (parsed.get("route") or "complaint").lower()
     conn = get_conn()

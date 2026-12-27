@@ -1,42 +1,121 @@
 import React, { useEffect, useState } from 'react'
-import { BookOpen, Clock, Plug, QrCode, Send, Users, X } from 'lucide-react'
-import { apiJson } from '../api'
+import { Bell, BellOff, BookOpen, Clock, Plug, Printer, QrCode, Radio, ScanLine, Send, Users, X } from 'lucide-react'
+import { apiJson, getActiveUser, getWatcherId, playChime, useRealtime } from '../api'
+import QrScannerModal from '../components/QrScannerModal'
 
 interface Props {
-  onOpenDesk: (tableId: string, zone: string) => void
+  onOpenDesk: (tableId: string, zone: string, viaScan?: boolean, qrCode?: string | null) => void
 }
 
 export default function LibraryTab({ onOpenDesk }: Props) {
   const [tables, setTables] = useState<any[]>([])
   const [filter, setFilter] = useState<'all' | 'library' | 'campus'>('all')
+  const [outletOnly, setOutletOnly] = useState(false)
+  const [floorFilter, setFloorFilter] = useState<string>('all')
+  const [alerts, setAlerts] = useState<any[]>([])
+  const [liveToast, setLiveToast] = useState<string | null>(null)
+  const [activeUser, setUserState] = useState<string | null>(() => getActiveUser())
   const [qrTable, setQrTable] = useState<any>(null)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [scanExpectedId, setScanExpectedId] = useState<string | null>(null)
   const [pingTarget, setPingTarget] = useState<any>(null)
   const [pingFrom, setPingFrom] = useState('CMP-02')
   const [pingMsg, setPingMsg] = useState('Grabbing coffee in 10m — want to review?')
   const [pingStatus, setPingStatus] = useState<string | null>(null)
+  const watcherId = getWatcherId()
+
+  useEffect(() => {
+    const onChange = (e: any) => setUserState(e.detail)
+    window.addEventListener('weata-user-changed', onChange)
+    return () => window.removeEventListener('weata-user-changed', onChange)
+  }, [])
 
   const load = async () => {
-    const data = await apiJson('/api/tables')
+    const wid = getWatcherId()
+    const [data, alertRes] = await Promise.all([
+      apiJson(`/api/tables?watcher_id=${encodeURIComponent(wid)}`),
+      apiJson(`/api/tables/watch-alerts?watcher_id=${encodeURIComponent(wid)}`).catch(() => ({ alerts: [] })),
+    ])
     setTables(data.tables || [])
+    if (alertRes.alerts?.length) {
+      setAlerts((prev) => {
+        const existingIds = new Set(prev.map((x) => `${x.table_id}-${x.id}`))
+        const fresh = alertRes.alerts.filter((x: any) => !existingIds.has(`${x.table_id}-${x.id}`))
+        if (fresh.length) playChime()
+        return [...fresh, ...prev].slice(0, 4)
+      })
+    }
   }
+
+  // Instant WebSocket push updates — 0ms wait between phone & PC!
+  useRealtime(activeUser || watcherId, (ev) => {
+    if (ev.type === 'seat_opened') {
+      setAlerts((prev) => [{ id: Date.now(), ...ev }, ...prev].slice(0, 4))
+      playChime()
+      load()
+      return
+    }
+    if (ev.type === 'table_updated') {
+      if (ev.action === 'checkin' || ev.action === 'reclaim') {
+        setLiveToast(`${ev.by || 'Someone'} just picked ${ev.table_id}`)
+        setTimeout(() => setLiveToast(null), 3500)
+      } else if (ev.action === 'leave') {
+        setLiveToast(`${ev.table_id} is now free`)
+        setTimeout(() => setLiveToast(null), 3500)
+      }
+      load()
+      return
+    }
+    if (ev.type === 'watch_updated' || ev.type === 'collab_ping' || ev.type === 'ping_updated') {
+      load()
+    }
+  })
 
   useEffect(() => {
     load()
-    const iv = setInterval(load, 10000)
+    const iv = setInterval(load, 25000) // light fallback poll only
     return () => clearInterval(iv)
-  }, [])
+  }, [activeUser])
 
-  const shown = tables.filter((t) => filter === 'all' || t.zone === filter)
+  const toggleWatch = async (table: any) => {
+    if (table.is_watching) {
+      await apiJson(`/api/tables/${table.id}/watch?watcher_id=${encodeURIComponent(watcherId)}`, { method: 'DELETE' })
+    } else {
+      await apiJson(`/api/tables/${table.id}/watch`, {
+        method: 'POST',
+        body: JSON.stringify({ watcher_id: watcherId }),
+      })
+    }
+    await load()
+  }
+
+  const shown = tables.filter((t) => {
+    if (filter !== 'all' && t.zone !== filter) return false
+    if (outletOnly && !t.has_outlet) return false
+    if (floorFilter !== 'all' && String(t.floor) !== floorFilter) return false
+    return true
+  })
   const freeLib = tables.filter((t) => t.zone === 'library' && !t.occupied).length
   const freeCmp = tables.filter((t) => t.zone === 'campus' && !t.occupied).length
   const collabCount = tables.filter((t) => t.zone === 'campus' && t.occupied && t.session?.collab_enabled).length
+  const floors = Array.from(new Set(tables.map((t) => t.floor))).sort()
 
   const sendPing = async () => {
     if (!pingTarget) return
+    const senderToken = localStorage.getItem(`weata_seat_token_${pingFrom.toUpperCase()}`)
+    if (!senderToken) {
+      setPingStatus(`You must be checked into ${pingFrom} on this device to send a ping.`)
+      return
+    }
     try {
       await apiJson('/api/collab/ping', {
         method: 'POST',
-        body: JSON.stringify({ from_table_id: pingFrom, to_table_id: pingTarget.id, message: pingMsg }),
+        body: JSON.stringify({
+          from_table_id: pingFrom,
+          from_session_token: senderToken,
+          to_table_id: pingTarget.id,
+          message: pingMsg,
+        }),
       })
       setPingStatus(`Ping sent to ${pingTarget.id}!`)
       setTimeout(() => { setPingTarget(null); setPingStatus(null) }, 1200)
@@ -51,10 +130,55 @@ export default function LibraryTab({ onOpenDesk }: Props) {
         <div>
           <h1 className="text-xl font-bold text-white">Library &amp; Campus Seats</h1>
           <p className="text-xs text-slate-400">
-            <span className="text-emerald-300">Library QR</span> = Pomodoro only · <span className="text-cyan-300">Campus QR</span> = optional collab mode
+            <span className="text-indigo-300">Library QR</span> = Pomodoro only · <span className="text-cyan-300">Campus QR</span> = optional collab · <span className="text-amber-300">Session token locked</span>
           </p>
         </div>
-        <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => { setScanExpectedId(null); setScanOpen(true) }}
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
+          >
+            <ScanLine className="w-4 h-4" /> Scan Table QR
+          </button>
+          <a
+            href="/api/qr-sheet"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print All QRs
+          </a>
+        </div>
+      </div>
+
+      {/* Live Push Indicator / Toast */}
+      {liveToast && (
+        <div className="inline-flex items-center gap-2 rounded-full bg-cyan-500/15 border border-cyan-400/35 px-3.5 py-1.5 text-xs font-medium text-cyan-200">
+          <Radio className="w-3.5 h-3.5 text-cyan-300 animate-pulse" /> {liveToast}
+        </div>
+      )}
+
+      {/* Live Watch-Seat Alerts */}
+      {alerts.length > 0 && (
+        <div className="space-y-1.5">
+          {alerts.map((a, i) => (
+            <div key={`${a.id}-${i}`} className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 px-4 py-2.5 text-xs text-emerald-100">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-emerald-300" />
+                <span><strong>{a.table_id} ({a.label})</strong> just opened up in {a.building}!</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => { setScanExpectedId(a.table_id); setScanOpen(true) }} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">Scan to Claim</button>
+                <button onClick={() => setAlerts((prev) => prev.filter((_, idx) => idx !== i))} className="text-emerald-200/70 hover:text-white"><X className="w-3.5 h-3.5" /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
           {[
             { id: 'all', label: `All (${tables.length})` },
             { id: 'library', label: `Library (${freeLib} free)` },
@@ -69,6 +193,22 @@ export default function LibraryTab({ onOpenDesk }: Props) {
             </button>
           ))}
         </div>
+
+        <button
+          onClick={() => setOutletOnly(!outletOnly)}
+          className={`px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition ${outletOnly ? 'bg-amber-500/20 border-amber-400/50 text-amber-200' : 'bg-slate-900 border-slate-800 text-slate-400'}`}
+        >
+          <Plug className="w-3.5 h-3.5" /> Outlets
+        </button>
+
+        <select
+          value={floorFilter}
+          onChange={(e) => setFloorFilter(e.target.value)}
+          className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300"
+        >
+          <option value="all">All Floors</option>
+          {floors.map((fl) => <option key={fl} value={String(fl)}>Floor {fl}</option>)}
+        </select>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -114,18 +254,23 @@ export default function LibraryTab({ onOpenDesk }: Props) {
                     </div>
                   ) : (
                     <div className="space-y-1.5">
-                      <div className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${
-                        t.session.status === 'break'
-                          ? 'text-sky-300 bg-sky-500/10 border border-sky-500/25'
-                          : 'text-amber-300 bg-amber-500/10 border border-amber-500/25'
-                      }`}>
-                        <Clock className="w-3.5 h-3.5" />
-                        {t.session.status === 'break' ? `On break · ${t.session.break_minutes_left}m` : `Occupied · free in ${t.session.minutes_left}m`}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${
+                          t.session.status === 'break'
+                            ? 'text-sky-300 bg-sky-500/10 border border-sky-500/25'
+                            : 'text-amber-300 bg-amber-500/10 border border-amber-500/25'
+                        }`}>
+                          <Clock className="w-3.5 h-3.5" />
+                          {t.session.status === 'break' ? `On break · ${t.session.break_minutes_left}m` : `Occupied · free in ${t.session.minutes_left}m`}
+                        </div>
+                        {t.watcher_count > 0 && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-amber-200">{t.watcher_count} watching</span>
+                        )}
                       </div>
                       {t.session.course_tag && (
                         <div className="text-xs text-slate-300 flex items-center gap-1.5">
                           <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{t.session.course_tag}</span>
+                          <span>{t.session.course_tag}{t.session.owner_alias ? ` · ${t.session.owner_alias}` : ''}</span>
                         </div>
                       )}
                       {collab && (
@@ -140,18 +285,41 @@ export default function LibraryTab({ onOpenDesk }: Props) {
               </div>
 
               <div className="flex gap-2">
-                <button
-                  onClick={() => onOpenDesk(t.id, t.zone)}
-                  className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition"
-                >
-                  {occ ? 'Open Desk Timer' : 'Scan / Check In'}
-                </button>
+                {!occ ? (
+                  <button
+                    onClick={() => { setScanExpectedId(t.id); setScanOpen(true) }}
+                    className="flex-1 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-xs font-semibold text-emerald-200 flex items-center justify-center gap-1.5 transition"
+                  >
+                    <ScanLine className="w-3.5 h-3.5" /> Scan QR to Claim
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onOpenDesk(t.id, t.zone, false)}
+                    className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition"
+                  >
+                    Open Desk
+                  </button>
+                )}
+                {occ && (
+                  <button
+                    onClick={() => toggleWatch(t)}
+                    title={t.is_watching ? 'Stop watching' : 'Notify me when free'}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1 transition ${
+                      t.is_watching
+                        ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {t.is_watching ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+                    {t.is_watching ? 'Watching' : 'Watch'}
+                  </button>
+                )}
                 {collab && (
                   <button
                     onClick={() => setPingTarget(t)}
                     className="px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-200 text-xs font-semibold flex items-center gap-1"
                   >
-                    <Send className="w-3.5 h-3.5" /> Ping
+                    <Send className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
@@ -175,12 +343,22 @@ export default function LibraryTab({ onOpenDesk }: Props) {
                 Zone tag: <strong className={qrTable.zone === 'library' ? 'text-indigo-300' : 'text-cyan-300'}>{qrTable.zone.toUpperCase()}</strong> — {qrTable.zone === 'library' ? 'Pomodoro only' : 'Optional collab enabled'}
               </p>
             </div>
-            <button onClick={() => { onOpenDesk(qrTable.id, qrTable.zone); setQrTable(null) }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">
-              Simulate Scan Now
-            </button>
+            <p className="text-[11px] text-slate-400">Scan this sticker with your phone camera or the Scan Table QR button to claim.</p>
           </div>
         </div>
       )}
+
+      <QrScannerModal
+        open={scanOpen}
+        expectedTableId={scanExpectedId}
+        onClose={() => { setScanOpen(false); setScanExpectedId(null) }}
+        onScanned={(tid, code) => {
+          setScanOpen(false)
+          setScanExpectedId(null)
+          const found = tables.find((t) => t.id.toUpperCase() === tid.toUpperCase())
+          onOpenDesk(tid, found?.zone || (tid.startsWith('CMP') ? 'campus' : 'library'), true, code)
+        }}
+      />
 
       {/* Collab Ping Modal */}
       {pingTarget && (

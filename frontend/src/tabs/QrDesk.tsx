@@ -1,29 +1,63 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Coffee, Eye, LogOut, Play, Plus, Shield, Users } from 'lucide-react'
-import { apiJson, playChime } from '../api'
+import { ArrowLeft, Bell, BellOff, Coffee, Eye, Lock, LogOut, Play, Plus, ScanLine, Shield, Users } from 'lucide-react'
+import { apiJson, getActiveUser, getWatcherId, playChime, useRealtime } from '../api'
+import QrScannerModal from '../components/QrScannerModal'
 
 interface Props {
   tableId: string
+  viaScan?: boolean
+  qrCode?: string | null
+  onMarkScanned?: (code?: string | null) => void
   onBack: () => void
 }
 
-export default function QrDesk({ tableId, onBack }: Props) {
+function tokenKey(tableId: string) {
+  return `weata_seat_token_${tableId.toUpperCase()}`
+}
+
+export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMarkScanned, onBack }: Props) {
+  const [scanOpen, setScanOpen] = useState(false)
   const [table, setTable] = useState<any>(null)
   const [pings, setPings] = useState<any[]>([])
   const [curriculum, setCurriculum] = useState<any>(null)
   const [duration, setDuration] = useState(25)
-  const [course, setCourse] = useState('Data Structures')
+  const [course, setCourse] = useState('Veri Yapıları ve Algoritmalar')
   const [collabEnabled, setCollabEnabled] = useState(false)
   const [collabNote, setCollabNote] = useState('')
   const [secondsLeft, setSecondsLeft] = useState(0)
   const [distractions, setDistractions] = useState(0)
   const [awaySeconds, setAwaySeconds] = useState(0)
+  const [myToken, setMyToken] = useState<string | null>(() => localStorage.getItem(tokenKey(tableId)))
+  const [activeUser, setUserState] = useState<string | null>(() => getActiveUser())
+  const [error, setError] = useState<string | null>(null)
   const hiddenAtRef = useRef<number | null>(null)
   const chimedRef = useRef(false)
+  const watcherId = getWatcherId()
+
+  useEffect(() => {
+    const onChange = (e: any) => setUserState(e.detail)
+    window.addEventListener('weata-user-changed', onChange)
+    return () => window.removeEventListener('weata-user-changed', onChange)
+  }, [])
+
+  // Instant WebSocket updates for this desk!
+  useRealtime(activeUser || watcherId, (ev) => {
+    const tid = tableId.toUpperCase()
+    if (
+      (ev.table_id && String(ev.table_id).toUpperCase() === tid) ||
+      ev.type === 'collab_ping' ||
+      ev.type === 'ping_updated'
+    ) {
+      load()
+    }
+  })
 
   const load = async () => {
+    const wid = getWatcherId()
+    const savedToken = localStorage.getItem(tokenKey(tableId))
+    const headers: Record<string, string> = savedToken ? { 'X-Session-Token': savedToken } : {}
     const [data, curr] = await Promise.all([
-      apiJson(`/api/tables/${tableId}`),
+      apiJson(`/api/tables/${tableId}?watcher_id=${encodeURIComponent(wid)}`, { headers }),
       apiJson('/api/curriculum').catch(() => null),
     ])
     setTable(data.table)
@@ -41,17 +75,27 @@ export default function QrDesk({ tableId, onBack }: Props) {
       setAwaySeconds(data.table.session.away_seconds || 0)
       setCollabEnabled(Boolean(data.table.session.collab_enabled))
       setCollabNote(data.table.session.collab_note || '')
-      setCourse(data.table.session.course_tag || 'Data Structures')
+      setCourse(data.table.session.course_tag || 'Veri Yapıları ve Algoritmalar')
+      // Server-verified ownership: clear stale token if another device reclaimed this desk!
+      if (!data.table.is_owner && savedToken) {
+        localStorage.removeItem(tokenKey(tableId))
+        setMyToken(null)
+      } else if (data.table.is_owner && savedToken) {
+        setMyToken(savedToken)
+      }
+    } else {
+      localStorage.removeItem(tokenKey(tableId))
+      setMyToken(null)
     }
   }
 
   useEffect(() => {
+    setMyToken(localStorage.getItem(tokenKey(tableId)))
     load()
     const poll = setInterval(load, 15000)
     return () => clearInterval(poll)
   }, [tableId])
 
-  // Countdown tick + Web Audio chime when Pomodoro finishes
   useEffect(() => {
     if (!table?.session) return
     const tick = setInterval(() => {
@@ -69,9 +113,9 @@ export default function QrDesk({ tableId, onBack }: Props) {
     return () => clearInterval(tick)
   }, [table?.session?.id, table?.session?.status])
 
-  // Phone/tab switch distraction detector via Page Visibility API
+  // Phone/tab switch detector — only runs for the owner holding the session_token
   useEffect(() => {
-    const isFocusing = table?.session?.status === 'focus'
+    const isFocusing = table?.session?.status === 'focus' && Boolean(myToken)
     if (!isFocusing) return
 
     const onVisibility = async () => {
@@ -83,49 +127,104 @@ export default function QrDesk({ tableId, onBack }: Props) {
         try {
           const res = await apiJson(`/api/tables/${tableId}/distraction`, {
             method: 'POST',
-            body: JSON.stringify({ away_seconds: away }),
+            body: JSON.stringify({ away_seconds: away, session_token: myToken }),
           })
           if (res.recorded) {
             setDistractions(res.distraction_count)
             setAwaySeconds(res.away_seconds)
           }
         } catch {
-          // non-fatal
+          // ignore if token expired
         }
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [table?.session?.status, tableId])
+  }, [table?.session?.status, tableId, myToken])
 
-  const startSession = async () => {
+  const startSession = async (reclaim = false) => {
+    if (reclaim && !window.confirm(`Is ${table.id} actually empty? Reclaiming will end the current session.`)) {
+      return
+    }
+    setError(null)
     chimedRef.current = false
-    await apiJson(`/api/tables/${tableId}/checkin`, {
-      method: 'POST',
-      body: JSON.stringify({
+    try {
+      const endpoint = reclaim ? `/api/tables/${tableId}/reclaim` : `/api/tables/${tableId}/checkin`
+      const payload: Record<string, any> = {
         duration_min: duration,
         course_tag: course,
+        owner_alias: getActiveUser() || null,
         collab_enabled: table.zone === 'campus' ? collabEnabled : false,
         collab_note: table.zone === 'campus' ? collabNote : null,
-      }),
-    })
-    await load()
+      }
+      if (reclaim) {
+        payload.confirm = true
+      } else {
+        payload.qr_code = qrCode || new URLSearchParams(window.location.search).get('code') || ''
+      }
+      const res = await apiJson(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      if (res.session_token) {
+        localStorage.setItem(tokenKey(tableId), res.session_token)
+        setMyToken(res.session_token)
+      }
+      await load()
+    } catch (e: any) {
+      setError(e.message || 'Could not start session')
+    }
   }
 
   const doAction = async (action: string, extra?: Record<string, any>) => {
-    await apiJson(`/api/tables/${tableId}/action`, {
-      method: 'POST',
-      body: JSON.stringify({ action, ...extra }),
-    })
+    if (!myToken) {
+      setError('You do not hold the session token for this desk.')
+      return
+    }
+    setError(null)
+    try {
+      await apiJson(`/api/tables/${tableId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action, session_token: myToken, ...extra }),
+      })
+      if (action === 'leave') {
+        localStorage.removeItem(tokenKey(tableId))
+        setMyToken(null)
+      }
+      await load()
+    } catch (e: any) {
+      setError(e.message || 'Action rejected')
+    }
+  }
+
+  const toggleWatch = async () => {
+    if (!table) return
+    const wid = getWatcherId()
+    if (table.is_watching) {
+      await apiJson(`/api/tables/${tableId}/watch?watcher_id=${encodeURIComponent(wid)}`, { method: 'DELETE' })
+    } else {
+      await apiJson(`/api/tables/${tableId}/watch`, {
+        method: 'POST',
+        body: JSON.stringify({ watcher_id: wid }),
+      })
+    }
     await load()
   }
 
   const respondPing = async (pingId: number, status: 'accepted' | 'declined') => {
-    await apiJson(`/api/collab/pings/${pingId}/respond`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    })
-    await load()
+    if (!myToken) {
+      setError('Missing desk session token.')
+      return
+    }
+    try {
+      await apiJson(`/api/collab/pings/${pingId}/respond`, {
+        method: 'POST',
+        body: JSON.stringify({ status, session_token: myToken }),
+      })
+      await load()
+    } catch (e: any) {
+      setError(e.message || 'Could not respond to ping')
+    }
   }
 
   if (!table) return <div className="p-8 text-center text-slate-400">Loading desk…</div>
@@ -135,6 +234,7 @@ export default function QrDesk({ tableId, onBack }: Props) {
   const ss = String(secondsLeft % 60).padStart(2, '0')
   const totalSec = (table.session?.duration_min || 25) * 60
   const pct = table.session ? Math.min(100, Math.max(0, ((totalSec - secondsLeft) / totalSec) * 100)) : 0
+  const isOwner = Boolean(table.session && table.is_owner)
 
   return (
     <div className="max-w-lg mx-auto space-y-4">
@@ -155,10 +255,11 @@ export default function QrDesk({ tableId, onBack }: Props) {
             <p className="text-xs text-slate-400">{table.building} · Floor {table.floor}</p>
           </div>
           <div className="text-right text-[11px] text-slate-400 flex items-center gap-1 bg-slate-900/90 px-2.5 py-1.5 rounded-xl border border-slate-800">
-            <Eye className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Focus Guard ON</span>
+            {isOwner ? <><Lock className="w-3.5 h-3.5 text-emerald-400" /><span>Token Verified</span></> : <><Eye className="w-3.5 h-3.5 text-emerald-400" /><span>Focus Guard</span></>}
           </div>
         </div>
+
+        {error && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">{error}</div>}
 
         {!table.session ? (
           <div className="space-y-4">
@@ -175,11 +276,11 @@ export default function QrDesk({ tableId, onBack }: Props) {
             </div>
 
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-xs text-slate-400">Lecture you&apos;re studying</label>
                 {curriculum?.profile && (
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
-                    Year {curriculum.profile.current_year} · Sem {curriculum.profile.current_semester}
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 truncate max-w-[210px]">
+                    {curriculum.active_faculty} · {curriculum.profile.current_semester}. Yarıyıl
                   </span>
                 )}
               </div>
@@ -190,29 +291,29 @@ export default function QrDesk({ tableId, onBack }: Props) {
                   className="w-full mt-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm"
                 >
                   {curriculum.current_courses?.length > 0 && (
-                    <optgroup label={`Current Semester (Y${curriculum.profile.current_year} S${curriculum.profile.current_semester})`}>
+                    <optgroup label={`Current (${curriculum.profile.current_semester}. Yarıyıl)`}>
                       {curriculum.current_courses.map((c: any) => (
                         <option key={c.id} value={c.name}>{c.code} — {c.name}</option>
                       ))}
                     </optgroup>
                   )}
-                  <optgroup label="All Other Years / Semesters">
+                  <optgroup label="All Other Semesters">
                     {curriculum.courses
                       .filter((c: any) => c.semester !== curriculum.profile.current_semester)
                       .map((c: any) => (
-                        <option key={c.id} value={c.name}>Y{c.year}S{c.semester} · {c.code} — {c.name}</option>
+                        <option key={c.id} value={c.name}>{c.semester}. Yarıyıl · {c.code} — {c.name}</option>
                       ))}
                   </optgroup>
                 </select>
               ) : (
-                <input value={course} onChange={(e) => setCourse(e.target.value)} className="w-full mt-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm" placeholder="e.g., Data Structures" />
+                <input value={course} onChange={(e) => setCourse(e.target.value)} className="w-full mt-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm" placeholder="e.g., Veri Yapıları" />
               )}
             </div>
 
             {isLib ? (
               <div className="flex items-center gap-2 text-xs text-indigo-200 bg-indigo-500/10 border border-indigo-500/25 rounded-2xl px-3.5 py-3">
                 <Shield className="w-4 h-4 shrink-0 text-indigo-300" />
-                <span>This QR is tagged <strong>Library</strong> — collaborative pings are disabled automatically so you stay locked in.</span>
+                <span>Tagged <strong>Library</strong> — collaborative pings are disabled automatically. Only your device token can control this timer.</span>
               </div>
             ) : (
               <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-3.5 space-y-2.5">
@@ -226,16 +327,22 @@ export default function QrDesk({ tableId, onBack }: Props) {
                   <input
                     value={collabNote}
                     onChange={(e) => setCollabNote(e.target.value)}
-                    placeholder="e.g., Solving graph problems, open to quick chat"
+                    placeholder="e.g., Solving Sayısal Tasarım labs, open to quick chat"
                     className="w-full rounded-xl bg-slate-950/70 border border-cyan-500/30 px-3 py-2 text-xs"
                   />
                 )}
               </div>
             )}
 
-            <button onClick={startSession} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
-              <Play className="w-4 h-4" /> Start Pomodoro &amp; Occupy Desk
-            </button>
+            {viaScan && (qrCode || new URLSearchParams(window.location.search).get('code')) ? (
+              <button onClick={() => startSession(false)} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
+                <Play className="w-4 h-4" /> Start Pomodoro &amp; Lock Desk
+              </button>
+            ) : (
+              <button onClick={() => setScanOpen(true)} className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
+                <ScanLine className="w-4 h-4" /> Scan {table.id} QR to Claim
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-5">
@@ -252,28 +359,44 @@ export default function QrDesk({ tableId, onBack }: Props) {
                 <span>·</span>
                 <span>Away: <strong>{awaySeconds}s</strong></span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1 text-center">Leaving this tab during focus increments your weekly distraction metric.</p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {table.session.status === 'focus' ? (
-                <button onClick={() => doAction('break')} className="py-2.5 rounded-xl bg-sky-500/20 border border-sky-500/30 text-sky-200 text-xs font-semibold flex items-center justify-center gap-1">
-                  <Coffee className="w-3.5 h-3.5" /> Break 10m
+            {isOwner ? (
+              <div className="grid grid-cols-3 gap-2">
+                {table.session.status === 'focus' ? (
+                  <button onClick={() => doAction('break')} className="py-2.5 rounded-xl bg-sky-500/20 border border-sky-500/30 text-sky-200 text-xs font-semibold flex items-center justify-center gap-1">
+                    <Coffee className="w-3.5 h-3.5" /> Break 10m
+                  </button>
+                ) : (
+                  <button onClick={() => doAction('resume')} className="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1">
+                    <Play className="w-3.5 h-3.5" /> Resume
+                  </button>
+                )}
+                <button onClick={() => doAction('extend')} className="py-2.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1">
+                  <Plus className="w-3.5 h-3.5" /> +25m
                 </button>
-              ) : (
-                <button onClick={() => doAction('resume')} className="py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1">
-                  <Play className="w-3.5 h-3.5" /> Resume
+                <button onClick={() => doAction('leave')} className="py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1">
+                  <LogOut className="w-3.5 h-3.5" /> Finish
                 </button>
-              )}
-              <button onClick={() => doAction('extend')} className="py-2.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1">
-                <Plus className="w-3.5 h-3.5" /> +25m
-              </button>
-              <button onClick={() => doAction('leave')} className="py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1">
-                <LogOut className="w-3.5 h-3.5" /> Finish
-              </button>
-            </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-700 p-4 space-y-3">
+                <div className="flex items-start gap-2 text-xs text-slate-300">
+                  <Lock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <span>This desk is locked by another student&apos;s session token. You can watch it to get alerted the second it opens up.</span>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={toggleWatch} className={`flex-1 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 ${table.is_watching ? 'bg-amber-500/20 border border-amber-400/40 text-amber-200' : 'bg-emerald-500 text-slate-950'}`}>
+                    {table.is_watching ? <><BellOff className="w-3.5 h-3.5" /> Watching ({table.watcher_count})</> : <><Bell className="w-3.5 h-3.5" /> Watch This Seat</>}
+                  </button>
+                  <button onClick={() => startSession(true)} className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">
+                    Desk empty? Reclaim
+                  </button>
+                </div>
+              </div>
+            )}
 
-            {!isLib && (
+            {!isLib && isOwner && (
               <div className="rounded-2xl border border-cyan-500/25 bg-cyan-500/5 p-3.5 space-y-2">
                 <label className="flex items-center justify-between text-xs font-medium text-cyan-100 cursor-pointer">
                   <span>Collaborative visibility on Campus map</span>
@@ -313,6 +436,16 @@ export default function QrDesk({ tableId, onBack }: Props) {
           </div>
         )}
       </div>
+
+      <QrScannerModal
+        open={scanOpen}
+        expectedTableId={table.id}
+        onClose={() => setScanOpen(false)}
+        onScanned={(_tid, code) => {
+          setScanOpen(false)
+          onMarkScanned?.(code)
+        }}
+      />
     </div>
   )
 }

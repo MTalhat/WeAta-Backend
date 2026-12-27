@@ -6,10 +6,26 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from fastapi import HTTPException, UploadFile
+
 from db import UPLOADS_DIR, dict_row, dict_rows, iso_now, utc_now
 from llm import resize_image_bytes
 
 SENSITIVE_CATEGORIES = {"id_card", "bank_card", "passport", "license", "student_id", "drivers_license"}
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+CLUSTER_STOP_WORDS = {"broken", "missing", "issue", "problem", "large", "small", "needs", "damaged", "faulty", "near", "very", "with", "from", "this", "that", "there"}
+
+
+async def read_image_upload(file: UploadFile, max_bytes: int = MAX_IMAGE_BYTES) -> bytes:
+    """Validate content type and size before decoding uploaded images."""
+    if file.content_type and not file.content_type.lower().startswith("image/"):
+        raise HTTPException(400, f"Expected an image upload, got {file.content_type}.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Empty image upload.")
+    if len(raw) > max_bytes:
+        raise HTTPException(413, f"Image too large (max {max_bytes // (1024 * 1024)} MB).")
+    return raw
 
 
 def parse_iso(ts: str | None) -> datetime | None:
@@ -52,12 +68,26 @@ def save_safe_image(raw_bytes: bytes, prefix: str) -> str:
 def make_cluster_id(building: str, category: str, title: str) -> str:
     b = re.sub(r"[^a-z0-9]+", "-", (building or "campus").lower()).strip("-")
     c = re.sub(r"[^a-z0-9]+", "-", (category or "other").lower()).strip("-")
-    words = [w for w in re.findall(r"[a-z0-9]+", (title or "").lower()) if len(w) >= 4]
+    words = [w for w in re.findall(r"[a-z0-9]+", (title or "").lower()) if len(w) >= 4 and w not in CLUSTER_STOP_WORDS]
     key = words[0] if words else "issue"
     return f"{b}-{c}-{key}"
 
 
-def expire_stale_sessions(conn) -> None:
+def notify_seat_watchers(conn, table_id: str) -> list[str]:
+    rows = conn.execute(
+        "SELECT watcher_id FROM seat_watchers WHERE UPPER(table_id)=UPPER(?) AND notified=0",
+        (table_id,),
+    ).fetchall()
+    watcher_ids = [r[0] for r in rows]
+    if watcher_ids:
+        conn.execute(
+            "UPDATE seat_watchers SET notified=1 WHERE UPPER(table_id)=UPPER(?) AND notified=0",
+            (table_id,),
+        )
+    return watcher_ids
+
+
+def expire_stale_sessions(conn) -> list[dict[str, Any]]:
     now_iso = iso_now()
     rows = conn.execute(
         """
@@ -67,11 +97,13 @@ def expire_stale_sessions(conn) -> None:
         """,
         (now_iso,),
     ).fetchall()
+    expired_events: list[dict[str, Any]] = []
     for r in rows:
         conn.execute("UPDATE table_sessions SET status='ended' WHERE id=?", (r["id"],))
+        watchers = notify_seat_watchers(conn, r["table_id"])
+        table = conn.execute("SELECT id, label, building, zone FROM tables WHERE id=?", (r["table_id"],)).fetchone()
+        zone = table["zone"] if table else "library"
         if r["duration_min"] >= 5:
-            table = conn.execute("SELECT zone FROM tables WHERE id=?", (r["table_id"],)).fetchone()
-            zone = table["zone"] if table else "library"
             score = max(40, 100 - int(r["distraction_count"]) * 6 - int(r["away_seconds"]) // 20)
             conn.execute(
                 """
@@ -80,20 +112,33 @@ def expire_stale_sessions(conn) -> None:
                 """,
                 (r["course_tag"] or "General Study", r["table_id"], zone, r["duration_min"], r["distraction_count"], r["away_seconds"], score, "pomodoro", now_iso),
             )
+        if table:
+            expired_events.append({
+                "table_id": table["id"],
+                "label": table["label"],
+                "building": table["building"],
+                "zone": table["zone"],
+                "watchers": watchers,
+            })
     if rows:
         conn.commit()
+    return expired_events
 
 
-def fetch_tables_with_state(conn) -> list[dict[str, Any]]:
+def fetch_tables_with_state(conn, watcher_id: str | None = None) -> list[dict[str, Any]]:
     expire_stale_sessions(conn)
-    tables = dict_rows(conn.execute("SELECT * FROM tables ORDER BY zone DESC, id ASC").fetchall())
+    tables = dict_rows(
+        conn.execute(
+            "SELECT id, label, building, floor, zone, has_outlet, capacity, pos_x, pos_y FROM tables ORDER BY zone DESC, id ASC"
+        ).fetchall()
+    )
     result = []
     for t in tables:
         sess = dict_row(
             conn.execute(
                 """
                 SELECT id, status, duration_min, started_at, ends_at, break_until,
-                       collab_enabled, course_tag, collab_note, distraction_count, away_seconds
+                       collab_enabled, course_tag, collab_note, distraction_count, away_seconds, owner_alias
                 FROM table_sessions
                 WHERE table_id = ? AND status IN ('focus', 'break')
                 ORDER BY id DESC LIMIT 1
@@ -101,6 +146,19 @@ def fetch_tables_with_state(conn) -> list[dict[str, Any]]:
                 (t["id"],),
             ).fetchone()
         )
+        watcher_count = conn.execute(
+            "SELECT COUNT(*) FROM seat_watchers WHERE table_id = ? AND notified = 0",
+            (t["id"],),
+        ).fetchone()[0]
+        is_watching = False
+        if watcher_id:
+            w = conn.execute(
+                "SELECT id FROM seat_watchers WHERE table_id = ? AND watcher_id = ? AND notified = 0",
+                (t["id"], watcher_id),
+            ).fetchone()
+            is_watching = w is not None
+        t["watcher_count"] = watcher_count
+        t["is_watching"] = is_watching
         if sess:
             mins_left = minutes_until(sess["ends_at"])
             break_left = minutes_until(sess["break_until"]) if sess["status"] == "break" else 0
@@ -176,19 +234,31 @@ def auto_match_sensitive(conn, found_id: int, owner_name: str | None, last4: str
     return created
 
 
-def fetch_curriculum(conn) -> dict[str, Any]:
+def fetch_curriculum(conn, faculty: str | None = None) -> dict[str, Any]:
+    from db import FACULTIES
+
     prof = dict_row(conn.execute("SELECT * FROM student_profile WHERE id = 1").fetchone()) or {
         "id": 1,
         "student_name": "Student",
-        "major": "Computer Engineering",
+        "major": "Bilgisayar Mühendisliği",
         "current_year": 2,
         "current_semester": 3,
     }
+    active_faculty = faculty or prof.get("major") or "Bilgisayar Mühendisliği"
     courses = dict_rows(
-        conn.execute("SELECT * FROM curriculum_courses ORDER BY year ASC, semester ASC, code ASC").fetchall()
+        conn.execute(
+            "SELECT * FROM curriculum_courses WHERE faculty = ? ORDER BY year ASC, semester ASC, code ASC",
+            (active_faculty,),
+        ).fetchall()
     )
     current_courses = [c for c in courses if c["semester"] == prof["current_semester"]]
-    return {"profile": prof, "courses": courses, "current_courses": current_courses}
+    return {
+        "profile": prof,
+        "faculties": FACULTIES,
+        "active_faculty": active_faculty,
+        "courses": courses,
+        "current_courses": current_courses,
+    }
 
 
 def compute_study_summary(conn) -> dict[str, Any]:

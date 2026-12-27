@@ -11,6 +11,7 @@ from helpers import (
     SENSITIVE_CATEGORIES,
     auto_match_sensitive,
     public_lf_item,
+    read_image_upload,
     sanitize_public_text,
     save_safe_image,
 )
@@ -125,9 +126,7 @@ async def api_lf_found(
     reporter_alias: str = Form("Finder"),
     hint: str = Form(""),
 ):
-    raw = await image.read()
-    if not raw:
-        raise HTTPException(400, "Empty image upload.")
+    raw = await read_image_upload(image)
     parsed, ms = await analyze_found_item(raw, hint)
     cat = (parsed.get("category") or "other").lower()
     is_sens = 1 if (parsed.get("is_sensitive") or cat in SENSITIVE_CATEGORIES) else 0

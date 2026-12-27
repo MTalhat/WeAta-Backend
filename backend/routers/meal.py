@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from db import dict_row, dict_rows, get_conn, iso_now, iso_offset
+from helpers import read_image_upload
 from llm import analyze_meal_line
 
 router = APIRouter(tags=["Meal Queue"])
@@ -26,9 +27,7 @@ def api_list_meal():
 
 @router.post("/api/meal/snap")
 async def api_meal_snap(image: UploadFile = File(...), venue: str = Form("Main Dining Hall")):
-    raw = await image.read()
-    if not raw:
-        raise HTTPException(400, "Empty image upload.")
+    raw = await read_image_upload(image)
     # Raw photo stays in RAM only — NEVER written to disk!
     parsed, ms = await analyze_meal_line(raw, venue)
     est_people = max(0, int(parsed.get("est_people") or 0))
