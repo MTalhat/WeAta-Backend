@@ -1,0 +1,161 @@
+﻿id,tur,aciklama,yer,onem,bildirilme,bildiren_no,durum,cozulme,dogrulayan_sayisi,ana_bildirim_id
+BILDIRIM-0001,arıza,Asansör çalışmıyor,B Blok kantin,orta,2026-12-01 08:15,DEMO-0045,çözüldü,2026-12-02 19:00,0,
+BILDIRIM-0002,kaldırım,Kaldırımda çukur var,Otopark,orta,2026-12-01 10:30,DEMO-0217,çözüldü,2026-12-05 08:00,3,
+BILDIRIM-0003,kaldırım,Kaldırımda çukur var,Otopark,orta,2026-12-01 21:45,DEMO-0029,çözüldü,2026-12-05 08:00,5,BILDIRIM-0002
+BILDIRIM-0004,kaldırım,Kaldırımda çukur var,Kütüphane yolu,orta,2026-12-02 10:15,DEMO-0052,çözüldü,2026-12-04 15:00,4,
+BILDIRIM-0005,temizlik,Yerde su birikintisi var,B Blok kantin,düşük,2026-12-02 11:15,DEMO-0181,çözüldü,2026-12-03 16:45,4,
+BILDIRIM-0006,arıza,Asansör çalışmıyor,A Blok girişi,orta,2026-12-03 08:00,DEMO-0224,çözüldü,2026-12-05 11:30,0,
+BILDIRIM-0007,kaldırım,Kaldırım taşı yerinden çıkmış,Otobüs durağı,orta,2026-12-03 08:45,DEMO-0114,çözüldü,2026-12-06 10:30,5,
+BILDIRIM-0008,temizlik,Çöp kutusu dolmuş,Laboratuvar binası,düşük,2026-12-03 09:15,DEMO-0051,çözüldü,2026-12-04 15:30,0,
+BILDIRIM-0009,aydınlatma,Giriş ışığı yanıp sönüyor,Otobüs durağı,orta,2026-12-03 16:00,DEMO-0126,çözüldü,2026-12-07 06:30,4,
+BILDIRIM-0010,kaldırım,Kaldırım taşı yerinden çıkmış,Yurt yolu,orta,2026-12-03 19:00,DEMO-0223,çözüldü,2026-12-04 10:30,5,
+BILDIRIM-0011,arıza,Priz çalışmıyor,B Blok kantin,orta,2026-12-04 08:15,DEMO-0096,çözüldü,2026-12-07 22:15,3,
+BILDIRIM-0012,temizlik,Yerde su birikintisi var,B Blok girişi,düşük,2026-12-04 12:00,DEMO-0115,çözüldü,2026-12-04 17:15,7,
+BILDIRIM-0013,arıza,Projeksiyon açılmıyor,Spor salonu,orta,2026-12-04 12:45,DEMO-0163,açık,,5,
+BILDIRIM-0014,aydınlatma,Giriş ışığı yanıp sönüyor,Otobüs durağı,orta,2026-12-04 16:00,DEMO-0166,çözüldü,2026-12-07 06:30,2,BILDIRIM-0009
+BILDIRIM-0015,aydınlatma,Giriş ışığı yanıp sönüyor,A Blok girişi,orta,2026-12-04 19:15,DEMO-0245,çözüldü,2026-12-05 15:45,7,
+BILDIRIM-0016,arıza,Projeksiyon açılmıyor,Yemekhane,orta,2026-12-04 20:30,DEMO-0047,açık,,2,
+BILDIRIM-0017,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Kütüphane yolu,yüksek,2026-12-05 07:00,DEMO-0259,çözüldü,2026-12-05 08:15,2,
+BILDIRIM-0018,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-05 09:00,DEMO-0095,çözüldü,2026-12-05 20:00,1,
+BILDIRIM-0019,temizlik,Çöp kutusu dolmuş,B Blok girişi,düşük,2026-12-05 11:30,DEMO-0235,çözüldü,2026-12-07 08:15,8,
+BILDIRIM-0020,arıza,Kalorifer soğuk,Yemekhane,orta,2026-12-05 15:00,DEMO-0191,çözüldü,2026-12-07 17:45,8,
+BILDIRIM-0021,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otopark,yüksek,2026-12-06 06:45,DEMO-0165,çözüldü,2026-12-06 16:15,13,
+BILDIRIM-0022,arıza,Priz çalışmıyor,A Blok 2. kat,orta,2026-12-06 08:15,DEMO-0041,çözüldü,2026-12-09 18:15,4,
+BILDIRIM-0023,buzlanma,Merdivenlerde buz var,Otobüs durağı,yüksek,2026-12-06 09:45,DEMO-0058,çözüldü,2026-12-06 12:30,9,
+BILDIRIM-0024,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Kütüphane yolu,yüksek,2026-12-06 11:00,DEMO-0092,açık,,18,
+BILDIRIM-0025,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-06 11:45,DEMO-0030,inceleniyor,,18,
+BILDIRIM-0026,aydınlatma,Yol lambası yanmıyor,Yurt yolu,orta,2026-12-06 12:00,DEMO-0240,inceleniyor,,2,
+BILDIRIM-0027,aydınlatma,Giriş ışığı yanıp sönüyor,A Blok girişi,orta,2026-12-06 17:45,DEMO-0082,çözüldü,2026-12-10 21:45,5,
+BILDIRIM-0028,temizlik,Çöp kutusu dolmuş,A Blok girişi,düşük,2026-12-07 08:15,DEMO-0101,çözüldü,2026-12-07 11:30,3,
+BILDIRIM-0029,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otopark,yüksek,2026-12-07 08:45,DEMO-0046,çözüldü,2026-12-07 15:15,20,
+BILDIRIM-0030,temizlik,Çöp kutusu dolmuş,Spor salonu,düşük,2026-12-07 08:45,DEMO-0188,çözüldü,2026-12-10 02:45,4,
+BILDIRIM-0031,buzlanma,Merdivenlerde buz var,A Blok girişi,yüksek,2026-12-07 10:15,DEMO-0074,çözüldü,2026-12-07 18:30,13,
+BILDIRIM-0032,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-07 11:15,DEMO-0265,inceleniyor,,15,BILDIRIM-0025
+BILDIRIM-0033,buzlanma,Merdivenlerde buz var,A Blok girişi,yüksek,2026-12-07 11:30,DEMO-0122,çözüldü,2026-12-07 18:30,15,BILDIRIM-0031
+BILDIRIM-0034,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Kütüphane yolu,yüksek,2026-12-07 11:30,DEMO-0282,açık,,12,BILDIRIM-0024
+BILDIRIM-0035,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otobüs durağı,yüksek,2026-12-08 06:45,DEMO-0193,çözüldü,2026-12-08 12:45,4,
+BILDIRIM-0036,buzlanma,Merdivenlerde buz var,A Blok girişi,yüksek,2026-12-08 08:30,DEMO-0106,çözüldü,2026-12-08 18:45,0,
+BILDIRIM-0037,arıza,Priz çalışmıyor,Spor salonu,orta,2026-12-08 08:30,DEMO-0175,çözüldü,2026-12-10 20:30,4,
+BILDIRIM-0038,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-08 08:45,DEMO-0203,çözüldü,2026-12-08 14:45,5,
+BILDIRIM-0039,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Kütüphane yolu,yüksek,2026-12-08 09:45,DEMO-0027,çözüldü,2026-12-08 18:00,13,
+BILDIRIM-0040,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-08 10:00,DEMO-0103,çözüldü,2026-12-08 14:00,18,
+BILDIRIM-0041,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Kütüphane yolu,yüksek,2026-12-08 10:00,DEMO-0241,açık,,2,BILDIRIM-0024
+BILDIRIM-0042,arıza,Priz çalışmıyor,Merkez Kütüphane,orta,2026-12-08 10:30,DEMO-0145,çözüldü,2026-12-10 08:00,0,
+BILDIRIM-0043,aydınlatma,Yol lambası yanmıyor,Otopark,orta,2026-12-08 16:15,DEMO-0108,çözüldü,2026-12-09 09:15,2,
+BILDIRIM-0044,kaldırım,Kaldırımda çukur var,A Blok girişi,orta,2026-12-08 17:30,DEMO-0166,çözüldü,2026-12-10 22:15,5,
+BILDIRIM-0045,arıza,Priz çalışmıyor,Laboratuvar binası,orta,2026-12-08 18:30,DEMO-0017,çözüldü,2026-12-09 00:45,1,
+BILDIRIM-0046,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-09 06:45,DEMO-0273,inceleniyor,,0,BILDIRIM-0025
+BILDIRIM-0047,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-09 08:30,DEMO-0153,çözüldü,2026-12-09 10:00,19,
+BILDIRIM-0048,kaldırım,Kaldırım taşı yerinden çıkmış,Yurt yolu,orta,2026-12-09 09:45,DEMO-0032,inceleniyor,,0,
+BILDIRIM-0049,aydınlatma,Yol lambası yanmıyor,Yurt yolu,orta,2026-12-09 13:15,DEMO-0274,inceleniyor,,6,BILDIRIM-0026
+BILDIRIM-0050,kaldırım,Kaldırım taşı yerinden çıkmış,Otopark,orta,2026-12-09 14:15,DEMO-0125,çözüldü,2026-12-09 23:45,0,
+BILDIRIM-0051,arıza,Priz çalışmıyor,Yemekhane,orta,2026-12-09 15:30,DEMO-0293,açık,,0,
+BILDIRIM-0052,kaldırım,Kaldırım taşı yerinden çıkmış,Yurt yolu,orta,2026-12-10 08:45,DEMO-0048,inceleniyor,,1,BILDIRIM-0048
+BILDIRIM-0053,arıza,Priz çalışmıyor,Yemekhane,orta,2026-12-10 10:30,DEMO-0268,açık,,2,BILDIRIM-0051
+BILDIRIM-0054,arıza,Asansör çalışmıyor,Spor salonu,orta,2026-12-10 21:45,DEMO-0106,açık,,0,
+BILDIRIM-0055,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-11 06:30,DEMO-0120,çözüldü,2026-12-11 12:45,10,
+BILDIRIM-0056,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-11 07:45,DEMO-0073,çözüldü,2026-12-11 09:00,6,
+BILDIRIM-0057,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Kütüphane yolu,yüksek,2026-12-11 09:15,DEMO-0135,açık,,21,BILDIRIM-0024
+BILDIRIM-0058,buzlanma,Merdivenlerde buz var,Otopark,yüksek,2026-12-11 09:15,DEMO-0141,açık,,21,
+BILDIRIM-0059,temizlik,Yerde su birikintisi var,Merkez Kütüphane,düşük,2026-12-11 11:45,DEMO-0232,çözüldü,2026-12-13 16:00,5,
+BILDIRIM-0060,arıza,Kalorifer soğuk,B Blok girişi,orta,2026-12-11 16:30,DEMO-0033,inceleniyor,,1,
+BILDIRIM-0061,arıza,Asansör çalışmıyor,B Blok girişi,orta,2026-12-11 16:45,DEMO-0217,açık,,4,
+BILDIRIM-0062,kaldırım,Kaldırım taşı yerinden çıkmış,Kütüphane yolu,orta,2026-12-11 18:00,DEMO-0102,çözüldü,2026-12-14 08:15,5,
+BILDIRIM-0063,temizlik,Çöp kutusu dolmuş,B Blok kantin,düşük,2026-12-11 18:15,DEMO-0209,çözüldü,2026-12-14 03:45,1,
+BILDIRIM-0064,aydınlatma,Yol lambası yanmıyor,A Blok girişi,orta,2026-12-11 18:30,DEMO-0055,çözüldü,2026-12-13 13:30,6,
+BILDIRIM-0065,temizlik,Çöp kutusu dolmuş,Laboratuvar binası,düşük,2026-12-11 19:15,DEMO-0029,açık,,4,
+BILDIRIM-0066,buzlanma,Merdivenlerde buz var,A Blok girişi,yüksek,2026-12-12 07:30,DEMO-0211,çözüldü,2026-12-12 18:15,14,
+BILDIRIM-0067,arıza,Asansör çalışmıyor,Laboratuvar binası,orta,2026-12-12 08:00,DEMO-0009,çözüldü,2026-12-14 15:45,3,
+BILDIRIM-0068,kaldırım,Kaldırımda çukur var,Otopark,orta,2026-12-12 09:45,DEMO-0158,açık,,8,
+BILDIRIM-0069,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Yurt yolu,yüksek,2026-12-12 10:00,DEMO-0111,çözüldü,2026-12-12 20:15,25,
+BILDIRIM-0070,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-12 10:15,DEMO-0190,çözüldü,2026-12-12 21:00,21,
+BILDIRIM-0071,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otopark,yüksek,2026-12-12 11:00,DEMO-0139,çözüldü,2026-12-12 17:30,12,
+BILDIRIM-0072,aydınlatma,Yol lambası yanmıyor,Yurt yolu,orta,2026-12-12 16:45,DEMO-0169,inceleniyor,,2,BILDIRIM-0026
+BILDIRIM-0073,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Yurt yolu,yüksek,2026-12-13 07:15,DEMO-0162,çözüldü,2026-12-13 17:00,4,
+BILDIRIM-0074,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-13 08:30,DEMO-0156,açık,,1,
+BILDIRIM-0075,aydınlatma,Giriş ışığı yanıp sönüyor,Kütüphane yolu,orta,2026-12-13 11:30,DEMO-0034,çözüldü,2026-12-13 17:00,8,
+BILDIRIM-0076,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-13 11:45,DEMO-0219,açık,,3,BILDIRIM-0074
+BILDIRIM-0077,kaldırım,Kaldırımda çukur var,A Blok girişi,orta,2026-12-13 14:00,DEMO-0019,çözüldü,2026-12-14 23:45,5,
+BILDIRIM-0078,temizlik,Yerde su birikintisi var,B Blok girişi,düşük,2026-12-13 15:30,DEMO-0172,çözüldü,2026-12-14 06:15,8,
+BILDIRIM-0079,temizlik,Çöp kutusu dolmuş,Merkez Kütüphane,düşük,2026-12-13 17:00,DEMO-0110,çözüldü,2026-12-16 11:30,1,
+BILDIRIM-0080,aydınlatma,Giriş ışığı yanıp sönüyor,Otobüs durağı,orta,2026-12-13 20:00,DEMO-0042,çözüldü,2026-12-15 22:30,7,
+BILDIRIM-0081,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otopark,yüksek,2026-12-14 06:45,DEMO-0183,açık,,3,
+BILDIRIM-0082,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-14 10:15,DEMO-0165,inceleniyor,,0,BILDIRIM-0025
+BILDIRIM-0083,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Yurt yolu,yüksek,2026-12-15 06:00,DEMO-0242,çözüldü,2026-12-15 14:30,4,
+BILDIRIM-0084,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Yurt yolu,yüksek,2026-12-15 09:15,DEMO-0143,çözüldü,2026-12-15 18:45,16,
+BILDIRIM-0085,arıza,Asansör çalışmıyor,Spor salonu,orta,2026-12-15 11:45,DEMO-0071,açık,,5,BILDIRIM-0054
+BILDIRIM-0086,kaldırım,Kaldırım taşı yerinden çıkmış,Kütüphane yolu,orta,2026-12-15 12:15,DEMO-0001,çözüldü,2026-12-17 00:45,6,
+BILDIRIM-0087,arıza,Priz çalışmıyor,A Blok girişi,orta,2026-12-15 14:30,DEMO-0228,çözüldü,2026-12-18 17:15,3,
+BILDIRIM-0088,temizlik,Yerde su birikintisi var,Spor salonu,düşük,2026-12-15 14:30,DEMO-0073,çözüldü,2026-12-18 05:45,3,
+BILDIRIM-0089,kaldırım,Kaldırım taşı yerinden çıkmış,Otobüs durağı,orta,2026-12-15 20:30,DEMO-0174,çözüldü,2026-12-19 15:30,2,
+BILDIRIM-0090,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otopark,yüksek,2026-12-16 09:30,DEMO-0066,çözüldü,2026-12-16 18:00,6,
+BILDIRIM-0091,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Yurt yolu,yüksek,2026-12-16 11:15,DEMO-0145,çözüldü,2026-12-16 19:45,12,
+BILDIRIM-0092,buzlanma,"Rampa buzlu, tuzlama gerekiyor",A Blok girişi,yüksek,2026-12-17 06:45,DEMO-0146,çözüldü,2026-12-17 08:30,17,
+BILDIRIM-0093,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-17 08:45,DEMO-0209,inceleniyor,,2,BILDIRIM-0025
+BILDIRIM-0094,arıza,Priz çalışmıyor,A Blok girişi,orta,2026-12-17 09:30,DEMO-0240,çözüldü,2026-12-18 17:15,1,BILDIRIM-0087
+BILDIRIM-0095,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Kütüphane yolu,yüksek,2026-12-17 10:15,DEMO-0138,açık,,14,BILDIRIM-0024
+BILDIRIM-0096,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-17 11:00,DEMO-0172,çözüldü,2026-12-17 19:30,9,
+BILDIRIM-0097,temizlik,Çöp kutusu dolmuş,A Blok girişi,düşük,2026-12-17 15:15,DEMO-0099,çözüldü,2026-12-18 00:45,6,
+BILDIRIM-0098,arıza,Asansör çalışmıyor,Merkez Kütüphane,orta,2026-12-17 15:45,DEMO-0266,çözüldü,2026-12-20 10:15,4,
+BILDIRIM-0099,temizlik,Yerde su birikintisi var,Spor salonu,düşük,2026-12-17 19:45,DEMO-0148,çözüldü,2026-12-18 05:45,5,BILDIRIM-0088
+BILDIRIM-0100,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-18 08:00,DEMO-0113,çözüldü,2026-12-18 15:30,22,
+BILDIRIM-0101,buzlanma,Merdivenlerde buz var,Kütüphane yolu,yüksek,2026-12-18 10:30,DEMO-0078,çözüldü,2026-12-18 17:15,11,
+BILDIRIM-0102,temizlik,Yerde su birikintisi var,B Blok girişi,düşük,2026-12-18 16:00,DEMO-0076,inceleniyor,,5,
+BILDIRIM-0103,temizlik,Çöp kutusu dolmuş,Merkez Kütüphane,düşük,2026-12-18 16:00,DEMO-0061,çözüldü,2026-12-20 13:15,8,
+BILDIRIM-0104,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-19 06:45,DEMO-0298,çözüldü,2026-12-19 10:45,13,
+BILDIRIM-0105,buzlanma,Merdivenlerde buz var,Kütüphane yolu,yüksek,2026-12-19 07:30,DEMO-0173,çözüldü,2026-12-19 15:00,23,
+BILDIRIM-0106,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-19 09:30,DEMO-0254,inceleniyor,,16,BILDIRIM-0025
+BILDIRIM-0107,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-19 10:30,DEMO-0170,çözüldü,2026-12-19 22:30,6,
+BILDIRIM-0108,buzlanma,Merdivenlerde buz var,Otobüs durağı,yüksek,2026-12-19 11:15,DEMO-0048,çözüldü,2026-12-19 18:15,18,
+BILDIRIM-0109,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-19 11:15,DEMO-0080,açık,,5,
+BILDIRIM-0110,kaldırım,Kaldırımda çukur var,B Blok girişi,orta,2026-12-19 13:00,DEMO-0224,çözüldü,2026-12-20 21:00,4,
+BILDIRIM-0111,arıza,Kalorifer soğuk,Yemekhane,orta,2026-12-19 14:15,DEMO-0204,açık,,2,
+BILDIRIM-0112,temizlik,Yerde su birikintisi var,A Blok girişi,düşük,2026-12-19 18:45,DEMO-0254,çözüldü,2026-12-21 22:30,1,
+BILDIRIM-0113,temizlik,Yerde su birikintisi var,B Blok kantin,düşük,2026-12-19 21:00,DEMO-0066,çözüldü,2026-12-22 21:30,7,
+BILDIRIM-0114,aydınlatma,Yol lambası yanmıyor,Otopark,orta,2026-12-19 21:30,DEMO-0225,açık,,8,
+BILDIRIM-0115,aydınlatma,Yol lambası yanmıyor,Otobüs durağı,orta,2026-12-20 19:15,DEMO-0258,çözüldü,2026-12-20 23:30,2,
+BILDIRIM-0116,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-21 06:30,DEMO-0048,çözüldü,2026-12-21 14:15,16,
+BILDIRIM-0117,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Yurt yolu,yüksek,2026-12-21 07:45,DEMO-0209,inceleniyor,,4,
+BILDIRIM-0118,buzlanma,Merdivenlerde buz var,Otopark,yüksek,2026-12-21 08:15,DEMO-0082,açık,,18,BILDIRIM-0058
+BILDIRIM-0119,temizlik,Yerde su birikintisi var,Spor salonu,düşük,2026-12-21 09:30,DEMO-0114,inceleniyor,,6,
+BILDIRIM-0120,aydınlatma,Giriş ışığı yanıp sönüyor,Kütüphane yolu,orta,2026-12-21 14:45,DEMO-0179,çözüldü,2026-12-23 13:00,7,
+BILDIRIM-0121,kaldırım,Kaldırım taşı yerinden çıkmış,Kütüphane yolu,orta,2026-12-21 18:45,DEMO-0077,çözüldü,2026-12-23 13:00,3,
+BILDIRIM-0122,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-22 07:30,DEMO-0012,açık,,23,BILDIRIM-0109
+BILDIRIM-0123,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-22 08:45,DEMO-0171,açık,,1,BILDIRIM-0074
+BILDIRIM-0124,buzlanma,"Rampa buzlu, tuzlama gerekiyor",A Blok girişi,yüksek,2026-12-22 09:00,DEMO-0122,çözüldü,2026-12-22 13:30,3,
+BILDIRIM-0125,aydınlatma,Giriş ışığı yanıp sönüyor,A Blok girişi,orta,2026-12-22 13:30,DEMO-0081,çözüldü,2026-12-22 18:45,1,
+BILDIRIM-0126,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otopark,yüksek,2026-12-23 06:00,DEMO-0002,açık,,20,BILDIRIM-0081
+BILDIRIM-0127,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-23 07:00,DEMO-0222,açık,,4,BILDIRIM-0074
+BILDIRIM-0128,buzlanma,Merdivenlerde buz var,Otobüs durağı,yüksek,2026-12-23 08:15,DEMO-0101,çözüldü,2026-12-23 14:00,2,
+BILDIRIM-0129,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-23 08:30,DEMO-0199,açık,,16,
+BILDIRIM-0130,kaldırım,Kaldırım taşı yerinden çıkmış,Yurt yolu,orta,2026-12-23 09:15,DEMO-0068,inceleniyor,,3,BILDIRIM-0048
+BILDIRIM-0131,buzlanma,Merdivenlerde buz var,Otobüs durağı,yüksek,2026-12-23 10:00,DEMO-0216,çözüldü,2026-12-23 14:00,23,BILDIRIM-0128
+BILDIRIM-0132,buzlanma,Merdivenlerde buz var,Kütüphane yolu,yüksek,2026-12-23 10:15,DEMO-0112,çözüldü,2026-12-23 17:15,0,
+BILDIRIM-0133,arıza,Kalorifer soğuk,Laboratuvar binası,orta,2026-12-23 12:30,DEMO-0161,çözüldü,2026-12-25 03:15,0,
+BILDIRIM-0134,arıza,Kalorifer soğuk,B Blok girişi,orta,2026-12-23 14:30,DEMO-0293,inceleniyor,,0,BILDIRIM-0060
+BILDIRIM-0135,arıza,Kalorifer soğuk,Merkez Kütüphane,orta,2026-12-23 17:45,DEMO-0070,çözüldü,2026-12-27 03:45,2,
+BILDIRIM-0136,kaldırım,Kaldırım taşı yerinden çıkmış,Otopark,orta,2026-12-23 21:15,DEMO-0216,çözüldü,2026-12-26 08:45,2,
+BILDIRIM-0137,aydınlatma,Giriş ışığı yanıp sönüyor,Otopark,orta,2026-12-24 08:00,DEMO-0040,çözüldü,2026-12-26 17:30,3,
+BILDIRIM-0138,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-24 09:15,DEMO-0038,açık,,9,BILDIRIM-0129
+BILDIRIM-0139,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-24 09:15,DEMO-0129,inceleniyor,,15,BILDIRIM-0025
+BILDIRIM-0140,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otobüs durağı,yüksek,2026-12-24 09:45,DEMO-0096,çözüldü,2026-12-24 18:00,20,
+BILDIRIM-0141,temizlik,Çöp kutusu dolmuş,A Blok girişi,düşük,2026-12-24 16:30,DEMO-0218,çözüldü,2026-12-26 21:00,0,
+BILDIRIM-0142,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-25 07:15,DEMO-0174,açık,,9,BILDIRIM-0129
+BILDIRIM-0143,buzlanma,"Kaldırım buz tutmuş, yürümek zor",B Blok girişi,yüksek,2026-12-26 07:00,DEMO-0130,inceleniyor,,11,BILDIRIM-0025
+BILDIRIM-0144,buzlanma,Merdivenlerde buz var,B Blok girişi,yüksek,2026-12-26 07:30,DEMO-0113,açık,,6,BILDIRIM-0074
+BILDIRIM-0145,buzlanma,"Kaldırım buz tutmuş, yürümek zor",Otopark,yüksek,2026-12-26 08:00,DEMO-0001,açık,,10,BILDIRIM-0081
+BILDIRIM-0146,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Kütüphane yolu,yüksek,2026-12-26 09:30,DEMO-0176,çözüldü,2026-12-26 16:15,24,
+BILDIRIM-0147,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-26 10:15,DEMO-0162,açık,,22,BILDIRIM-0109
+BILDIRIM-0148,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Yurt yolu,yüksek,2026-12-26 11:30,DEMO-0231,inceleniyor,,13,BILDIRIM-0117
+BILDIRIM-0149,kaldırım,Kaldırım taşı yerinden çıkmış,B Blok girişi,orta,2026-12-26 12:45,DEMO-0186,açık,,2,
+BILDIRIM-0150,aydınlatma,Giriş ışığı yanıp sönüyor,B Blok girişi,orta,2026-12-26 13:15,DEMO-0251,çözüldü,2026-12-27 20:30,2,
+BILDIRIM-0151,aydınlatma,Giriş ışığı yanıp sönüyor,Otopark,orta,2026-12-26 15:30,DEMO-0034,çözüldü,2026-12-26 17:30,6,BILDIRIM-0137
+BILDIRIM-0152,kaldırım,Kaldırımda çukur var,A Blok girişi,orta,2026-12-26 16:00,DEMO-0152,açık,,1,
+BILDIRIM-0153,temizlik,Yerde su birikintisi var,A Blok 2. kat,düşük,2026-12-26 18:45,DEMO-0224,inceleniyor,,4,
+BILDIRIM-0154,aydınlatma,Yol lambası yanmıyor,B Blok girişi,orta,2026-12-26 19:30,DEMO-0283,inceleniyor,,8,
+BILDIRIM-0155,buzlanma,"Kaldırım buz tutmuş, yürümek zor",A Blok girişi,yüksek,2026-12-27 06:15,DEMO-0160,açık,,4,BILDIRIM-0129
+BILDIRIM-0156,buzlanma,"Rampa buzlu, tuzlama gerekiyor",B Blok girişi,yüksek,2026-12-27 06:45,DEMO-0159,çözüldü,2026-12-27 15:45,12,
+BILDIRIM-0157,buzlanma,Merdivenlerde buz var,Yurt yolu,yüksek,2026-12-27 06:45,DEMO-0205,açık,,3,
+BILDIRIM-0158,buzlanma,"Rampa buzlu, tuzlama gerekiyor",Otobüs durağı,yüksek,2026-12-27 07:30,DEMO-0090,açık,,15,BILDIRIM-0109
+BILDIRIM-0159,buzlanma,"Rampa buzlu, tuzlama gerekiyor",A Blok girişi,yüksek,2026-12-27 09:30,DEMO-0097,çözüldü,2026-12-27 14:30,3,
+BILDIRIM-0160,arıza,Priz çalışmıyor,Merkez Kütüphane,orta,2026-12-27 19:45,DEMO-0280,açık,,6,

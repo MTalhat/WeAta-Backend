@@ -1,0 +1,131 @@
+﻿id,tur,kategori,aciklama,yer,zaman,bildiren_no,durum
+ESYA-0001,buluntu,hesap makinesi,bilimsel hesap makinesi,Laboratuvar binası,2026-12-02 10:45,DEMO-0263,açık
+ESYA-0002,kayıp,öğrenci kartı,askı ipi takılı kart,A Blok 2. kat,2026-12-02 11:45,DEMO-0112,açık
+ESYA-0003,kayıp,defter,"kareli defter, ilk sayfada formüller var",A Blok girişi,2026-12-02 12:45,DEMO-0157,açık
+ESYA-0004,kayıp,defter,"spiralli defter, ilk sayfada formüller var",Otobüs durağı,2026-12-02 17:00,DEMO-0132,teslim edildi
+ESYA-0005,buluntu,öğrenci kartı,askı ipi takılı kart,A Blok 2. kat,2026-12-03 17:00,DEMO-0060,açık
+ESYA-0006,kayıp,kulaklık,"beyaz kablosuz kulaklık, kutusunda çizik var",Otopark,2026-12-03 21:15,DEMO-0274,açık
+ESYA-0007,kayıp,şemsiye,"lacivert şemsiye, sapı bantlı",Laboratuvar binası,2026-12-04 15:00,DEMO-0085,açık
+ESYA-0008,kayıp,atkı ya da eldiven,"siyah eldiven, tek eldiven",Laboratuvar binası,2026-12-04 18:15,DEMO-0168,teslim edildi
+ESYA-0009,buluntu,atkı ya da eldiven,siyah eldiven,Laboratuvar binası,2026-12-05 11:45,DEMO-0034,teslim edildi
+ESYA-0010,buluntu,defter,spiralli defter,Otobüs durağı,2026-12-05 11:45,DEMO-0096,teslim edildi
+ESYA-0011,kayıp,kulaklık,"beyaz kablosuz kulaklık, sol teki eksik",B Blok kantin,2026-12-05 15:45,DEMO-0181,açık
+ESYA-0012,kayıp,kulaklık,"siyah kulaküstü kulaklık, sol teki eksik",Merkez Kütüphane,2026-12-05 16:00,DEMO-0186,teslim edildi
+ESYA-0013,kayıp,öğrenci kartı,mavi kılıflı kart,Yurt yolu,2026-12-05 17:45,DEMO-0208,açık
+ESYA-0014,buluntu,atkı ya da eldiven,"gri atkı, örgü",Laboratuvar binası,2026-12-05 18:15,DEMO-0203,açık
+ESYA-0015,kayıp,öğrenci kartı,mavi kılıflı kart,A Blok girişi,2026-12-06 10:30,DEMO-0030,açık
+ESYA-0016,kayıp,termos,"yeşil termos, üstünde çıkartma var",Kütüphane yolu,2026-12-06 12:15,DEMO-0236,teslim edildi
+ESYA-0017,kayıp,kulaklık,"siyah kulaküstü kulaklık, kutusunda çizik var",Otopark,2026-12-06 13:00,DEMO-0229,teslim edildi
+ESYA-0018,buluntu,defter,kareli defter,Spor salonu,2026-12-06 15:00,DEMO-0260,açık
+ESYA-0019,kayıp,atkı ya da eldiven,"gri atkı, örgü",Kütüphane yolu,2026-12-06 15:45,DEMO-0167,teslim edildi
+ESYA-0020,buluntu,şemsiye,lacivert şemsiye,Laboratuvar binası,2026-12-06 17:45,DEMO-0153,açık
+ESYA-0021,buluntu,öğrenci kartı,mavi kılıflı kart,Kütüphane yolu,2026-12-06 18:30,DEMO-0076,açık
+ESYA-0022,kayıp,atkı ya da eldiven,"siyah eldiven, tek eldiven",Kütüphane yolu,2026-12-06 19:15,DEMO-0055,açık
+ESYA-0023,kayıp,termos,"yeşil termos, dibi ezik",A Blok girişi,2026-12-06 20:30,DEMO-0259,teslim edildi
+ESYA-0024,buluntu,termos,yeşil termos,Kütüphane yolu,2026-12-06 21:30,DEMO-0034,teslim edildi
+ESYA-0025,kayıp,anahtar,"üç anahtarlı halka, ahşap anahtarlık takılı",Otobüs durağı,2026-12-07 09:15,DEMO-0132,açık
+ESYA-0026,buluntu,kulaklık,siyah kulaküstü kulaklık,Otopark,2026-12-07 11:00,DEMO-0211,teslim edildi
+ESYA-0027,buluntu,kulaklık,siyah kulaküstü kulaklık,Merkez Kütüphane,2026-12-07 11:15,DEMO-0003,teslim edildi
+ESYA-0028,kayıp,kulaklık,"beyaz kablosuz kulaklık, kutusunda çizik var",A Blok 2. kat,2026-12-07 11:15,DEMO-0037,teslim edildi
+ESYA-0029,buluntu,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",Yemekhane,2026-12-07 11:15,DEMO-0290,açık
+ESYA-0030,buluntu,kulaklık,"şarj kutusunda kulaklık, kutusunda çizik var",Kütüphane yolu,2026-12-07 11:15,DEMO-0258,açık
+ESYA-0031,buluntu,atkı ya da eldiven,"atkı ya da eldiven, örgü",Yurt yolu,2026-12-07 12:30,DEMO-0110,teslim edildi
+ESYA-0032,buluntu,hesap makinesi,bilimsel hesap makinesi,Merkez Kütüphane,2026-12-07 18:15,DEMO-0031,açık
+ESYA-0033,kayıp,atkı ya da eldiven,"gri atkı, tek eldiven",A Blok 2. kat,2026-12-07 21:00,DEMO-0103,açık
+ESYA-0034,buluntu,kulaklık,"kulaklık, kutusunda çizik var",A Blok 2. kat,2026-12-08 08:15,DEMO-0276,teslim edildi
+ESYA-0035,buluntu,öğrenci kartı,mavi kılıflı kart,Spor salonu,2026-12-08 18:15,DEMO-0217,açık
+ESYA-0036,buluntu,atkı ya da eldiven,"atkı ya da eldiven, tek eldiven",A Blok 2. kat,2026-12-09 07:30,DEMO-0100,açık
+ESYA-0037,kayıp,defter,"siyah kapaklı defter, ilk sayfada formüller var",Yemekhane,2026-12-09 11:30,DEMO-0232,teslim edildi
+ESYA-0038,kayıp,kulaklık,"şarj kutusunda kulaklık, kutusunda çizik var",A Blok girişi,2026-12-09 12:45,DEMO-0300,açık
+ESYA-0039,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",A Blok 2. kat,2026-12-09 13:15,DEMO-0122,teslim edildi
+ESYA-0040,kayıp,şemsiye,"lacivert şemsiye, sapı bantlı",Laboratuvar binası,2026-12-09 14:45,DEMO-0268,açık
+ESYA-0041,buluntu,termos,yeşil termos,A Blok girişi,2026-12-09 17:00,DEMO-0245,teslim edildi
+ESYA-0042,kayıp,hesap makinesi,"bilimsel hesap makinesi, arkasında çıkartma var",Otopark,2026-12-09 17:15,DEMO-0087,açık
+ESYA-0043,kayıp,defter,"siyah kapaklı defter, arasında ayraç var",Laboratuvar binası,2026-12-09 20:15,DEMO-0073,açık
+ESYA-0044,kayıp,şemsiye,"lacivert şemsiye, sapı bantlı",A Blok girişi,2026-12-09 21:45,DEMO-0183,açık
+ESYA-0045,kayıp,hesap makinesi,"bilimsel hesap makinesi, arkasında çıkartma var",Spor salonu,2026-12-09 21:45,DEMO-0298,açık
+ESYA-0046,buluntu,hesap makinesi,"hesap makinesi, kapağı yok",A Blok 2. kat,2026-12-09 22:15,DEMO-0132,teslim edildi
+ESYA-0047,buluntu,şemsiye,"şemsiye, sapı bantlı",Laboratuvar binası,2026-12-10 04:00,DEMO-0197,açık
+ESYA-0048,buluntu,kulaklık,"kulaklık, kutusunda çizik var",A Blok girişi,2026-12-10 07:15,DEMO-0237,açık
+ESYA-0049,buluntu,anahtar,tek anahtar,Merkez Kütüphane,2026-12-10 10:15,DEMO-0209,açık
+ESYA-0050,kayıp,öğrenci kartı,askı ipi takılı kart,Merkez Kütüphane,2026-12-10 14:30,DEMO-0073,açık
+ESYA-0051,buluntu,defter,siyah kapaklı defter,Yemekhane,2026-12-10 20:15,DEMO-0145,teslim edildi
+ESYA-0052,buluntu,defter,"kareli defter, arasında ayraç var",Otopark,2026-12-11 08:00,DEMO-0272,açık
+ESYA-0053,kayıp,termos,"yeşil termos, dibi ezik",A Blok girişi,2026-12-11 09:15,DEMO-0008,açık
+ESYA-0054,buluntu,hesap makinesi,bilimsel hesap makinesi,Otopark,2026-12-11 09:15,DEMO-0025,açık
+ESYA-0055,kayıp,şemsiye,"siyah katlanır şemsiye, sapı bantlı",Laboratuvar binası,2026-12-11 12:00,DEMO-0171,açık
+ESYA-0056,kayıp,termos,"yeşil termos, üstünde çıkartma var",Otopark,2026-12-11 16:00,DEMO-0182,teslim edildi
+ESYA-0057,buluntu,öğrenci kartı,askı ipi takılı kart,Merkez Kütüphane,2026-12-11 20:30,DEMO-0288,açık
+ESYA-0058,kayıp,hesap makinesi,"bilimsel hesap makinesi, arkasında çıkartma var",Laboratuvar binası,2026-12-11 21:15,DEMO-0109,açık
+ESYA-0059,buluntu,termos,"termos, üstünde çıkartma var",Otopark,2026-12-12 05:45,DEMO-0157,teslim edildi
+ESYA-0060,kayıp,defter,"spiralli defter, ilk sayfada formüller var",Otobüs durağı,2026-12-12 08:00,DEMO-0180,teslim edildi
+ESYA-0061,kayıp,atkı ya da eldiven,"siyah eldiven, tek eldiven",Kütüphane yolu,2026-12-12 08:00,DEMO-0131,açık
+ESYA-0062,kayıp,şemsiye,"siyah katlanır şemsiye, sapı bantlı",A Blok girişi,2026-12-12 09:15,DEMO-0244,açık
+ESYA-0063,buluntu,hesap makinesi,"hesap makinesi, arkasında çıkartma var",Otopark,2026-12-12 09:30,DEMO-0053,açık
+ESYA-0064,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",Laboratuvar binası,2026-12-12 12:00,DEMO-0093,açık
+ESYA-0065,buluntu,hesap makinesi,bilimsel hesap makinesi,Laboratuvar binası,2026-12-12 17:45,DEMO-0163,açık
+ESYA-0066,buluntu,defter,spiralli defter,Otobüs durağı,2026-12-13 15:15,DEMO-0088,teslim edildi
+ESYA-0067,buluntu,şemsiye,siyah katlanır şemsiye,Laboratuvar binası,2026-12-13 22:45,DEMO-0057,açık
+ESYA-0068,buluntu,termos,"termos, dibi ezik",A Blok girişi,2026-12-14 05:45,DEMO-0011,açık
+ESYA-0069,kayıp,kulaklık,"beyaz kablosuz kulaklık, sol teki eksik",Kütüphane yolu,2026-12-14 08:15,DEMO-0253,açık
+ESYA-0070,kayıp,kulaklık,"şarj kutusunda kulaklık, kutusunda çizik var",Yemekhane,2026-12-14 12:15,DEMO-0039,teslim edildi
+ESYA-0071,kayıp,öğrenci kartı,mavi kılıflı kart,Spor salonu,2026-12-14 13:15,DEMO-0159,teslim edildi
+ESYA-0072,kayıp,şemsiye,"lacivert şemsiye, sapı bantlı",Spor salonu,2026-12-14 16:45,DEMO-0154,teslim edildi
+ESYA-0073,buluntu,termos,gri termos,Kütüphane yolu,2026-12-14 19:45,DEMO-0125,açık
+ESYA-0074,buluntu,öğrenci kartı,mavi kılıflı kart,Spor salonu,2026-12-14 21:30,DEMO-0135,teslim edildi
+ESYA-0075,buluntu,termos,"gri termos, üstünde çıkartma var",Yurt yolu,2026-12-15 08:15,DEMO-0051,açık
+ESYA-0076,kayıp,atkı ya da eldiven,"gri atkı, tek eldiven",Yurt yolu,2026-12-15 10:00,DEMO-0277,açık
+ESYA-0077,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",Otobüs durağı,2026-12-15 11:30,DEMO-0231,açık
+ESYA-0078,kayıp,hesap makinesi,"bilimsel hesap makinesi, arkasında çıkartma var",Merkez Kütüphane,2026-12-15 12:45,DEMO-0066,açık
+ESYA-0079,kayıp,termos,"yeşil termos, dibi ezik",Kütüphane yolu,2026-12-15 13:00,DEMO-0115,açık
+ESYA-0080,kayıp,anahtar,"tek anahtar, kırmızı anahtarlık takılı",Otobüs durağı,2026-12-15 15:15,DEMO-0198,açık
+ESYA-0081,buluntu,şemsiye,lacivert şemsiye,Spor salonu,2026-12-16 12:15,DEMO-0278,teslim edildi
+ESYA-0082,kayıp,termos,"yeşil termos, üstünde çıkartma var",Otobüs durağı,2026-12-16 16:15,DEMO-0299,açık
+ESYA-0083,buluntu,kulaklık,şarj kutusunda kulaklık,Yemekhane,2026-12-17 10:15,DEMO-0090,teslim edildi
+ESYA-0084,buluntu,termos,"yeşil termos, dibi ezik",Spor salonu,2026-12-17 17:30,DEMO-0202,açık
+ESYA-0085,kayıp,şemsiye,"siyah katlanır şemsiye, sapı bantlı",A Blok 2. kat,2026-12-17 20:30,DEMO-0032,teslim edildi
+ESYA-0086,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",Merkez Kütüphane,2026-12-18 11:00,DEMO-0196,açık
+ESYA-0087,kayıp,defter,"kareli defter, ilk sayfada formüller var",A Blok girişi,2026-12-18 13:15,DEMO-0122,teslim edildi
+ESYA-0088,kayıp,anahtar,"üç anahtarlı halka, ahşap anahtarlık takılı",Otobüs durağı,2026-12-18 14:00,DEMO-0154,teslim edildi
+ESYA-0089,buluntu,defter,kareli defter,Yurt yolu,2026-12-18 15:00,DEMO-0176,açık
+ESYA-0090,buluntu,defter,kareli defter,Otobüs durağı,2026-12-18 17:30,DEMO-0125,açık
+ESYA-0091,buluntu,hesap makinesi,bilimsel hesap makinesi,B Blok kantin,2026-12-18 19:30,DEMO-0273,açık
+ESYA-0092,buluntu,şemsiye,siyah katlanır şemsiye,A Blok 2. kat,2026-12-18 19:45,DEMO-0289,teslim edildi
+ESYA-0093,kayıp,anahtar,"üç anahtarlı halka, ahşap anahtarlık takılı",Kütüphane yolu,2026-12-19 14:15,DEMO-0124,teslim edildi
+ESYA-0094,kayıp,öğrenci kartı,askı ipi takılı kart,A Blok 2. kat,2026-12-19 14:45,DEMO-0166,açık
+ESYA-0095,kayıp,atkı ya da eldiven,"siyah eldiven, örgü",Otobüs durağı,2026-12-19 18:45,DEMO-0252,açık
+ESYA-0096,kayıp,anahtar,"üç anahtarlı halka, kırmızı anahtarlık takılı",Otopark,2026-12-19 18:45,DEMO-0228,açık
+ESYA-0097,buluntu,anahtar,üç anahtarlı halka,Otobüs durağı,2026-12-20 07:15,DEMO-0202,teslim edildi
+ESYA-0098,kayıp,defter,"siyah kapaklı defter, arasında ayraç var",A Blok 2. kat,2026-12-20 10:00,DEMO-0093,açık
+ESYA-0099,kayıp,atkı ya da eldiven,"siyah eldiven, tek eldiven",Spor salonu,2026-12-20 13:00,DEMO-0281,teslim edildi
+ESYA-0100,buluntu,termos,gri termos,Spor salonu,2026-12-20 14:45,DEMO-0010,açık
+ESYA-0101,kayıp,hesap makinesi,"bilimsel hesap makinesi, arkasında çıkartma var",A Blok 2. kat,2026-12-20 17:00,DEMO-0181,teslim edildi
+ESYA-0102,kayıp,defter,"kareli defter, ilk sayfada formüller var",Yemekhane,2026-12-20 17:00,DEMO-0216,açık
+ESYA-0103,kayıp,defter,"spiralli defter, ilk sayfada formüller var",Kütüphane yolu,2026-12-20 17:15,DEMO-0129,açık
+ESYA-0104,buluntu,defter,spiralli defter,B Blok girişi,2026-12-20 17:30,DEMO-0300,açık
+ESYA-0105,kayıp,anahtar,"üç anahtarlı halka, ahşap anahtarlık takılı",Kütüphane yolu,2026-12-20 19:30,DEMO-0252,açık
+ESYA-0106,buluntu,defter,"defter, ilk sayfada formüller var",A Blok girişi,2026-12-20 20:30,DEMO-0145,teslim edildi
+ESYA-0107,buluntu,anahtar,üç anahtarlı halka,Kütüphane yolu,2026-12-21 02:45,DEMO-0229,teslim edildi
+ESYA-0108,buluntu,hesap makinesi,bilimsel hesap makinesi,B Blok kantin,2026-12-21 03:15,DEMO-0294,teslim edildi
+ESYA-0109,kayıp,kulaklık,"şarj kutusunda kulaklık, kutusunda çizik var",Otopark,2026-12-21 08:00,DEMO-0182,açık
+ESYA-0110,buluntu,defter,"spiralli defter, ilk sayfada formüller var",Laboratuvar binası,2026-12-21 09:30,DEMO-0153,açık
+ESYA-0111,buluntu,öğrenci kartı,askı ipi takılı kart,A Blok 2. kat,2026-12-21 11:30,DEMO-0231,açık
+ESYA-0112,kayıp,öğrenci kartı,mavi kılıflı kart,Otopark,2026-12-21 12:45,DEMO-0087,açık
+ESYA-0113,kayıp,atkı ya da eldiven,"gri atkı, tek eldiven",Laboratuvar binası,2026-12-21 17:00,DEMO-0166,açık
+ESYA-0114,buluntu,öğrenci kartı,mavi kılıflı kart,Yurt yolu,2026-12-21 17:15,DEMO-0300,açık
+ESYA-0115,buluntu,atkı ya da eldiven,"atkı ya da eldiven, tek eldiven",Spor salonu,2026-12-21 23:00,DEMO-0256,teslim edildi
+ESYA-0116,buluntu,atkı ya da eldiven,"kırmızı atkı, örgü",A Blok 2. kat,2026-12-22 09:00,DEMO-0239,açık
+ESYA-0117,kayıp,atkı ya da eldiven,"gri atkı, tek eldiven",B Blok kantin,2026-12-22 13:45,DEMO-0239,teslim edildi
+ESYA-0118,buluntu,atkı ya da eldiven,"atkı ya da eldiven, tek eldiven",B Blok kantin,2026-12-22 17:15,DEMO-0143,teslim edildi
+ESYA-0119,buluntu,defter,"kareli defter, arasında ayraç var",A Blok girişi,2026-12-22 17:30,DEMO-0010,açık
+ESYA-0120,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",Spor salonu,2026-12-22 20:00,DEMO-0199,açık
+ESYA-0121,kayıp,kulaklık,"beyaz kablosuz kulaklık, sol teki eksik",A Blok girişi,2026-12-22 20:45,DEMO-0105,teslim edildi
+ESYA-0122,buluntu,kulaklık,beyaz kablosuz kulaklık,A Blok girişi,2026-12-23 07:45,DEMO-0180,teslim edildi
+ESYA-0123,buluntu,öğrenci kartı,mavi kılıflı kart,Otopark,2026-12-23 17:30,DEMO-0103,açık
+ESYA-0124,kayıp,termos,"yeşil termos, dibi ezik",B Blok girişi,2026-12-23 18:00,DEMO-0077,açık
+ESYA-0125,buluntu,kulaklık,"kulaklık, kutusunda çizik var",A Blok 2. kat,2026-12-23 22:15,DEMO-0128,açık
+ESYA-0126,kayıp,defter,"kareli defter, arasında ayraç var",Yurt yolu,2026-12-24 13:30,DEMO-0047,teslim edildi
+ESYA-0127,kayıp,hesap makinesi,"bilimsel hesap makinesi, kapağı yok",B Blok kantin,2026-12-24 18:15,DEMO-0290,açık
+ESYA-0128,buluntu,hesap makinesi,bilimsel hesap makinesi,Merkez Kütüphane,2026-12-24 20:00,DEMO-0026,açık
+ESYA-0129,buluntu,defter,kareli defter,Yurt yolu,2026-12-25 18:45,DEMO-0165,teslim edildi
+ESYA-0130,buluntu,hesap makinesi,bilimsel hesap makinesi,B Blok kantin,2026-12-26 13:30,DEMO-0177,açık
