@@ -309,6 +309,14 @@ class _MarkdownBody extends StatelessWidget {
   static final RegExp _headingPattern = RegExp(r'^(#{1,3})\s+(.+)$');
   static final RegExp _bulletPattern = RegExp(r'^[-*•]\s+(.+)$');
   static final RegExp _numberedPattern = RegExp(r'^(\d+\.)\s+(.+)$');
+  static final RegExp _tableSepPattern = RegExp(r'^\|?[\s:-]+\|[\s|:-]*$');
+
+  static List<String> _splitTableRow(String line) {
+    var s = line.trim();
+    if (s.startsWith('|')) s = s.substring(1);
+    if (s.endsWith('|')) s = s.substring(0, s.length - 1);
+    return s.split('|').map((cell) => cell.trim()).toList();
+  }
 
   List<InlineSpan> _parseInline(String input, TextStyle base, AppColors c) {
     final spans = <InlineSpan>[];
@@ -343,6 +351,71 @@ class _MarkdownBody extends StatelessWidget {
     final lines = text.replaceAll('\r\n', '\n').split('\n');
     var inCode = false;
     final codeBuf = <String>[];
+    final tableBuf = <String>[];
+
+    void flushTable() {
+      if (tableBuf.isEmpty) return;
+      if (tableBuf.length >= 2 && _tableSepPattern.hasMatch(tableBuf[1].trim())) {
+        final headerCells = _splitTableRow(tableBuf[0]);
+        final bodyRows = tableBuf.skip(2).map(_splitTableRow).toList();
+        var colCount = headerCells.length;
+        for (final row in bodyRows) {
+          if (row.length > colCount) colCount = row.length;
+        }
+        List<String> pad(List<String> row) => [
+              for (var i = 0; i < colCount; i++) i < row.length ? row[i] : '',
+            ];
+        final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.w700, fontSize: 12.5, color: c.text);
+        final cellStyle = baseStyle.copyWith(fontSize: 12.5);
+        widgets.add(Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: c.background,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: TableBorder.symmetric(inside: BorderSide(color: c.line)),
+              children: [
+                TableRow(
+                  decoration: BoxDecoration(color: c.surface),
+                  children: [
+                    for (final cell in pad(headerCells))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        child: Text.rich(TextSpan(children: _parseInline(cell, headerStyle, c))),
+                      ),
+                  ],
+                ),
+                for (final row in bodyRows)
+                  TableRow(
+                    children: [
+                      for (final cell in pad(row))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Text.rich(TextSpan(children: _parseInline(cell, cellStyle, c))),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ));
+      } else {
+        for (final line in tableBuf) {
+          widgets.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1.5),
+            child: Text.rich(TextSpan(children: _parseInline(line, baseStyle, c))),
+          ));
+        }
+      }
+      tableBuf.clear();
+    }
 
     void flushCode() {
       if (codeBuf.isEmpty) return;
@@ -363,8 +436,10 @@ class _MarkdownBody extends StatelessWidget {
       codeBuf.clear();
     }
 
-    for (final raw in lines) {
+    for (var idx = 0; idx < lines.length; idx++) {
+      final raw = lines[idx];
       if (raw.trim().startsWith('```')) {
+        flushTable();
         if (inCode) {
           flushCode();
           inCode = false;
@@ -378,6 +453,16 @@ class _MarkdownBody extends StatelessWidget {
         continue;
       }
       final trimmed = raw.trimRight();
+      final tLeft = trimmed.trimLeft();
+      final isTableLine = tLeft.startsWith('|') ||
+          (tLeft.contains('|') &&
+              (tableBuf.isNotEmpty ||
+                  (idx + 1 < lines.length && _tableSepPattern.hasMatch(lines[idx + 1].trim()))));
+      if (isTableLine) {
+        tableBuf.add(trimmed);
+        continue;
+      }
+      flushTable();
       if (trimmed.isEmpty) {
         widgets.add(const SizedBox(height: 6));
         continue;
@@ -430,6 +515,7 @@ class _MarkdownBody extends StatelessWidget {
       ));
     }
     if (inCode) flushCode();
+    flushTable();
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: widgets);
   }
