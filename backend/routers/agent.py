@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import agent_records as records
+import exam_records
 import llm
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
@@ -240,12 +241,19 @@ def _study_plan(conn, args: ScheduleArgs) -> tuple[list[dict[str, Any]], list[st
         name = records.find_course(exams, args.course)["course"]
         exams = [e for e in exams if e["course"] == name]
     plan = build_study_schedule(exams, today, args.daily_minutes)
-    topics = {e["id"]: [t.strip() for t in (e["notes"] or "").split(",") if t.strip()] for e in exams}
+    # Topics the student got wrong in exam practice come before the exam's own topic list.
+    weak = {e["id"]: exam_records.weak_topics(conn, e["course"]) for e in exams}
+    topics = {e["id"]: list(dict.fromkeys([*weak[e["id"]], *(t.strip() for t in (e["notes"] or "").split(",") if t.strip())])) for e in exams}
     eve = {e["id"]: (e["exam_day"] - timedelta(days=1)).isoformat() for e in exams}
     used: dict[int, int] = {}
     for s in plan:
         options, n = topics[s["final_id"]], used.get(s["final_id"], 0)
-        s["topic"] = "Full review" if s["day"] == eve[s["final_id"]] else options[n % len(options)] if options else "Course notes"
+        if s["day"] == eve[s["final_id"]]:
+            # A course may get only this one session, so name the wrong topics not covered yet.
+            left = weak[s["final_id"]][n:n + 2]
+            s["topic"] = f"Full review, start with {' and '.join(left)}" if left else "Full review"
+        else:
+            s["topic"] = options[n % len(options)] if options else "Course notes"
         used[s["final_id"]] = n + 1
     return plan, skipped
 
@@ -256,6 +264,9 @@ def _schedule_card(conn, args: ScheduleArgs, plan: list[dict[str, Any]], skipped
         totals[s["course"]] = totals.get(s["course"], 0) + s["minutes"]
     first = [f"{s['day']}: {s['course']}, {s['topic']}, {s['minutes']} min" for s in plan[:6]]
     details = {"Daily": f"{args.daily_minutes} minutes", "Total per course": [f"{c}: {m} min" for c, m in totals.items()], "First sessions": first}
+    wrong = [f"{course}: {topic}" for course in totals for topic in exam_records.weak_topics(conn, course)]
+    if wrong:
+        details["Topics you got wrong"] = wrong
     if args.course:
         today = utc_now().date().isoformat()
         others = {r["course"] for r in conn.execute("SELECT course FROM agent_sessions WHERE done=0 AND day>=?", (today,))} - set(totals)

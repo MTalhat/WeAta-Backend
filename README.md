@@ -13,6 +13,9 @@ backend/
 ├── helpers.py           # Shared sanitization, session & summary helpers
 ├── planning.py          # Pure planning maths used by routers/agent.py
 ├── agent_records.py     # Sample student records and documents used by routers/agent.py
+├── exam_sources.py      # Reads and screens .pptx/.pdf course files (routers/exam_prep.py)
+├── exam_records.py      # Stored slide text, questions and answers
+├── exam_sample.py       # Invented sample course
 ├── tests/               # python -m unittest discover -s tests
 ├── requirements.txt     # Python dependencies
 ├── .env.example         # LLM_BASE_URL / LLM_MODEL config template
@@ -24,7 +27,8 @@ backend/
     ├── complaints.py    # /api/complaints/* (dedup + Dean/Ops briefing)
     ├── study.py         # /api/study/*, /api/curriculum/* (4-year classes)
     ├── rag.py           # /api/rag/* (privacy-safe live RAG)
-    └── agent.py         # /api/agent/* (does student errands, asks before finishing each one)
+    ├── agent.py         # /api/agent/* (does student errands, asks before finishing each one)
+    └── exam_prep.py     # /api/exam-prep/* (practice questions from the lecturer's files)
 ```
 
 ## Fresh Clone Setup
@@ -45,6 +49,17 @@ Or run backend + built mockup UI together from the root:
 * **OpenAPI JSON (for mobile codegen):** `http://localhost:8000/openapi.json`
 
 > `/api/agent/chat` uses tool calls, so start llama-server with `--jinja`. The other agent endpoints work without the LLM.
+
+### Exam prep
+
+Open **Agent > Exam prep**. Add `.pptx` or `.pdf` slides, or load the invented sample course.
+
+- The file is read in memory and not kept. Its text is stored in the local database.
+- Old copies, repeated files, and files that look like grade lists are skipped and their text is not stored.
+- Each question comes from one slide. It is shown only if its quote is on that slide and a second pass finds the same single correct option. In a check on unseen invented slides, 4 of 30 shown questions were still flawed, mostly because a second option was also true.
+- `python tests/eval_exam_prep.py --output exam-runs.jsonl` writes questions from invented slides for a person to read. Add `--openrouter` for a paid run.
+- Topics answered wrong go into the study schedule, which still needs approval.
+- Do not commit lecturers' files. The API has no login, so anyone on the same network can read stored questions.
 
 ### Agent checks
 
