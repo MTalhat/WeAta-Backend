@@ -43,6 +43,7 @@ ThemeData appTheme() {
 abstract class LoaderState<T extends StatefulWidget> extends State<T> {
   Timer? _timer;
   String? error;
+  bool _loadFailed = false;
   Duration? get every => null;
   Future<void> load();
 
@@ -66,14 +67,18 @@ abstract class LoaderState<T extends StatefulWidget> extends State<T> {
   Future<void> refresh({bool quiet = false}) async {
     try {
       await load();
-      if (!quiet) update(() => error = null);
+      if (!quiet || _loadFailed) update(() => error = null);
+      _loadFailed = false;
     } on ApiError catch (e) {
-      if (!quiet) update(() => error = e.message);
+      if (quiet) return;
+      _loadFailed = true;
+      update(() => error = e.message);
     }
   }
 
   /// Runs a user action and reports a failure. Returns true if it worked.
   Future<bool> act(Future<void> Function() action) async {
+    _loadFailed = false;
     update(() => error = null);
     try {
       await action();

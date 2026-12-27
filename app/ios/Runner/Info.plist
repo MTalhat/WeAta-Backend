@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Used to add a photo to a campus report.</string>
+	<string>Used to scan desk QR codes and to add photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Used to add a photo to a campus report.</string>
 	<key>CFBundleDevelopmentRegion</key>

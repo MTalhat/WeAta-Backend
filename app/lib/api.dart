@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 127.0.0.1 works on a USB phone after `adb reverse tcp:8000 tcp:8000`.
@@ -21,14 +23,15 @@ List<Json> listOf(dynamic v) => ((v as List?) ?? const []).cast<Json>();
 bool truthy(dynamic v) => v == true || (v is num && v != 0);
 
 class ApiError implements Exception {
-  ApiError(this.message);
+  ApiError(this.message, [this.status]);
   final String message;
+  final int? status;
   @override
   String toString() => message;
 }
 
-/// Replaced in tests.
-http.Client httpClient = http.Client();
+/// Replaced in tests. The server drops idle connections after 5 s, so never reuse one that old.
+http.Client httpClient = IOClient(HttpClient()..idleTimeout = const Duration(seconds: 3));
 
 Uri _uri(String path) => Uri.parse('$apiUrl$path');
 String mediaUrl(String path) => '$apiUrl$path';
@@ -42,7 +45,7 @@ Json _read(http.Response r) {
   }
   if (r.statusCode >= 200 && r.statusCode < 300 && body is Json) return body;
   final detail = body is Json ? body['detail'] : null;
-  throw ApiError(detail is String ? detail : 'The server could not do that (${r.statusCode}).');
+  throw ApiError(detail is String ? detail : 'The server could not do that (${r.statusCode}).', r.statusCode);
 }
 
 Future<Json> _guard(Future<http.Response> Function() send, Duration timeout) async {
@@ -81,16 +84,75 @@ Future<Json> apiForm(String path, Map<String, String> fields, {Uint8List? image,
   }, _slow);
 }
 
-/// Temporary identity until the shared campus login exists: a random id kept on this phone.
-Future<Map<String, String>> asMe() async {
+/// A random id kept on this phone.
+Future<String> _savedId(String key) async {
   final prefs = await SharedPreferences.getInstance();
-  var id = prefs.getString('weata-user-id');
+  var id = prefs.getString(key);
   if (id == null) {
     final random = Random.secure();
     id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-    await prefs.setString('weata-user-id', id);
+    await prefs.setString(key, id);
   }
-  return {'X-User-Id': id};
+  return id;
+}
+
+/// Temporary identity until the shared campus login exists.
+Future<Map<String, String>> asMe() async => {'X-User-Id': await _savedId('weata-user-id')};
+
+/// Who gets "seat is free" alerts. The server shows it to every client, so it must not be the user id.
+Future<String> watcherId() => _savedId('weata-watcher-id');
+
+/// Proof that this phone opened the desk session. The server returns it once, at check-in.
+String _seatKey(String tableId) => 'weata-seat-${tableId.toUpperCase()}';
+Future<String?> seatToken(String tableId) async => (await SharedPreferences.getInstance()).getString(_seatKey(tableId));
+Future<void> saveSeatToken(String tableId, String token) async => (await SharedPreferences.getInstance()).setString(_seatKey(tableId), token);
+Future<void> dropSeatToken(String tableId) async => (await SharedPreferences.getInstance()).remove(_seatKey(tableId));
+
+typedef SeatQr = ({String table, String code});
+
+/// Reads a desk sticker, e.g. `http://192.168.1.5:8000/t/LIB-01?zone=library&code=SECRET`.
+SeatQr? parseSeatQr(String text) {
+  final uri = Uri.tryParse(text.trim());
+  if (uri == null || uri.pathSegments.length != 2 || uri.pathSegments.first != 't') return null;
+  final table = uri.pathSegments.last.toUpperCase(), code = uri.queryParameters['code'] ?? '';
+  return RegExp(r'^[A-Z0-9-]{1,20}$').hasMatch(table) && code.isNotEmpty ? (table: table, code: code) : null;
+}
+
+/// Live events from the server. Replaced in tests.
+Stream<Json> Function(String watcher) liveEvents = _socketEvents;
+
+Stream<Json> _socketEvents(String watcher) {
+  WebSocket? socket;
+  Timer? retry;
+  var closed = false;
+  late final StreamController<Json> out;
+  Future<void> connect() async {
+    try {
+      final s = await WebSocket.connect('${apiUrl.replaceFirst('http', 'ws')}/ws?user=$watcher').timeout(const Duration(seconds: 10));
+      if (closed) {
+        await s.close();
+        return;
+      }
+      socket = s..pingInterval = const Duration(seconds: 20);
+      await for (final m in s) {
+        final event = jsonDecode('$m');
+        if (event is Json && !closed) out.add(event);
+      }
+    } on Exception {
+      // Offline or the server restarted: try again below. Screens also refresh on a timer.
+    }
+    if (!closed) retry = Timer(const Duration(seconds: 3), connect);
+  }
+
+  out = StreamController<Json>(
+    onListen: connect,
+    onCancel: () {
+      closed = true;
+      retry?.cancel();
+      socket?.close();
+    },
+  );
+  return out.stream;
 }
 
 String timeAgo(dynamic iso) {

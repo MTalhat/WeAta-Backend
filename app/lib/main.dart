@@ -43,7 +43,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   AppTab tab = AppTab.home;
-  String? deskId;
+  String? deskId, deskCode;
 
   void go(AppTab next) => setState(() {
         tab = next;
@@ -85,8 +85,13 @@ class _ShellState extends State<Shell> {
         body: switch (tab) {
           AppTab.home => HomeScreen(onOpen: go),
           AppTab.library => desk == null
-              ? LibraryScreen(onOpenDesk: (id) => setState(() => deskId = id))
-              : DeskScreen(key: ValueKey(desk), tableId: desk, onBack: () => go(AppTab.library)),
+              ? LibraryScreen(
+                  onOpenDesk: (id, code) => setState(() {
+                    deskId = id;
+                    deskCode = code;
+                  }),
+                )
+              : DeskScreen(key: ValueKey(desk), tableId: desk, qrCode: deskCode, onBack: () => go(AppTab.library)),
           AppTab.meal => const MealScreen(),
           AppTab.rag => const RagScreen(),
           AppTab.lostFound => const LostFoundScreen(),
