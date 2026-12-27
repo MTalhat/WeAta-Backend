@@ -912,4 +912,6 @@ const _pairs = <(String, String)>[
   ('Waiting for {n0} days', '{n0} gündür bekliyor'),
   ('Matched with: {0}', 'Eşleştiği ilan: {0}'),
   ('{n0} messages', '{n0} mesaj'),
+  ('Grade improvement: {0}.', 'Not yükseltme sınavı: {0}.'),
+  ('No courses this semester.', 'Bu dönem dersin yok.'),
 ];
