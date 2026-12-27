@@ -29,7 +29,7 @@ import exam_records
 import llm
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
-from helpers import compute_study_summary
+from helpers import compute_study_summary, fetch_curriculum as fetch_real_curriculum
 from agent_records import fetch_curriculum
 from planning import best_course_plan, build_study_schedule, slots_overlap
 
@@ -212,7 +212,14 @@ def exam_question(conn, args):
                         (args.week, exam_records.MIN_TEXT)).fetchall()
     codes = [r[0] for r in rows]
     if args.course:
-        code = records.find_course(fetch_curriculum(conn)["courses"], args.course)["code"]
+        merged: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for c in (*fetch_real_curriculum(conn)["courses"], *fetch_curriculum(conn)["courses"]):
+            key = c["code"].upper()
+            if key not in seen_codes:
+                seen_codes.add(key)
+                merged.append(c)
+        code = records.find_course(merged, args.course)["code"]
         codes = [c for c in codes if c == code]
     if not codes:
         return {"data": {"week": args.week, "upload": True,
@@ -288,6 +295,21 @@ def my_timetable(conn, args: TimetableArgs) -> dict[str, Any]:
     rows = [{**slots[c["code"]], "name": c["name"]} for c in fetch_curriculum(conn)["current_courses"] if c["code"] in slots]
     rows = sorted((r for r in rows if day in (None, r["day"])), key=lambda r: (records.DAYS.index(r["day"]), r["starts"]))
     return table(f"Timetable: {day or 'whole week'}", ["Day", "Time", "Course", "Room"], [[r["day"], f"{r['starts']}-{r['ends']}", f"{r['code']} {r['name']}", r["room"]] for r in rows], "" if rows else "No classes.")
+
+
+def my_courses(conn, _: NoArgs) -> dict[str, Any]:
+    curr = fetch_real_curriculum(conn)
+    prof = curr["profile"]
+    rows = [
+        [c["code"], c["name"], c["credits"], c.get("instructor") or "-"]
+        for c in curr["current_courses"]
+    ]
+    note = (
+        f"{curr['active_faculty']} · {prof['current_semester']}. Yarıyıl ({len(rows)} courses)."
+        if rows
+        else f"No courses loaded for {curr['active_faculty']} semester {prof['current_semester']}."
+    )
+    return table("Current semester courses", ["Code", "Course", "Credits", "Instructor"], rows, note)
 
 
 def my_grades(conn, args: OptionalCourseArgs) -> dict[str, Any]:
@@ -678,6 +700,7 @@ TOOLS: dict[str, tuple[str, type[BaseModel], Callable[..., dict[str, Any]]]] = {
     "open_page": ("Open the requested app section immediately. Desk reservations always require the library QR screen.", PageArgs, open_page),
     "search_clubs": ("Kulüp, ilgi ve üyelik rehberi. Üyeliklerim ve genel sorular için query gönderme. Özel ilgi için yalnız kök ad kullan. Sonuç boşsa filtresiz bak, sadece uygun olanları söyle.", SearchArgs, search_clubs),
     "my_timetable": ("Bu dönemin haftalık ders programı. Sonraki dönem için suggest_registration.", TimetableArgs, my_timetable),
+    "my_courses": ("Real enrolled courses for the student's active faculty and semester.", NoArgs, my_courses),
     "my_grades": ("Bu dönem alınan dersler ve yalnız bu dönemin vize puanları. Geçmiş, geçti/kaldı bilgisi için my_transcript kullan.", OptionalCourseArgs, my_grades),
     "my_transcript": ("Harf notları ve harf eşiği karşılaştırması, AGNO, geçilen, kalınan ve tekrar edilecek dersler.", OptionalCourseArgs, my_transcript),
     "my_attendance": ("Her dersin devamsızlık bilgisi, kalan hak ve sınırı, haftalık gün ve saat ile birlikte.", NoArgs, my_attendance),

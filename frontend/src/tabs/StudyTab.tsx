@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { BookMarked, Calendar, Eye, Flame, Loader2, Plus, Sparkles, Trash2, Upload } from 'lucide-react'
 import { apiForm, apiJson } from '../api'
+import MarkdownText from '../components/MarkdownText'
 
 export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
   const [data, setData] = useState<any>(null)
@@ -259,9 +260,9 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
           </button>
         </div>
         {plan && (
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 text-xs leading-relaxed text-slate-200 whitespace-pre-wrap">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 text-xs leading-relaxed text-slate-200">
             {planMs && <div className="text-[10px] text-slate-500 mb-1">Generated locally in {(planMs / 1000).toFixed(1)}s</div>}
-            {plan}
+            <MarkdownText text={plan} />
           </div>
         )}
       </div>
