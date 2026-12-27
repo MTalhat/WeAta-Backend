@@ -150,14 +150,26 @@ def table(title: str, columns: list[str], rows: list[list[Any]], note: str = "",
 
 
 def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
-    q = " ".join(text.casefold().split())
+    raw_q = " ".join(text.casefold().split())
+    raw_fold = club_records.fold(raw_q)
     aliases = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats",
                "veri yapilari": "Data Structures", "lineer cebir": "Linear Algebra",
                "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
                "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
-    q = aliases.get(club_records.fold(q), q).casefold()
-    exact = [c for c in courses if q in (c["code"].casefold(), c["name"].casefold(), f"{c['code']} {c['name']}".casefold())]
-    found = exact or [c for c in courses if q and q in c["name"].casefold()]
+
+    def _match(q: str, folded: str | None = None) -> list[dict[str, Any]]:
+        exact = [c for c in courses if q in (c["code"].casefold(), c["name"].casefold(), f"{c['code']} {c['name']}".casefold())]
+        if exact:
+            return exact
+        sub = [c for c in courses if q and (q in c["name"].casefold() or q in c["code"].casefold())]
+        if sub or not folded:
+            return sub
+        return [c for c in courses if folded and (folded in club_records.fold(c["name"]) or folded in club_records.fold(c["code"]))]
+
+    found = _match(raw_q, raw_fold)
+    if not found and raw_fold in aliases:
+        alias_q = aliases[raw_fold].casefold()
+        found = _match(alias_q, club_records.fold(alias_q))
     if len({c["code"] for c in found}) == 1:
         return found[0]
     names = ", ".join(f"{c['code']} {c['name']}" for c in (found or courses)) or "none"

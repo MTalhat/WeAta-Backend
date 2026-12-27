@@ -286,6 +286,8 @@ def _fast_parse_schedule_rows(text: str, active_course_objs: list[dict], filter_
                 continue
             if re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", p):
                 continue
+            if re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d\s*[–-]\s*([01]?\d|2[0-3]):[0-5]\d", p):
+                continue
             if not location and len(p) <= 24:
                 location = p
             elif not notes:

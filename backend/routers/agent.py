@@ -29,7 +29,7 @@ import exam_records
 import llm
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
-from helpers import compute_study_summary
+from helpers import compute_study_summary, fetch_curriculum as fetch_real_curriculum
 from agent_records import fetch_curriculum
 from planning import best_course_plan, build_study_schedule, slots_overlap
 
@@ -190,7 +190,14 @@ def exam_question(conn, args):
                         (args.week, exam_records.MIN_TEXT)).fetchall()
     codes = [r[0] for r in rows]
     if args.course:
-        code = records.find_course(fetch_curriculum(conn)["courses"], args.course)["code"]
+        merged: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for c in (*fetch_real_curriculum(conn)["courses"], *fetch_curriculum(conn)["courses"]):
+            key = c["code"].upper()
+            if key not in seen_codes:
+                seen_codes.add(key)
+                merged.append(c)
+        code = records.find_course(merged, args.course)["code"]
         codes = [c for c in codes if c == code]
     if not codes:
         return {"data": {"week": args.week, "upload": True,
@@ -262,6 +269,21 @@ def my_timetable(conn, args: TimetableArgs) -> dict[str, Any]:
     rows = [{**slots[c["code"]], "name": c["name"]} for c in fetch_curriculum(conn)["current_courses"] if c["code"] in slots]
     rows = sorted((r for r in rows if day in (None, r["day"])), key=lambda r: (records.DAYS.index(r["day"]), r["starts"]))
     return table(f"Timetable: {day or 'whole week'}", ["Day", "Time", "Course", "Room"], [[r["day"], f"{r['starts']}-{r['ends']}", f"{r['code']} {r['name']}", r["room"]] for r in rows], "" if rows else "No classes.")
+
+
+def my_courses(conn, _: NoArgs) -> dict[str, Any]:
+    curr = fetch_real_curriculum(conn)
+    prof = curr["profile"]
+    rows = [
+        [c["code"], c["name"], c["credits"], c.get("instructor") or "-"]
+        for c in curr["current_courses"]
+    ]
+    note = (
+        f"{curr['active_faculty']} · {prof['current_semester']}. Yarıyıl ({len(rows)} courses)."
+        if rows
+        else f"No courses loaded for {curr['active_faculty']} semester {prof['current_semester']}."
+    )
+    return table("Current semester courses", ["Code", "Course", "Credits", "Instructor"], rows, note)
 
 
 def my_grades(conn, args: OptionalCourseArgs) -> dict[str, Any]:
@@ -623,6 +645,7 @@ TOOLS: dict[str, tuple[str, type[BaseModel], Callable[..., dict[str, Any]]]] = {
     "open_page": ("Open the requested app section immediately. Desk reservations always require the library QR screen.", PageArgs, open_page),
     "search_clubs": ("Search campus clubs by name or interest, including my membership. Omit query for all.", SearchArgs, search_clubs),
     "my_timetable": ("Class timetable for a day or the whole week.", TimetableArgs, my_timetable),
+    "my_courses": ("Real enrolled courses for the student's active faculty and semester.", NoArgs, my_courses),
     "my_grades": ("Midterm and final marks this semester.", OptionalCourseArgs, my_grades),
     "my_transcript": ("Completed courses, letter grades, GPA and courses to retake.", OptionalCourseArgs, my_transcript),
     "my_attendance": ("Absence hours and limits.", NoArgs, my_attendance),
@@ -772,13 +795,19 @@ def _academic_lookups(q: str) -> set[str]:
         tools.add("my_transcript")
     if _asks_attendance(q) or re.search(r"kac saat.*devam|kac ders.*kacir", q):
         tools.add("my_attendance")
-    exams = re.search(r"\b(?:final|sinav|butunleme)", q)
+    exams = re.search(r"\b(?:final\w*|sinav\w*|butunleme|exam\w*)", q)
     if (exams and re.search(r"gecme|gecebil|gereki|almam|almali|en az|yet(er|mesi)|hedef|kac (?:puan|not)|"
-                             r"(?:final\w*|sinav\w*) (?:icin )?kac\b(?! (?:gun|saat|ders|soru))|ortalama", q)
+                             r"(?:final\w*|sinav\w*) (?:icin )?kac\b(?! (?:gun|saat|ders|soru))|ortalama|"
+                             r"\b(?:need|needed|required|score|mark|grade)\b", q)
             and not re.search(r"kac (?:gun|saat|ders|soru)|ne zaman|saat kacta", q)):
         tools.add("final_needed")
-    elif exams and re.search(r"\bilk\b|en yakin|sirada|saat|yer[i ]|kacta|hangi|ne zaman|kac gun|"
-                             r"zaman[i ]|tarih|takvim|program|yaklasan|sirala|yarin|bugun|nerede|var mi|kac final|sonraki|listele|finalim", q):
+    elif exams and (
+        re.search(r"\bilk\b|en yakin|sirada|saat|yer[i ]|kacta|hangi|ne zaman|kac gun|"
+                  r"zaman[i ]|tarih|takvim|program|yaklasan|sirala|yarin|bugun|nerede|var mi|kac final|sonraki|listele|"
+                  r"final(?:im|lerim|leri)?|sinav(?:im|larim|lari)?|"
+                  r"schedule|calendar|upcoming|when|what|list|show|my exams?", q)
+        or re.fullmatch(r"\s*(?:my\s+)?(?:final\s+)?(?:exams?|finals?|sinavlarim?|finallerim?)\s*\??\s*", q)
+    ):
         tools.add("exam_calendar")
     if re.search(r"\bvize\w*|\bara sinav not|\bnotlarim", q) and not tools:
         tools.add("my_grades")
