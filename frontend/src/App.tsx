@@ -1,0 +1,266 @@
+import React, { useEffect, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpen,
+  Camera,
+  GraduationCap,
+  Home,
+  Search,
+  Sparkles,
+  Utensils,
+} from 'lucide-react'
+import { apiJson } from './api'
+import SnapModal from './components/SnapModal'
+import LibraryTab from './tabs/LibraryTab'
+import QrDesk from './tabs/QrDesk'
+import MealTab from './tabs/MealTab'
+import RagTab from './tabs/RagTab'
+import LostFoundTab from './tabs/LostFoundTab'
+import ComplaintsTab from './tabs/ComplaintsTab'
+import StudyTab from './tabs/StudyTab'
+
+type TabId = 'home' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
+
+export default function App() {
+  const [tab, setTab] = useState<TabId>('home')
+  const [deskId, setDeskId] = useState<string | null>(null)
+  const [overview, setOverview] = useState<any>(null)
+  const [snapOpen, setSnapOpen] = useState(false)
+
+  // Support direct QR URL scanning like /t/LIB-01?zone=library
+  useEffect(() => {
+    const match = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
+    if (match) {
+      setDeskId(match[1].toUpperCase())
+      setTab('library')
+    }
+  }, [])
+
+  const loadOverview = async () => {
+    try {
+      const data = await apiJson('/api/overview')
+      setOverview(data)
+    } catch {
+      // backend warming up
+    }
+  }
+
+  useEffect(() => {
+    loadOverview()
+    const iv = setInterval(loadOverview, 12000)
+    return () => clearInterval(iv)
+  }, [])
+
+  const goTab = (id: TabId) => {
+    setDeskId(null)
+    setTab(id)
+    if (window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/')
+    }
+  }
+
+  const openDesk = (tableId: string) => {
+    setDeskId(tableId)
+    setTab('library')
+    window.history.replaceState({}, '', `/t/${tableId}`)
+  }
+
+  const tiles = [
+    {
+      id: 'library' as TabId,
+      title: 'Library & Seats',
+      desc: 'Zone-tagged QR Pomodoro · strict focus vs. collab',
+      icon: BookOpen,
+      accent: 'from-indigo-500/25 to-cyan-500/15 border-indigo-500/30',
+      iconColor: 'text-indigo-300',
+      badge: overview ? `${overview.library.free_library} lib · ${overview.library.free_campus} campus free` : 'Loading…',
+    },
+    {
+      id: 'meal' as TabId,
+      title: 'Meal',
+      desc: 'Live cafeteria queue pulse · photos deleted in RAM',
+      icon: Utensils,
+      accent: 'from-amber-500/25 to-orange-500/10 border-amber-500/30',
+      iconColor: 'text-amber-300',
+      badge: overview ? `Best: ~${overview.meal.best_wait_min}m (${overview.meal.best_venue || 'Dining'})` : 'Loading…',
+    },
+    {
+      id: 'rag' as TabId,
+      title: 'RAG',
+      desc: 'Ask Campus live over all tabs · zero PII leak',
+      icon: Sparkles,
+      accent: 'from-violet-500/25 to-fuchsia-500/10 border-violet-500/30',
+      iconColor: 'text-violet-300',
+      badge: overview?.ai?.online ? 'Local Qwen4 Ready' : 'AI Offline',
+    },
+    {
+      id: 'lost-found' as TabId,
+      title: 'Lost & Found',
+      desc: 'P2P safe items · sensitive IDs auto-redacted',
+      icon: Search,
+      accent: 'from-emerald-500/25 to-teal-500/10 border-emerald-500/30',
+      iconColor: 'text-emerald-300',
+      badge: overview ? `${overview.lost_found.active} active · ${overview.lost_found.sensitive_redacted} redacted` : 'Loading…',
+    },
+    {
+      id: 'complaints' as TabId,
+      title: 'Complaints',
+      desc: 'VLM triage, dedup & Dean/Ops dispatch view',
+      icon: AlertTriangle,
+      accent: 'from-rose-500/25 to-orange-500/10 border-rose-500/30',
+      iconColor: 'text-rose-300',
+      badge: overview ? `${overview.complaints.open} open · ${overview.complaints.urgent} urgent` : 'Loading…',
+    },
+    {
+      id: 'study' as TabId,
+      title: 'Study Assistant',
+      desc: 'Weekly log, focus check, finals & AI planner',
+      icon: GraduationCap,
+      accent: 'from-sky-500/25 to-emerald-500/10 border-sky-500/30',
+      iconColor: 'text-sky-300',
+      badge: overview ? `${overview.study.weekly_hours}h wk · ${overview.study.avg_focus}% focus` : 'Loading…',
+    },
+  ]
+
+  const navItems: { id: TabId; label: string; icon: any }[] = [
+    { id: 'home', label: 'Board', icon: Home },
+    { id: 'library', label: 'Library', icon: BookOpen },
+    { id: 'meal', label: 'Meal', icon: Utensils },
+    { id: 'rag', label: 'RAG', icon: Sparkles },
+    { id: 'lost-found', label: 'L&F', icon: Search },
+    { id: 'complaints', label: 'Ops', icon: AlertTriangle },
+    { id: 'study', label: 'Study', icon: GraduationCap },
+  ]
+
+  return (
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090d16]/85 backdrop-blur-xl">
+        <div className="max-w-6xl mx-auto px-4 h-15 flex items-center justify-between gap-3">
+          <button onClick={() => goTab('home')} className="flex items-center gap-2.5 text-left">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20">
+              CB
+            </div>
+            <div className="leading-tight">
+              <div className="text-sm font-bold text-white tracking-tight">CampusBrain</div>
+              <div className="text-[10px] text-slate-400">On-Device AI Campus</div>
+            </div>
+          </button>
+
+          <nav className="hidden md:flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+            {navItems.map((n) => {
+              const Icon = n.icon
+              return (
+                <button
+                  key={n.id}
+                  onClick={() => goTab(n.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
+                    tab === n.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" /> {n.label}
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2">
+            <div className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+              overview?.ai?.online
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${overview?.ai?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+              {overview?.ai?.online ? 'Qwen4-35B Local' : 'Model Offline'}
+            </div>
+            <button
+              onClick={() => setSnapOpen(true)}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
+            >
+              <Camera className="w-3.5 h-3.5" /> Snap
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-6xl w-full mx-auto px-4 pt-6 flex-1">
+        {tab === 'home' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+                  One local brain for your whole campus.
+                </h1>
+                <p className="text-sm text-slate-400 mt-1.5 max-w-2xl">
+                  Runs 100% on-device with <span className="text-slate-200 font-medium">Qwen4-35B-A3B + Vision</span>. Zero cloud bills, zero face leaks, automatic PII redaction for student IDs.
+                </p>
+              </div>
+              <button
+                onClick={() => setSnapOpen(true)}
+                className="shrink-0 px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-xl shadow-emerald-500/15"
+              >
+                <Camera className="w-4 h-4" /> Snap Anything on Campus
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {tiles.map((t) => {
+                const Icon = t.icon
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => goTab(t.id)}
+                    className={`text-left rounded-3xl p-5 bg-gradient-to-br border ${t.accent} hover:scale-[1.01] active:scale-[0.99] transition shadow-lg flex flex-col justify-between min-h-[155px]`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className={`p-2.5 rounded-2xl bg-slate-950/60 border border-white/10 ${t.iconColor}`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-950/65 text-slate-200 border border-white/10">
+                        {t.badge}
+                      </span>
+                    </div>
+                    <div className="mt-4">
+                      <h2 className="text-lg font-bold text-white">{t.title}</h2>
+                      <p className="text-xs text-slate-300/80 mt-0.5">{t.desc}</p>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {tab === 'library' && (deskId ? <QrDesk tableId={deskId} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={openDesk} />)}
+        {tab === 'meal' && <MealTab />}
+        {tab === 'rag' && <RagTab />}
+        {tab === 'lost-found' && <LostFoundTab />}
+        {tab === 'complaints' && <ComplaintsTab />}
+        {tab === 'study' && <StudyTab onGoLibrary={() => goTab('library')} />}
+      </main>
+
+      {/* Mobile Bottom Nav */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-[#090d16]/95 backdrop-blur-xl px-1 py-1.5">
+        <div className="grid grid-cols-7 gap-0.5">
+          {navItems.map((n) => {
+            const Icon = n.icon
+            const active = tab === n.id
+            return (
+              <button
+                key={n.id}
+                onClick={() => goTab(n.id)}
+                className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium ${active ? 'text-emerald-300 bg-emerald-500/10' : 'text-slate-400'}`}
+              >
+                <Icon className="w-4 h-4 mb-0.5" />
+                {n.label}
+              </button>
+            )
+          })}
+        </div>
+      </nav>
+
+      <SnapModal open={snapOpen} onClose={() => setSnapOpen(false)} onRouted={(t) => goTab(t as TabId)} />
+    </div>
+  )
+}

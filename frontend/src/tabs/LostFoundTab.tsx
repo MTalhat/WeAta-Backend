@@ -1,0 +1,376 @@
+import React, { useEffect, useState } from 'react'
+import { Camera, CheckCircle2, Handshake, Loader2, Lock, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { apiForm, apiJson, BUILDINGS, compressImage, timeAgo } from '../api'
+
+export default function LostFoundTab() {
+  const [items, setItems] = useState<any[]>([])
+  const [claims, setClaims] = useState<any[]>([])
+  const [view, setView] = useState<'feed' | 'found' | 'lost' | 'verify'>('feed')
+
+  // Found upload form
+  const [foundFile, setFoundFile] = useState<File | null>(null)
+  const [foundPreview, setFoundPreview] = useState<string | null>(null)
+  const [foundBuilding, setFoundBuilding] = useState('Engineering Hall')
+  const [foundLoc, setFoundLoc] = useState('Main Lobby')
+  const [foundAlias, setFoundAlias] = useState('Alex (Finder)')
+  const [foundHint, setFoundHint] = useState('')
+  const [foundLoading, setFoundLoading] = useState(false)
+  const [foundResult, setFoundResult] = useState<any>(null)
+
+  // Lost report form
+  const [lostCat, setLostCat] = useState('id_card')
+  const [lostTitle, setLostTitle] = useState('')
+  const [lostDesc, setLostDesc] = useState('')
+  const [lostOwnerName, setLostOwnerName] = useState('')
+  const [lostLast4, setLostLast4] = useState('')
+  const [lostBuilding, setLostBuilding] = useState('Engineering Hall')
+  const [lostLoc, setLostLoc] = useState('')
+  const [lostAlias, setLostAlias] = useState('')
+  const [lostMsg, setLostMsg] = useState<string | null>(null)
+
+  // Verify sensitive ID match
+  const [vName, setVName] = useState('')
+  const [vLast4, setVLast4] = useState('')
+  const [vAlias, setVAlias] = useState('')
+  const [vResult, setVResult] = useState<any>(null)
+
+  // Safe P2P claim modal
+  const [claimItem, setClaimItem] = useState<any>(null)
+  const [claimAlias, setClaimAlias] = useState('')
+  const [claimNote, setClaimNote] = useState('Meet at Student Union lobby')
+
+  const load = async () => {
+    const data = await apiJson('/api/lost-found')
+    setItems(data.items || [])
+    setClaims(data.claims || [])
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const submitFound = async () => {
+    if (!foundFile) return
+    setFoundLoading(true)
+    setFoundResult(null)
+    try {
+      const small = await compressImage(foundFile, 768)
+      const fd = new FormData()
+      fd.append('image', small)
+      fd.append('building', foundBuilding)
+      fd.append('location_text', foundLoc)
+      fd.append('reporter_alias', foundAlias)
+      fd.append('hint', foundHint)
+      const res = await apiForm('/api/lost-found/found', fd)
+      setFoundResult(res)
+      setFoundFile(null)
+      setFoundPreview(null)
+      await load()
+    } finally {
+      setFoundLoading(false)
+    }
+  }
+
+  const submitLost = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const res = await apiJson('/api/lost-found/lost', {
+      method: 'POST',
+      body: JSON.stringify({
+        category: lostCat,
+        title: lostTitle || (lostCat === 'id_card' ? 'Missing Student ID' : 'Lost Item'),
+        description: lostDesc,
+        owner_name: lostOwnerName || null,
+        id_last4: lostLast4 || null,
+        building: lostBuilding,
+        location_text: lostLoc || lostBuilding,
+        reporter_alias: lostAlias || 'Student',
+      }),
+    })
+    setLostMsg(
+      res.auto_matches_created > 0
+        ? `Match found immediately! Check the active claims list (${res.auto_matches_created} private match created).`
+        : 'Lost report saved. Sensitive fields stay hidden from public feed.',
+    )
+    setLostTitle(''); setLostDesc(''); setLostOwnerName(''); setLostLast4('')
+    await load()
+  }
+
+  const runVerify = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const res = await apiJson('/api/lost-found/check-match', {
+      method: 'POST',
+      body: JSON.stringify({ owner_name: vName, id_last4: vLast4, claimant_alias: vAlias || vName || 'Owner' }),
+    })
+    setVResult(res)
+    await load()
+  }
+
+  const submitSafeClaim = async () => {
+    if (!claimItem) return
+    await apiJson('/api/lost-found/claims', {
+      method: 'POST',
+      body: JSON.stringify({ found_item_id: claimItem.id, claimant_alias: claimAlias || 'Owner', handoff_note: claimNote }),
+    })
+    setClaimItem(null)
+    await load()
+  }
+
+  const completeClaim = async (id: number) => {
+    await apiJson(`/api/lost-found/claims/${id}/verify`, { method: 'POST', body: JSON.stringify({}) })
+    await load()
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-white">Peer-to-Peer Lost &amp; Found</h1>
+          <p className="text-xs text-slate-400">
+            Safe items (chargers, mice, bottles) are shown openly. <span className="text-amber-300">IDs &amp; cards are auto-redacted by local VLM.</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
+          {[
+            { id: 'feed', label: 'Public Feed' },
+            { id: 'found', label: 'I Found Something' },
+            { id: 'lost', label: 'Report Lost' },
+            { id: 'verify', label: 'Verify ID Match' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setView(t.id as any)}
+              className={`px-3 py-1.5 rounded-lg font-medium transition ${view === t.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {view === 'feed' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className={`card-glass rounded-2xl p-4 space-y-2.5 border ${
+                  item.is_sensitive ? 'border-amber-500/40 bg-amber-500/[0.04]' : 'border-slate-800'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${item.entry_type === 'found' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                      {item.entry_type}
+                    </span>
+                    {item.is_sensitive ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                        <Lock className="w-3 h-3" /> PII Redacted
+                      </span>
+                    ) : (
+                      <span className="text-[10px] uppercase px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">{item.category}</span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500">{timeAgo(item.created_at)}</span>
+                </div>
+
+                {item.is_sensitive ? (
+                  <div className="rounded-xl bg-slate-900/90 border border-amber-500/20 p-3 flex items-center gap-3">
+                    <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-300"><ShieldAlert className="w-5 h-5" /></div>
+                    <div className="text-xs text-slate-300">
+                      <div className="font-semibold text-amber-200">{item.public_title}</div>
+                      <div className="text-slate-400 mt-0.5">Name, ID number &amp; photo are hidden locally to prevent leaks.</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-3">
+                    {item.image_path && <img src={item.image_path} alt={item.public_title} className="w-20 h-20 rounded-xl object-cover shrink-0 border border-slate-700" />}
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">{item.public_title}</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">{item.public_description}</p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-1 text-xs">
+                  <span className="text-slate-400">{item.location_text} · <span className="text-slate-500">{item.reporter_alias}</span></span>
+                  {item.status === 'returned' ? (
+                    <span className="text-emerald-400 font-semibold flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Returned</span>
+                  ) : item.is_sensitive ? (
+                    <button onClick={() => setView('verify')} className="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/30 text-amber-200 font-semibold">
+                      Verify Match
+                    </button>
+                  ) : item.entry_type === 'found' ? (
+                    <button onClick={() => setClaimItem(item)} className="px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/30 text-emerald-200 font-semibold flex items-center gap-1">
+                      <Handshake className="w-3.5 h-3.5" /> Claim P2P
+                    </button>
+                  ) : (
+                    <span className="text-rose-300 text-[11px] uppercase font-semibold">{item.status}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {claims.length > 0 && (
+            <div className="card-glass rounded-2xl p-4 space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Active P2P Claims &amp; Handoffs</h3>
+              {claims.map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-800/80 text-xs">
+                  <div>
+                    <span className="font-mono font-bold text-emerald-300 mr-2">{c.claim_code}</span>
+                    <span className="font-semibold text-white">{c.public_title}</span>
+                    <span className="text-slate-400 ml-2">→ {c.claimant_alias} ({c.handoff_note})</span>
+                  </div>
+                  {c.status !== 'completed' ? (
+                    <button onClick={() => completeClaim(c.id)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">
+                      Mark Returned
+                    </button>
+                  ) : (
+                    <span className="text-emerald-400 font-semibold">Completed</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {view === 'found' && (
+        <div className="card-glass rounded-2xl p-5 max-w-lg mx-auto space-y-3">
+          <h2 className="text-base font-semibold text-white">Snap Found Item (Auto PII Firewall)</h2>
+          <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-amber-400/60 rounded-2xl p-5 cursor-pointer bg-slate-900/50">
+            {foundPreview ? (
+              <img src={foundPreview} alt="found preview" className="max-h-44 rounded-xl object-contain" />
+            ) : (
+              <>
+                <Camera className="w-8 h-8 text-amber-300 mb-1.5" />
+                <span className="text-sm text-slate-200">Take photo of found item or ID card</span>
+                <span className="text-xs text-slate-500 mt-0.5">Local Qwen4 hides ID names/numbers automatically</span>
+              </>
+            )}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (!f) return
+                setFoundFile(f)
+                setFoundPreview(URL.createObjectURL(f))
+              }}
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <select value={foundBuilding} onChange={(e) => setFoundBuilding(e.target.value)} className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm">
+              {BUILDINGS.map((b) => <option key={b}>{b}</option>)}
+            </select>
+            <input value={foundLoc} onChange={(e) => setFoundLoc(e.target.value)} placeholder="Exact spot" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <input value={foundAlias} onChange={(e) => setFoundAlias(e.target.value)} placeholder="Your name/alias" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+            <input value={foundHint} onChange={(e) => setFoundHint(e.target.value)} placeholder="Optional hint" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+          </div>
+          <button
+            onClick={submitFound}
+            disabled={!foundFile || foundLoading}
+            className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2"
+          >
+            {foundLoading ? <><Loader2 className="w-4 h-4 animate-spin" /> Running VLM Privacy Gate…</> : 'Analyze & Publish Safely'}
+          </button>
+          {foundResult && (
+            <div className="text-xs rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 space-y-1">
+              <div className="font-semibold">{foundResult.privacy_action}</div>
+              <div>Processed in {(foundResult.latency_ms / 1000).toFixed(1)}s · Auto-matches created: {foundResult.auto_matches_created}</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {view === 'lost' && (
+        <form onSubmit={submitLost} className="card-glass rounded-2xl p-5 max-w-lg mx-auto space-y-3">
+          <h2 className="text-base font-semibold text-white">Report Lost or Stolen Item</h2>
+          <select value={lostCat} onChange={(e) => setLostCat(e.target.value)} className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm">
+            <option value="id_card">Student ID Card (Private Match)</option>
+            <option value="bank_card">Bank / Debit Card (Private Match)</option>
+            <option value="passport">Passport / License (Private Match)</option>
+            <option value="charger">Charger / Cable (Public)</option>
+            <option value="mouse">Mouse / Electronics (Public)</option>
+            <option value="bottle">Water Bottle (Public)</option>
+            <option value="other">Other Item (Public)</option>
+          </select>
+          <input value={lostTitle} onChange={(e) => setLostTitle(e.target.value)} placeholder="Item title (e.g., Missing Student ID / Black Mouse)" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" required />
+          <textarea value={lostDesc} onChange={(e) => setLostDesc(e.target.value)} placeholder="Identifying details (optional)" rows={2} className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+          {['id_card', 'bank_card', 'passport'].includes(lostCat) && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+              <div className="text-[11px] text-amber-200 flex items-center gap-1.5"><Lock className="w-3.5 h-3.5" /> Kept private — used only for local VLM matching</div>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={lostOwnerName} onChange={(e) => setLostOwnerName(e.target.value)} placeholder="Full name on ID" className="rounded-xl bg-slate-950/70 border border-amber-500/30 px-3 py-2 text-sm" />
+                <input value={lostLast4} onChange={(e) => setLostLast4(e.target.value)} maxLength={4} placeholder="Last 4 digits" className="rounded-xl bg-slate-950/70 border border-amber-500/30 px-3 py-2 text-sm" />
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <select value={lostBuilding} onChange={(e) => setLostBuilding(e.target.value)} className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm">
+              {BUILDINGS.map((b) => <option key={b}>{b}</option>)}
+            </select>
+            <input value={lostLoc} onChange={(e) => setLostLoc(e.target.value)} placeholder="Last seen spot" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+          </div>
+          <input value={lostAlias} onChange={(e) => setLostAlias(e.target.value)} placeholder="Your alias / contact note" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+          <button type="submit" className="w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-sm">Submit Lost Report</button>
+          {lostMsg && <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">{lostMsg}</div>}
+        </form>
+      )}
+
+      {view === 'verify' && (
+        <form onSubmit={runVerify} className="card-glass rounded-2xl p-5 max-w-lg mx-auto space-y-3">
+          <div className="flex items-center gap-2 text-amber-300">
+            <ShieldCheck className="w-5 h-5" />
+            <h2 className="text-base font-semibold text-white">Private ID Match Verification</h2>
+          </div>
+          <p className="text-xs text-slate-400">
+            Matches locally against redacted ID cards without exposing anyone else&apos;s data.
+            <span className="block text-slate-500 mt-1">Demo seed: try name <strong>Alex Morgan</strong> + last 4 <strong>4821</strong>.</span>
+          </p>
+          <input value={vName} onChange={(e) => setVName(e.target.value)} placeholder="Name printed on ID" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm" />
+          <div className="grid grid-cols-2 gap-2">
+            <input value={vLast4} onChange={(e) => setVLast4(e.target.value)} maxLength={4} placeholder="Last 4 digits" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm" />
+            <input value={vAlias} onChange={(e) => setVAlias(e.target.value)} placeholder="Your pickup alias" className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-sm" />
+          </div>
+          <button type="submit" className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2">
+            <Search className="w-4 h-4" /> Check Private Records
+          </button>
+          {vResult && (
+            vResult.matched ? (
+              <div className="space-y-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+                <div className="font-semibold">Match Confirmed!</div>
+                {vResult.matches.map((m: any) => (
+                  <div key={m.claim_id} className="space-y-0.5">
+                    <div>Claim Code: <strong className="font-mono text-white text-sm">{m.claim_code}</strong> ({m.confidence}% match)</div>
+                    <div>Found at <strong>{m.location_text}</strong> · Finder: {m.finder_alias}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs p-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300">No matching redacted ID found yet.</div>
+            )
+          )}
+        </form>
+      )}
+
+      {claimItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="card-glass w-full max-w-sm rounded-3xl p-5 space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-semibold text-white">Claim {claimItem.public_title}</h3>
+              <button onClick={() => setClaimItem(null)} className="p-1.5 rounded-full bg-slate-800 text-slate-300"><X className="w-4 h-4" /></button>
+            </div>
+            <input value={claimAlias} onChange={(e) => setClaimAlias(e.target.value)} placeholder="Your name/alias" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+            <input value={claimNote} onChange={(e) => setClaimNote(e.target.value)} placeholder="Pickup spot & time" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
+            <button onClick={submitSafeClaim} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Create P2P Handoff Code</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

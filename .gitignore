@@ -1,0 +1,19 @@
+# Python / Backend
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+backend/campus_brain.db
+backend/campus_brain.db-shm
+backend/campus_brain.db-wal
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Environment & OS
+.env
+.env.*
+.DS_Store
