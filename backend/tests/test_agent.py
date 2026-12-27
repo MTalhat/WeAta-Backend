@@ -53,39 +53,26 @@ class ScriptedModel:
 
 
 class PlanningTest(unittest.TestCase):
-    def test_completion_requests_evidence_for_marks_and_sessions(self):
-        def payload(text, *extra):
-            return agent.completion_payload([{"role": "user", "content": text}, *extra], agent.tool_schemas())
+    def test_model_selects_tools_and_recovery_requires_a_call(self):
+        schemas = agent.tool_schemas()
+        for question in ("Bugünkü Physics II çalışmamı bitirdim, işaretle.", "Finalden kaç almalıyım?",
+                         "İlk finalim ne zaman?", "Finale kaç gün kaldı?"):
+            messages = [{"role": "user", "content": question}]
+            normal = agent.completion_payload(messages, schemas)
+            self.assertEqual(normal["tool_choice"], "required")
+            self.assertEqual({t["function"]["name"] for t in normal["tools"]}, {*agent.TOOLS, "conversation"})
+            self.assertNotIn("tools", agent.completion_payload(messages, []))
+            retry = agent.completion_payload(messages + [{"role": "system", "content": "Retry"}], schemas)
+            self.assertEqual(retry["tool_choice"], "required")
+            self.assertEqual({t["function"]["name"] for t in retry["tools"]}, set(agent.TOOLS))
 
-        question = "Bugünkü Physics II çalışmamı bitirdim, işaretle."
-        for text, names in [(question, {"study_progress"}),
-                            ("Finalden kaç almalıyım?", {"my_grades", "final_needed"})]:
-            request = payload(text)
-            self.assertEqual(request["tool_choice"], "required")
-            self.assertEqual({t["function"]["name"] for t in request["tools"]}, names)
-        lookup = {"role": "assistant", **call("study_progress")}
-        result = {"role": "tool", "content": json.dumps({"ok": True, "rows": [[3, "Physics II", "Optics", 90, "no"]]})}
-        change = payload(question, lookup, result)
-        self.assertEqual(change["tool_choice"], "required")
-        self.assertEqual([t["function"]["name"] for t in change["tools"]], ["prepare_session_done"])
-        self.assertEqual(payload("Bugünkü çalışmamı işaretle.", lookup, result)["tool_choice"], "auto")
-        self.assertEqual(payload("İlk finalim ne zaman?")["tool_choice"], "auto")
-        self.assertEqual(payload("Finale kaç gün kaldı?")["tool_choice"], "auto")
-        self.assertEqual(payload("Harcımı öde.")["tool_choice"], "auto")
-        self.assertNotIn("tools", agent.completion_payload([{"role": "user", "content": question}], []))
-
-    def test_only_mark_calculations_force_the_grade_tools(self):
-        def forced(text):
-            return agent._required_tools([{"role": "user", "content": text}])
-
-        for text in ("Finalden kaç almam lazım?", "Olasılık dersinde ortalamam 70 olsun istiyorum, finalden kaç gerekir?",
-                     "Final notum en az kaç olmalı?", "Finalden kaç puan almalıyım?", "Hedef ortalamam 70, finalden ne gerekir?",
-                     "What do I need on the final?", "Which final mark is required to pass?"):
-            self.assertEqual(forced(text), {"my_grades", "final_needed"}, text)
-        for text in ("Kaç finalim var?", "Final haftasında kaç sınavım var?", "Kaç finale girmem gerekiyor?",
-                     "Finaller için kaç ders almalıyım?", "Finalde kaç sorudan sorumluyum?", "Finalim saat kaçta?",
-                     "Finaller için hedefim günde 3 saat çalışmak.", "How many finals do I need to take?"):
-            self.assertEqual(forced(text), set(), text)
+    def test_actions_must_declare_intent_and_cannot_self_approve(self):
+        for tool in agent.tool_schemas():
+            name = tool["function"]["name"]
+            params = tool["function"]["parameters"]
+            if name.startswith("prepare_"):
+                self.assertIn("intent", params["required"])
+            self.assertNotIn("approve", params["properties"])
 
     def test_finds_the_plan_a_greedy_pick_misses(self):
         plan = best_course_plan([course("A", 6, "Monday", "09:00", "15:00"), course("B", 5, "Monday", "09:00", "12:00"), course("C", 5, "Monday", "12:00", "15:00")], 30)
@@ -164,10 +151,10 @@ class ApiTest(unittest.TestCase):
         finally:
             conn.close()
 
-    def chat(self, *steps, message="hi"):
+    def chat(self, *steps, message="hi", language="tr"):
         model = ScriptedModel(*steps)
         with patch.object(agent, "_complete", model):
-            return self.api.post("/api/agent/chat", json={"message": message}), model
+            return self.api.post("/api/agent/chat", json={"message": message, "language": language}), model
 
     MESSAGE = {"recipient": "Academic advisor", "subject": "Course selection", "body": "Dear Professor, may I visit you this week?"}
 
@@ -403,7 +390,7 @@ class ApiTest(unittest.TestCase):
     def test_mixed_turn_keeps_read_results_and_reports_failure(self):
         response, _ = self.chat(call("prepare_document", kind="transcript"),
                                 call("prepare_message", subject="missing body"), call("my_grades"),
-                                {"content": "Sent and issued."}, message="Get a transcript, send a message and show grades.")
+                                {"content": "Sent and issued."}, message="Get a transcript, send a message and show grades.", language="en")
         data = response.json()
         self.assertTrue(data["actions"][-1]["rows"])
         self.assertIn("approval", data["reply"])
@@ -411,7 +398,7 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("issued", data["reply"])
 
     def test_model_disconnect_after_prepare_preserves_card(self):
-        reply, _ = self.chat(call("prepare_message", **self.MESSAGE), httpx.ReadTimeout("lost"))
+        reply, _ = self.chat(call("prepare_message", **self.MESSAGE), httpx.ReadTimeout("lost"), language="en")
         self.assertEqual(reply.status_code, 200)
         self.assertIn("approval", reply.json()["reply"])
         self.assertEqual(reply.json()["actions"][0]["action"]["status"], "pending")
