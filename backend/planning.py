@@ -42,12 +42,25 @@ def best_course_plan(candidates: list[dict[str, Any]], max_credits: int) -> list
     return best[1]
 
 
-def build_study_schedule(exams: list[dict[str, Any]], today: date, daily_minutes: int) -> list[dict[str, Any]]:
+Finished = dict[str, list[tuple[str, int]]]  # day -> (course, minutes) of sessions already finished
+
+
+def free_time(day: date, daily_minutes: int, finished: Finished) -> tuple[int, int, set[str]]:
+    """How many sessions and minutes still fit into a day, and which courses it already had."""
+    past = finished.get(day.isoformat(), [])
+    left = daily_minutes - sum(minutes for _, minutes in past)
+    # Below 50 minutes there is no room for two Pomodoro blocks, below 25 not even for one.
+    slots = (2 if daily_minutes >= 50 else 1) - len(past) if left >= 25 else 0
+    return max(slots, 0), left, {course for course, _ in past}
+
+
+def build_study_schedule(exams: list[dict[str, Any]], today: date, daily_minutes: int, finished: Finished | None = None) -> list[dict[str, Any]]:
     """Spread daily study time over exams, at most two courses a day.
 
     Each exam needs: id, course, exam_day (date), difficulty (1-5), confidence (1-5) and
     logged_minutes. Hard, low-confidence and under-studied courses come first, and the
-    day before an exam always includes that course.
+    day before an exam always includes that course. Finished sessions use up their day.
+    An entry with `only_day` gets one session, on that day.
     """
     load = {
         e["id"]: {**e, "weight": e["difficulty"] * (6 - e["confidence"]), "minutes": e.get("logged_minutes", 0)}
@@ -60,12 +73,12 @@ def build_study_schedule(exams: list[dict[str, Any]], today: date, daily_minutes
     last_exam = max(e["exam_day"] for e in load.values())
     day = today
     while day < last_exam:
-        open_exams = [e for e in load.values() if e["exam_day"] > day]
+        slots, left, had = free_time(day, daily_minutes, finished or {})
+        open_exams = [e for e in load.values() if e["exam_day"] > day and e["course"] not in had and e.get("only_day", day) == day]
         open_exams.sort(key=lambda e: (e["exam_day"] != day + timedelta(days=1), -e["weight"] / (1 + e["minutes"] / 60), e["id"]))
-        # Below 50 minutes there is no room for two Pomodoro blocks.
-        picked = open_exams[: 2 if daily_minutes >= 50 else 1]
-        first = daily_minutes if len(picked) == 1 else (daily_minutes + 1) // 2
-        for exam, minutes in zip(picked, (first, daily_minutes - first)):
+        picked = open_exams[:slots]
+        first = left if len(picked) == 1 else (left + 1) // 2
+        for exam, minutes in zip(picked, (first, left - first)):
             exam["minutes"] += minutes
             sessions.append({"final_id": exam["id"], "course": exam["course"], "day": day.isoformat(), "minutes": minutes})
         day += timedelta(days=1)

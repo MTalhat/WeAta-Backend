@@ -7,6 +7,7 @@ from datetime import timedelta
 from io import StringIO
 
 from db import utc_now
+from persona import student
 import unicodedata
 
 # Snapshot of obs-demo/veri-seti/cikti/kampus/kulupler.csv. No roster data.
@@ -25,10 +26,10 @@ CLUBS = (
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS club_memberships (
-    club_id TEXT PRIMARY KEY, joined_at TEXT NOT NULL
+    club_id TEXT NOT NULL, joined_at TEXT NOT NULL, student TEXT NOT NULL DEFAULT '', PRIMARY KEY (student, club_id)
 );
 CREATE TABLE IF NOT EXISTS event_registrations (
-    event_id TEXT PRIMARY KEY, registered_at TEXT NOT NULL
+    event_id TEXT NOT NULL, registered_at TEXT NOT NULL, student TEXT NOT NULL DEFAULT '', PRIMARY KEY (student, event_id)
 );
 """
 
@@ -45,7 +46,7 @@ def matches(query, *fields):
 
 
 def clubs(conn, query=None):
-    joined = {row[0] for row in conn.execute("SELECT club_id FROM club_memberships")}
+    joined = {row[0] for row in conn.execute("SELECT club_id FROM club_memberships WHERE student=?", (student(),))}
     return [{"id": code, "name": name, "category": category, "member": code in joined}
             for code, name, category in CLUBS if matches(query, code, name, category)]
 
@@ -118,7 +119,7 @@ def events(conn, query=None, week=False):
     today = now.strftime("%Y-%m-%d %H:%M")
     monday = (now + timedelta(days=7 - now.weekday())).date().isoformat()
     directory = {c["id"]: c for c in clubs(conn)}
-    booked = {row[0] for row in conn.execute("SELECT event_id FROM event_registrations")}
+    booked = {row[0] for row in conn.execute("SELECT event_id FROM event_registrations WHERE student=?", (student(),))}
     result = []
     if fold(query or "") in ("bu hafta", "this week"):
         query, week = None, True

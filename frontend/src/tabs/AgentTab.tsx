@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, ExternalLink, Loader2, Send, ShieldCheck, X } from 'lucide-react'
-import { apiJson } from '../api'
+import { getActiveUser, myJson as apiJson, studentHeaders } from '../api'
 import ClubsTab from './ClubsTab'
 import ExamPrep from './ExamPrep'
 import MarkdownText from '../components/MarkdownText'
@@ -31,6 +31,7 @@ interface ToolResult {
 }
 
 interface Msg {
+  id?: string // keeps a half-edited card on screen when a message is added above it
   role: 'user' | 'assistant'
   text: string
   results?: ToolResult[]
@@ -54,7 +55,7 @@ const ERRANDS: [string, string, object?][] = [
   ['Transkript belgesi al', 'prepare_document', { kind: 'transcript' }],
 ]
 
-type Page = 'home' | 'agent' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
+type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
 function errorText(e: any): string {
   try {
     const { detail } = JSON.parse(e.message)
@@ -64,13 +65,17 @@ function errorText(e: any): string {
   }
 }
 
-const AGENT_STORAGE_KEY = 'weata_agent_messages'
+// Each student keeps their own conversation. App remounts this tab when the student changes.
+const storageKey = () => `weata_agent_messages:${(getActiveUser() || '').toLowerCase().replace(/i\u0307|ı/g, 'i')}`
+const withId = (m: Msg): Msg => ({ ...m, id: m.id || `${Date.now()}-${Math.random()}` })
+const cardIds = (messages: Msg[]) => new Set(messages.flatMap((m) => (m.results || []).flatMap((r) => (r.action ? [r.action.id] : []))))
 
-function loadSavedMessages(): Msg[] {
+function loadSavedMessages(key: string): Msg[] {
   try {
-    const raw = sessionStorage.getItem(AGENT_STORAGE_KEY)
+    sessionStorage.removeItem('weata_agent_messages') // the old key was shared by every student
+    const raw = sessionStorage.getItem(key)
     const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed : []
+    return Array.isArray(parsed) ? parsed.map(withId) : []
   } catch {
     return []
   }
@@ -80,8 +85,18 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   const [clubs, setClubs] = useState(false)
   const [focus, setFocus] = useState('')
   const [revision, setRevision] = useState(0)
-  const started = useRef(false)
-  const [messages, setMessages] = useState<Msg[]>(() => loadSavedMessages())
+  const [key] = useState(storageKey)
+  const [messages, setMessages] = useState<Msg[]>(() => loadSavedMessages(key))
+  const shownMessages = useRef(messages)
+  shownMessages.current = messages
+  const [syncState, setSyncState] = useState<'waiting' | 'ok' | 'failed'>('waiting')
+  const syncRound = useRef(0)
+  const [check, setCheck] = useState(0)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'agent' | 'exam'>('agent')
@@ -92,37 +107,70 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify(messages))
+      sessionStorage.setItem(key, JSON.stringify(messages))
     } catch {
       // ignore storage quota errors
     }
   }, [messages])
 
-  useEffect(() => {
-    if (!active || started.current) return
-    started.current = true
-    apiJson('/api/agent/actions')
-      .then(({ actions, provider }: { actions: Action[]; provider?: string }) => {
-        setProvider(provider)
-        const waiting = actions.filter((a) => a.status === 'pending')
-        if (waiting.length) {
-          setMessages((m) => {
-            const existing = new Set(m.flatMap((x) => (x.results || []).flatMap((r) => (r.action ? [r.action.id] : []))))
-            const fresh = waiting.filter((a) => !existing.has(a.id))
-            if (!fresh.length) return m
-            return [{ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: fresh.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m]
-          })
-        }
+  // A saved conversation can be older than the server's records, for example after an approval in
+  // another tab. The server decides what each card shows, and buttons wait for its first answer.
+  // Later checks keep the buttons on, or a click that also focuses the window would be lost.
+  const sync = async (quiet = false) => {
+    const round = ++syncRound.current
+    if (!quiet) setSyncState('waiting')
+    const asked = [...cardIds(shownMessages.current)].slice(-200) // the server reads at most 200
+    try {
+      const { actions, provider }: { actions: Action[]; provider?: string } =
+        await apiJson(`/api/agent/actions?ids=${asked.join(',')}`)
+      if (round !== syncRound.current) return // a newer check is on its way, this answer may be old
+      const current = new Map(actions.map((a) => [a.id, a]))
+      setProvider(provider)
+      setMessages((all) => {
+        const updated = all.map((m) => ({
+          ...m,
+          results: m.results?.flatMap((r) => {
+            if (!r.action) return [r]
+            const action = current.get(r.action.id)
+            if (action) return [{ ...r, action }]
+            return asked.includes(r.action.id) ? [] : [r] // the server no longer knows this card
+          }),
+        }))
+        const present = cardIds(all)
+        const fresh = actions.filter((a) => a.status === 'pending' && !present.has(a.id))
+        if (!fresh.length) return updated
+        return [withId({ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: fresh.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }), ...updated]
       })
-      .catch(e => add({ role: 'assistant', text: errorText(e) }))
+      setSyncState('ok')
+    } catch {
+      if (round === syncRound.current) setSyncState((s) => (quiet && s === 'ok' ? s : 'failed'))
+    }
+  }
+
+  const decided = (action: Action) => {
+    setMessages((all) => all.map((m) => ({ ...m, results: m.results?.map((r) => (r.action?.id === action.id ? { ...r, action } : r)) })))
+    setRevision((n) => n + 1)
+    sync(true)
+  }
+
+  useEffect(() => {
+    if (!active) return
+    sync()
+    const onFocus = () => sync(true)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [active])
+
+  useEffect(() => {
+    if (check) sync(true)
+  }, [check])
 
   useEffect(() => {
     const log = latest.current?.parentElement
     if (active && log && view === 'agent') log.scrollTop = log.scrollHeight
   }, [messages, active, view, partial, busy])
 
-  const add = (m: Msg) => setMessages((all) => [...all, m])
+  const add = (m: Msg) => setMessages((all) => [...all, withId(m)])
 
   const work = async (question: string, call: () => Promise<Msg>) => {
     if (busy) return
@@ -130,12 +178,15 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
     setBusy(true)
     try {
       const answer = await call()
+      if (!mounted.current) return // the student was switched, so this answer must not move the new one
       const results = answer.results || []
-      const cardIds = new Set(results.flatMap(r => r.action ? [r.action.id, ...(r.superseded || [])] : []))
+      // A replaced card leaves the screen together with the one that moved.
+      const moved = new Set([...cardIds([answer]), ...results.flatMap(r => r.superseded || [])])
       // An edit moves the same card to the latest turn, leaving only one approve button.
-      setMessages(all => [...all.map(m => !cardIds.size ? m : ({
-        ...m, results: m.results?.filter(r => !r.action || !cardIds.has(r.action.id)),
-      })), answer])
+      setMessages(all => [...all.map(m => !moved.size ? m : ({
+        ...m, results: m.results?.filter(r => !r.action || !moved.has(r.action.id)),
+      })), withId(answer)])
+      if (moved.size) setCheck(n => n + 1) // a new card can replace an older one
       const page = results.find(r => r.page)?.page
       if (page === 'clubs') {
         const item = results.find(r => r.action)?.action?.payload
@@ -144,7 +195,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         setClubs(true)
       } else if (page && ['home', 'agent', 'library', 'meal', 'rag', 'lost-found', 'complaints', 'study'].includes(page)) {
         setClubs(false)
-        onPage(page as Page)
+        onPage((page === 'meal' ? 'yogunluk' : page) as Page) // the agent still calls the crowd tab "meal"
       }
     } catch (e) {
       add({ role: 'assistant', text: errorText(e) })
@@ -205,7 +256,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
             type="button"
             onClick={() => {
               setMessages([])
-              try { sessionStorage.removeItem(AGENT_STORAGE_KEY) } catch {}
+              try { sessionStorage.removeItem(key) } catch {}
             }}
             className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white"
           >
@@ -232,13 +283,13 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} ref={i === lastQuestion ? latest : undefined} className={`scroll-mt-20 md:scroll-mt-0 ${m.role === 'user' ? 'flex justify-end' : 'space-y-3'}`}>
+          <div key={m.id} ref={i === lastQuestion ? latest : undefined} className={`scroll-mt-20 md:scroll-mt-0 ${m.role === 'user' ? 'flex justify-end' : 'space-y-3'}`}>
             {m.text && (
               <div className={`max-w-[92%] break-words w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white whitespace-pre-wrap' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
                 {m.role === 'user' ? m.text : <MarkdownText text={m.text} />}
               </div>
             )}
-            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} locked={busy} onDecision={() => setRevision(n => n + 1)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
+            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id + JSON.stringify(r.action.payload)} action={r.action} locked={busy || syncState !== 'ok'} onDecision={decided} onStale={() => sync(true)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
         ))}
         {busy && (partial ? (
@@ -258,6 +309,13 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
             </button>
           ))}
         </div>
+      )}
+
+      {syncState === 'failed' && (
+        <p role="alert" className="text-sm text-amber-200">
+          Kartların güncel durumu alınamadı, onay düğmeleri kapalı.{' '}
+          <button type="button" onClick={() => sync()} className="underline underline-offset-4 hover:text-white">Tekrar dene</button>
+        </p>
       )}
 
       <form onSubmit={(e) => { e.preventDefault(); ask(input) }} className="flex gap-2">
@@ -282,7 +340,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
 
 async function streamAnswer(message: string, history: object[], display: (text: string) => void, status: (text: string) => void) {
   const response = await fetch('/api/agent/chat/stream', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ message, history }),
+    method: 'POST', headers: {'Content-Type': 'application/json', ...studentHeaders()}, body: JSON.stringify({ message, history }),
   })
   if (!response.ok || !response.body) throw new Error('Sohbet bağlantısı kurulamadı.')
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -509,9 +567,8 @@ function ResultTable({ result, run, busy }: { result: ToolResult; run: RunTool; 
   )
 }
 
-function ApprovalCard({ initial, locked, onDecision }: { initial: Action; locked: boolean; onDecision: () => void }) {
-  const [action, setAction] = useState(initial)
-  const [draft, setDraft] = useState(initial.payload)
+function ApprovalCard({ action, locked, onDecision, onStale }: { action: Action; locked: boolean; onDecision: (action: Action) => void; onStale: () => void }) {
+  const [draft, setDraft] = useState(action.payload)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const waiting = action.status === 'pending'
@@ -525,10 +582,10 @@ function ApprovalCard({ initial, locked, onDecision }: { initial: Action; locked
       if (what === 'approve' && isMessage) {
         await apiJson(`/api/agent/actions/${action.id}/message`, { method: 'PUT', body: JSON.stringify(draft) })
       }
-      setAction(await apiJson(`/api/agent/actions/${action.id}/${what}`, { method: 'POST' }))
-      onDecision()
+      onDecision(await apiJson(`/api/agent/actions/${action.id}/${what}`, { method: 'POST' }))
     } catch (e) {
       setError(errorText(e))
+      onStale()
     } finally {
       setBusy(false)
     }

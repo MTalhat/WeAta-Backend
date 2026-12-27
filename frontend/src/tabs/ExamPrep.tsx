@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, FilePlus2, Loader2, Trash2, X } from 'lucide-react'
-import { apiForm, apiJson } from '../api'
+import { apiForm, myJson as apiJson, studentHeaders } from '../api'
 
 interface CourseFile { id: number; name: string; status: 'used' | 'skipped'; reason: string; pages: number; thin_pages: number }
 interface Question { id: number; topic: string; question: string; options: string[]; week: number }
@@ -90,11 +90,12 @@ export default function ExamPrep({ onSchedule }: { onSchedule: () => void }) {
   const addFiles = (files: File[]) =>
     work('Reading files…', async () => {
       const failed: string[] = []
+      const owner = studentHeaders() // the student may be switched while files are still uploading
       for (const file of files) {
         const form = new FormData()
         form.append('file', file)
         try {
-          await apiForm(`${base}/files`, form)
+          await apiForm(`${base}/files`, form, owner)
         } catch (e) {
           failed.push(`${file.name}: ${errorText(e)}`)
         }
