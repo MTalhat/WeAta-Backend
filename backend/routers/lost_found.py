@@ -34,6 +34,7 @@ from llm import (
     extract_json,
     resize_image_bytes,
 )
+from realtime import hub
 
 router = APIRouter(tags=["Lost & Found (Privacy-Aware P2P)"])
 
@@ -2518,6 +2519,104 @@ refreshAll();
 """
 
 
+def _create_direct_match(
+    conn,
+    found_row: Any,
+    lost_item_id: int | None,
+    owner_alias: str,
+    score: float,
+    reason: str,
+) -> dict[str, Any]:
+    """Ensure a chat-ready lf_item_matches row, notifications for both sides, and welcome message exist."""
+    _ensure_lf_tables(conn)
+    found = dict(found_row) if not isinstance(found_row, dict) else found_row
+    now_iso = iso_now()
+    clean_owner = (owner_alias or "").strip() or "Owner"
+    finder_alias = (found.get("reporter_alias") or "").strip() or "Finder"
+    safe_title = found.get("public_title") or "Found Item"
+
+    found_meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (found["id"],)).fetchone())
+    finder_uid = (found_meta["user_id"] if found_meta and found_meta.get("user_id") else None) or finder_alias
+
+    if lost_item_id is None:
+        is_sens = 1 if found.get("is_sensitive") else 0
+        lost_title = f"Claim for {safe_title}"
+        cur = conn.execute(
+            """
+            INSERT INTO lost_found_items
+                (entry_type, category, is_sensitive, public_title, public_description, private_owner_name, private_id_last4, image_path, location_text, building, status, reporter_alias, created_at)
+            VALUES ('lost', ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, 'matched', ?, ?)
+            """,
+            (
+                found.get("category") or "other",
+                is_sens,
+                lost_title,
+                "Direct match / claim initiated by owner.",
+                found.get("location_text") or "Campus",
+                found.get("building") or "Campus",
+                clean_owner,
+                now_iso,
+            ),
+        )
+        lost_item_id = cur.lastrowid
+        _upsert_item_meta(conn, lost_item_id, {}, now_iso, None, None, clean_owner)
+        owner_uid = clean_owner
+    else:
+        lost_meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (lost_item_id,)).fetchone())
+        owner_uid = (lost_meta["user_id"] if lost_meta and lost_meta.get("user_id") else None) or clean_owner
+
+    existing_match = conn.execute(
+        "SELECT id, status FROM lf_item_matches WHERE lost_item_id=? AND found_item_id=?",
+        (lost_item_id, found["id"]),
+    ).fetchone()
+    if existing_match:
+        match_id = existing_match["id"]
+        if existing_match["status"] != "RESOLVED":
+            conn.execute(
+                "UPDATE lf_item_matches SET score=MAX(score, ?), status='ACTIVE' WHERE id=?",
+                (float(score), match_id),
+            )
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO lf_item_matches (lost_item_id, found_item_id, score, matched_fields_json, status, created_at)
+            VALUES (?, ?, ?, ?, 'ACTIVE', ?)
+            """,
+            (lost_item_id, found["id"], float(score), json.dumps([reason], ensure_ascii=False), now_iso),
+        )
+        match_id = cur.lastrowid
+
+    finder_msg = f"Owner ({clean_owner}) matched '{safe_title}' — open chat to coordinate meetup."
+    owner_msg = f"Matched with {finder_alias} for '{safe_title}' — open chat to arrange pickup."
+    for uid, msg_txt in ((finder_uid, finder_msg), (owner_uid, owner_msg)):
+        already = conn.execute(
+            "SELECT 1 FROM lf_notifications WHERE user_id=? AND match_id=? AND message=? LIMIT 1",
+            (uid, match_id, msg_txt),
+        ).fetchone()
+        if not already:
+            conn.execute(
+                "INSERT INTO lf_notifications (user_id, match_id, message, is_read, created_at) VALUES (?, ?, ?, 0, ?)",
+                (uid, match_id, msg_txt, now_iso),
+            )
+
+    msg_count = conn.execute("SELECT COUNT(*) FROM lf_match_messages WHERE match_id=?", (match_id,)).fetchone()[0]
+    if msg_count == 0:
+        conn.execute(
+            """
+            INSERT INTO lf_match_messages (match_id, sender_id, sender_alias, content, created_at)
+            VALUES (?, 'system', 'System', ?, ?)
+            """,
+            (match_id, "Match verified! Coordinate your meetup spot and time here.", now_iso),
+        )
+
+    return {
+        "match_id": match_id,
+        "finder_uid": finder_uid,
+        "owner_uid": owner_uid,
+        "title": safe_title,
+    }
+
+
 @router.get("/api/lost-found/ui", response_class=HTMLResponse)
 def api_lost_found_demo_ui():
     """Self-contained interactive demo & test UI for the Lost & Found module."""
@@ -2546,17 +2645,39 @@ def api_list_lost_found(user_id: str | None = Query(default=None)):
             conn.execute("SELECT * FROM lf_item_matches WHERE status != 'REJECTED' ORDER BY score DESC, id DESC LIMIT 30").fetchall()
         )
         matches = [_serialize_match(conn, m) for m in match_rows]
+        match_by_found: dict[int, int] = {}
+        for m in match_rows:
+            fid = m["found_item_id"]
+            if fid not in match_by_found:
+                match_by_found[fid] = m["id"]
+        public_claims = []
+        for c in claims:
+            pc = _public_claim(c)
+            pc["match_id"] = match_by_found.get(c["found_item_id"])
+            public_claims.append(pc)
         if user_id:
             unread = conn.execute(
                 "SELECT COUNT(*) FROM lf_notifications WHERE user_id=? AND is_read=0",
                 (user_id,),
             ).fetchone()[0]
+            notif_rows = dict_rows(
+                conn.execute(
+                    "SELECT * FROM lf_notifications WHERE user_id=? ORDER BY id DESC LIMIT 20",
+                    (user_id,),
+                ).fetchall()
+            )
         else:
             unread = conn.execute("SELECT COUNT(*) FROM lf_notifications WHERE is_read=0").fetchone()[0]
+            notif_rows = dict_rows(
+                conn.execute("SELECT * FROM lf_notifications ORDER BY id DESC LIMIT 20").fetchall()
+            )
+        for n in notif_rows:
+            n["is_read"] = bool(n["is_read"])
         return {
             "items": items,
-            "claims": [_public_claim(c) for c in claims],
+            "claims": public_claims,
             "matches": matches,
+            "notifications": notif_rows,
             "unread_notifications": int(unread),
         }
     finally:
@@ -2672,6 +2793,11 @@ async def api_lf_found(
         parsed, ms, provider = await _analyze_found_image_structured(
             raw, hint or description or "", use_ai=use_ai, jpeg_bytes=jpeg_bytes
         )
+        if use_ai and provider == "fallback_rules":
+            raise HTTPException(
+                503,
+                "Vision model is unavailable — photo rejected to prevent accidental ID/PII leak. Enable Vision (--mmproj) and retry.",
+            )
     else:
         parsed = _extract_from_text_fallback(f"{hint} {description or ''}", category_hint=category)
         ms, provider = 0, "manual"
@@ -2735,11 +2861,36 @@ async def api_lf_found(
         _upsert_item_meta(conn, new_id, merged_attrs, final_event_time, norm_custody, clean_dropoff, owner_uid)
 
         sens_matches = auto_match_sensitive(conn, new_id, owner_name, last4) if is_sens else 0
+        created_events: list[dict[str, Any]] = []
+        found_row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (new_id,)).fetchone())
+        if sens_matches > 0 and found_row:
+            claim_rows = conn.execute(
+                "SELECT lost_report_id, claimant_alias, match_confidence FROM p2p_claims WHERE found_item_id=?",
+                (new_id,),
+            ).fetchall()
+            for cr in claim_rows:
+                ev = _create_direct_match(
+                    conn,
+                    found_row,
+                    cr["lost_report_id"],
+                    cr["claimant_alias"] or "Owner",
+                    float(cr["match_confidence"] or 90),
+                    "private_id_match",
+                )
+                created_events.append(ev)
         weighted_matches = find_matches(conn, new_id, min_score=60.0, persist=True)
+        for wm in weighted_matches:
+            if not any(e["match_id"] == wm.get("id") for e in created_events):
+                created_events.append({
+                    "match_id": wm.get("id"),
+                    "title": found_row["public_title"] if found_row else pub_title,
+                    "finder_uid": owner_uid,
+                    "owner_uid": ((wm.get("lost_item") or {}).get("reporter_alias") or "Owner"),
+                })
         conn.commit()
 
         row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (new_id,)).fetchone())
-        return {
+        payload = {
             "item": _enrich_public_item(conn, row),
             "latency_ms": ms,
             "ai_provider": provider,
@@ -2754,6 +2905,9 @@ async def api_lf_found(
         }
     finally:
         conn.close()
+    for ev in created_events:
+        await hub.broadcast({"type": "lf_match", **ev})
+    return payload
 
 
 @router.post("/api/lost-found/lost")
@@ -2828,6 +2982,7 @@ async def api_lf_lost(body: LostReportBody):
 
         # Preserve existing sensitive ID auto-claim creation
         sens_matched = 0
+        created_events: list[dict[str, Any]] = []
         if is_sens and (owner_name or last4):
             found_rows = conn.execute("SELECT * FROM lost_found_items WHERE entry_type='found' AND is_sensitive=1 AND status='open'").fetchall()
             for fr in found_rows:
@@ -2850,11 +3005,23 @@ async def api_lf_lost(body: LostReportBody):
                         (fr["id"], lost_id, body.reporter_alias, last4, code, min(99, score), "Auto-matched against a redacted ID card found on campus.", "pending", iso_now()),
                     )
                     conn.execute("UPDATE lost_found_items SET status='matched' WHERE id IN (?, ?)", (fr["id"], lost_id))
+                    ev = _create_direct_match(conn, fr, lost_id, body.reporter_alias, float(min(99, score)), "private_id_match")
+                    created_events.append(ev)
                     sens_matched += 1
+
+        for wm in weighted_matches:
+            if not any(e["match_id"] == wm.get("id") for e in created_events):
+                f_item = wm.get("found_item") or {}
+                created_events.append({
+                    "match_id": wm.get("id"),
+                    "title": f_item.get("public_title") or pub_title,
+                    "finder_uid": f_item.get("reporter_alias") or "Finder",
+                    "owner_uid": owner_uid,
+                })
 
         conn.commit()
         row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (lost_id,)).fetchone())
-        return {
+        payload = {
             "item": _enrich_public_item(conn, row),
             "auto_matches_created": max(sens_matched, len(weighted_matches)),
             "matches": weighted_matches,
@@ -2864,6 +3031,9 @@ async def api_lf_lost(body: LostReportBody):
         }
     finally:
         conn.close()
+    for ev in created_events:
+        await hub.broadcast({"type": "lf_match", **ev})
+    return payload
 
 
 @router.get("/api/lost-found/matches")
@@ -2948,7 +3118,7 @@ def api_get_match_messages(match_id: int):
 
 
 @router.post("/api/lost-found/matches/{match_id}/messages")
-def api_send_match_message(match_id: int, body: SendMessageBody):
+async def api_send_match_message(match_id: int, body: SendMessageBody):
     content = body.content.strip()
     if not content:
         raise HTTPException(400, "Message content cannot be empty.")
@@ -2978,14 +3148,16 @@ def api_send_match_message(match_id: int, body: SendMessageBody):
         msg_id = cur.lastrowid
         conn.commit()
         msg = dict_row(conn.execute("SELECT * FROM lf_match_messages WHERE id=?", (msg_id,)).fetchone())
-        return {"message": msg, "is_locked": False}
     finally:
         conn.close()
+    await hub.broadcast({"type": "lf_message", "match_id": match_id, "message": msg})
+    return {"message": msg, "is_locked": False}
 
 
 @router.post("/api/lost-found/matches/{match_id}/resolve")
-def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None):
+async def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None):
     """'Teslim Aldım / Konuyu Kapat': marks match RESOLVED, items returned, and locks chat."""
+    resolved_now = False
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
@@ -3020,10 +3192,14 @@ def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None):
             (match_id, closing_note, now_iso),
         )
         conn.commit()
+        resolved_now = True
         updated = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
-        return {"ok": True, "match": _serialize_match(conn, updated), "chat_locked": True}
+        serialized = _serialize_match(conn, updated)
     finally:
         conn.close()
+    if resolved_now:
+        await hub.broadcast({"type": "lf_resolved", "match_id": match_id})
+    return {"ok": True, "match": serialized, "chat_locked": True}
 
 
 @router.post("/api/lost-found/matches/{match_id}/reject")
@@ -3291,11 +3467,12 @@ def api_seed_demo_items():
 
 
 @router.post("/api/lost-found/check-match")
-def api_lf_check_match(body: CheckMatchBody):
+async def api_lf_check_match(body: CheckMatchBody):
     q_name = re.sub(r"\s+", " ", _fold_tr(body.owner_name)).strip()
     q_last4 = re.sub(r"\D", "", body.id_last4 or "")[-4:]
     if not q_name and not q_last4:
         raise HTTPException(400, "Enter your name or last 4 digits of the ID.")
+    created_events: list[dict[str, Any]] = []
     conn = get_conn()
     try:
         found_rows = conn.execute("SELECT * FROM lost_found_items WHERE entry_type='found' AND is_sensitive=1 AND status != 'returned'").fetchall()
@@ -3311,16 +3488,20 @@ def api_lf_check_match(body: CheckMatchBody):
                     score += 35
             if score >= 35:
                 code = f"ID-{secrets.randbelow(9000) + 1000}"
+                claim_alias = (body.claimant_alias or "").strip() or "Verified Owner"
                 cur = conn.execute(
                     """
                     INSERT INTO p2p_claims (found_item_id, lost_report_id, claimant_alias, verify_last4, claim_code, match_confidence, handoff_note, status, created_at)
                     VALUES (?,NULL,?,?,?,?,?,'verified',?)
                     """,
-                    (fr["id"], body.claimant_alias or "Verified Owner", q_last4 or None, code, min(99, score), f"Show code {code} to {fr['reporter_alias'] or 'finder'} near {fr['location_text']}.", iso_now()),
+                    (fr["id"], claim_alias, q_last4 or None, code, min(99, score), f"Show code {code} to {fr['reporter_alias'] or 'finder'} near {fr['location_text']}.", iso_now()),
                 )
                 conn.execute("UPDATE lost_found_items SET status='matched' WHERE id=?", (fr["id"],))
+                ev = _create_direct_match(conn, fr, None, claim_alias, float(min(99, score)), "verified_id_match")
+                created_events.append(ev)
                 matches.append({
                     "claim_id": cur.lastrowid,
+                    "match_id": ev["match_id"],
                     "found_item_id": fr["id"],
                     "location_text": fr["location_text"],
                     "building": fr["building"],
@@ -3329,13 +3510,15 @@ def api_lf_check_match(body: CheckMatchBody):
                     "confidence": min(99, score),
                 })
         conn.commit()
-        return {"matched": len(matches) > 0, "matches": matches}
     finally:
         conn.close()
+    for ev in created_events:
+        await hub.broadcast({"type": "lf_match", **ev})
+    return {"matched": len(matches) > 0, "matches": matches}
 
 
 @router.post("/api/lost-found/claims")
-def api_create_claim(body: CreateClaimBody):
+async def api_create_claim(body: CreateClaimBody):
     conn = get_conn()
     try:
         item = conn.execute("SELECT * FROM lost_found_items WHERE id=?", (body.found_item_id,)).fetchone()
@@ -3344,18 +3527,22 @@ def api_create_claim(body: CreateClaimBody):
         if item["is_sensitive"]:
             raise HTTPException(403, "Sensitive ID cards must be claimed through private Verify Match.")
         code = f"P2P-{secrets.randbelow(9000) + 1000}"
+        claim_alias = body.claimant_alias.strip() or "Student"
         cur = conn.execute(
             """
             INSERT INTO p2p_claims (found_item_id, lost_report_id, claimant_alias, verify_last4, claim_code, match_confidence, handoff_note, status, created_at)
             VALUES (?,NULL,?,NULL,?,100,?,'pending',?)
             """,
-            (item["id"], body.claimant_alias.strip() or "Student", code, body.handoff_note.strip(), iso_now()),
+            (item["id"], claim_alias, code, body.handoff_note.strip(), iso_now()),
         )
         conn.execute("UPDATE lost_found_items SET status='matched' WHERE id=?", (item["id"],))
+        ev = _create_direct_match(conn, item, None, claim_alias, 100.0, "direct_claim")
         conn.commit()
-        return {"claim": dict_row(conn.execute("SELECT * FROM p2p_claims WHERE id=?", (cur.lastrowid,)).fetchone())}
+        claim = dict_row(conn.execute("SELECT * FROM p2p_claims WHERE id=?", (cur.lastrowid,)).fetchone())
     finally:
         conn.close()
+    await hub.broadcast({"type": "lf_match", **ev})
+    return {"claim": claim, "match_id": ev["match_id"]}
 
 
 @router.post("/api/lost-found/claims/{claim_id}/verify")

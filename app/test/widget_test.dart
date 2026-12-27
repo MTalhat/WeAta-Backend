@@ -117,7 +117,7 @@ void main() {
     testWidgets('every tab renders without overflow at text scale $scale in ${mode.name} mode', (t) async {
       t.platformDispatcher.platformBrightnessTestValue = mode;
       await start(t, textScale: scale);
-      expect(find.text('Library & Seats'), findsOneWidget);
+      expect(find.text('Campus Agent'), findsOneWidget);
       expect(Theme.of(t.element(find.byType(Scaffold))).brightness, mode);
       await scrollThrough(t);
       for (final (icon, text) in [
@@ -134,6 +134,22 @@ void main() {
         await scrollThrough(t);
       }
       await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final mode in Brightness.values) {
+    testWidgets('agent, clubs and exam prep render in ${mode.name} mode', (t) async {
+      t.platformDispatcher.platformBrightnessTestValue = mode;
+      for (final (tile, inside) in [('Campus Agent', "Today's classes"), ('Clubs & Events', 'Request to join'), ('Exam Prep', 'Generate practice question')]) {
+        await start(t, textScale: 1.2, height: 1100);
+        await t.tap(find.text(tile));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 80));
+        }
+        expect(find.text(inside), findsWidgets);
+        await scrollThrough(t);
+        await t.pumpWidget(const SizedBox());
+      }
     });
   }
 

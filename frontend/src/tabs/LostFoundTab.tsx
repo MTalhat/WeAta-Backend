@@ -1,11 +1,26 @@
-import React, { useEffect, useState } from 'react'
-import { Camera, CheckCircle2, Handshake, Loader2, Lock, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react'
-import { apiForm, apiJson, BUILDINGS, compressImage, timeAgo } from '../api'
+import React, { useEffect, useRef, useState } from 'react'
+import { Bell, Camera, CheckCheck, CheckCircle2, Handshake, Loader2, Lock, MessageCircle, Search, Send, ShieldAlert, ShieldCheck, X } from 'lucide-react'
+import { apiForm, apiJson, BUILDINGS, compressImage, getActiveUser, playChime, timeAgo, useRealtime } from '../api'
 
 export default function LostFoundTab() {
   const [items, setItems] = useState<any[]>([])
   const [claims, setClaims] = useState<any[]>([])
-  const [view, setView] = useState<'feed' | 'found' | 'lost' | 'verify'>('feed')
+  const [matches, setMatches] = useState<any[]>([])
+  const [notifications, setNotifications] = useState<any[]>([])
+  const [view, setView] = useState<'feed' | 'matches' | 'found' | 'lost' | 'verify'>('feed')
+
+  // Live notification banner & chat modal state
+  const [liveBanner, setLiveBanner] = useState<{ text: string; matchId?: number | null } | null>(null)
+  const [activeMatchId, setActiveMatchId] = useState<number | null>(null)
+  const [chatMessages, setChatMessages] = useState<any[]>([])
+  const [chatLocked, setChatLocked] = useState(false)
+  const [chatInput, setChatInput] = useState('')
+  const [chatRole, setChatRole] = useState<'owner' | 'finder'>('owner')
+  const [chatSending, setChatSending] = useState(false)
+  const [chatError, setChatError] = useState<string | null>(null)
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+  const activeMatchRef = useRef<number | null>(null)
+  activeMatchRef.current = activeMatchId
 
   // Found upload form
   const [foundFile, setFoundFile] = useState<File | null>(null)
@@ -43,11 +58,103 @@ export default function LostFoundTab() {
     const data = await apiJson('/api/lost-found')
     setItems(data.items || [])
     setClaims(data.claims || [])
+    setMatches(data.matches || [])
+    setNotifications(data.notifications || [])
+  }
+
+  const openChat = async (matchId: number) => {
+    setChatError(null)
+    setActiveMatchId(matchId)
+    setLiveBanner(null)
+    try {
+      const res = await apiJson(`/api/lost-found/matches/${matchId}/messages`)
+      setChatMessages(res.messages || [])
+      setChatLocked(Boolean(res.is_locked))
+      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
+    } catch (e: any) {
+      setChatError(e.message || 'Could not load chat messages')
+    }
+  }
+
+  const sendChatMessage = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!activeMatchId || !chatInput.trim() || chatLocked) return
+    setChatSending(true)
+    setChatError(null)
+    try {
+      const user = getActiveUser() || (chatRole === 'finder' ? 'Finder' : 'Owner')
+      const res = await apiJson(`/api/lost-found/matches/${activeMatchId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sender_id: user.toLowerCase(),
+          sender_role: chatRole,
+          sender_alias: user,
+          content: chatInput.trim(),
+        }),
+      })
+      if (res.message) {
+        setChatMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]))
+      }
+      setChatInput('')
+      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
+    } catch (err: any) {
+      setChatError(err.message || 'Could not send message')
+    } finally {
+      setChatSending(false)
+    }
+  }
+
+  const resolveMatch = async () => {
+    if (!activeMatchId) return
+    if (!window.confirm('Confirm the item has been returned? This will lock the chat as read-only.')) return
+    setChatError(null)
+    try {
+      await apiJson(`/api/lost-found/matches/${activeMatchId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ resolved_by: getActiveUser() || chatRole }),
+      })
+      setChatLocked(true)
+      await openChat(activeMatchId)
+      await load()
+    } catch (err: any) {
+      setChatError(err.message || 'Could not close match')
+    }
   }
 
   useEffect(() => {
     load()
   }, [])
+
+  useRealtime(getActiveUser(), (ev) => {
+    if (ev.type === 'lf_match') {
+      playChime()
+      setLiveBanner({
+        text: `Match found for "${ev.title || 'item'}" (${ev.owner_uid || 'Owner'} ↔ ${ev.finder_uid || 'Finder'}) — open chat to meet up!`,
+        matchId: ev.match_id || null,
+      })
+      load()
+      return
+    }
+    if (ev.type === 'lf_message') {
+      if (activeMatchRef.current && activeMatchRef.current === ev.match_id && ev.message) {
+        setChatMessages((prev) => (prev.some((m) => m.id === ev.message.id) ? prev : [...prev, ev.message]))
+        setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
+      } else {
+        playChime()
+        setLiveBanner({
+          text: `New meetup message from ${ev.message?.sender_alias || 'match'} — open chat!`,
+          matchId: ev.match_id || null,
+        })
+      }
+      return
+    }
+    if (ev.type === 'lf_resolved') {
+      load()
+      if (activeMatchRef.current && activeMatchRef.current === ev.match_id) {
+        openChat(ev.match_id)
+      }
+    }
+  })
 
   const submitFound = async () => {
     if (!foundFile) return
@@ -142,6 +249,7 @@ export default function LostFoundTab() {
         <div className="flex flex-wrap gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
           {[
             { id: 'feed', label: 'Public Feed' },
+            { id: 'matches', label: `Matches & Chat (${matches.filter((m) => m.status === 'ACTIVE').length})` },
             { id: 'found', label: 'I Found Something' },
             { id: 'lost', label: 'Report Lost' },
             { id: 'verify', label: 'Verify ID Match' },
@@ -156,6 +264,28 @@ export default function LostFoundTab() {
           ))}
         </div>
       </div>
+
+      {liveBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 px-4 py-2.5 text-xs text-emerald-100">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-emerald-300 shrink-0 animate-pulse" />
+            <span>{liveBanner.text}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {liveBanner.matchId && (
+              <button
+                onClick={() => openChat(liveBanner.matchId!)}
+                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold flex items-center gap-1"
+              >
+                <MessageCircle className="w-3.5 h-3.5" /> Open Chat
+              </button>
+            )}
+            <button onClick={() => setLiveBanner(null)} className="text-emerald-200/70 hover:text-white">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {view === 'feed' && (
         <div className="space-y-4">
@@ -231,15 +361,98 @@ export default function LostFoundTab() {
                     <span className="font-semibold text-white">{c.public_title}</span>
                     <span className="text-slate-400 ml-2">→ {c.claimant_alias} ({c.handoff_note})</span>
                   </div>
-                  {c.status !== 'completed' ? (
-                    <button onClick={() => completeClaim(c)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">
-                      {c.is_sensitive ? 'Verify & Return' : 'Mark Returned'}
-                    </button>
-                  ) : (
-                    <span className="text-emerald-400 font-semibold">Completed</span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {c.match_id && (
+                      <button
+                        onClick={() => openChat(c.match_id)}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-500/35 text-cyan-200 font-semibold flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Open Chat
+                      </button>
+                    )}
+                    {c.status !== 'completed' ? (
+                      <button onClick={() => completeClaim(c)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">
+                        {c.is_sensitive ? 'Verify & Return' : 'Mark Returned'}
+                      </button>
+                    ) : (
+                      <span className="text-emerald-400 font-semibold">Completed</span>
+                    )}
+                  </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {view === 'matches' && (
+        <div className="space-y-4">
+          {notifications.length > 0 && (
+            <div className="card-glass rounded-2xl p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-emerald-300" /> Recent Match Alerts
+                </h3>
+              </div>
+              <div className="space-y-1.5">
+                {notifications.slice(0, 6).map((n) => (
+                  <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-800/80 text-xs">
+                    <div>
+                      <span className="font-semibold text-cyan-300 mr-1.5">{n.user_id}</span>
+                      <span className="text-slate-200">{n.message}</span>
+                      <span className="text-slate-500 ml-2">{timeAgo(n.created_at)}</span>
+                    </div>
+                    {n.match_id && (
+                      <button
+                        onClick={() => openChat(n.match_id)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 font-semibold flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Open Chat
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {matches.length === 0 ? (
+            <div className="card-glass rounded-2xl p-8 text-center text-xs text-slate-400">
+              No matches yet. When an owner matches a found item (or claims one), both sides get notified here with a private meetup chat.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {matches.map((m) => {
+                const fItem = m.found_item || {}
+                const lItem = m.lost_item || {}
+                const resolved = m.status === 'RESOLVED'
+                return (
+                  <div key={m.id} className={`card-glass rounded-2xl p-4 space-y-3 border ${resolved ? 'border-slate-700/70' : 'border-cyan-500/35'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${resolved ? 'bg-slate-700 text-slate-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                            {m.status}
+                          </span>
+                          <span className="text-[11px] font-mono text-cyan-300">{Math.round(m.score || 0)}% match</span>
+                        </div>
+                        <h3 className="text-sm font-semibold text-white mt-1.5">{fItem.public_title || lItem.public_title || `Match #${m.id}`}</h3>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Finder: <strong className="text-slate-200">{fItem.reporter_alias || 'Finder'}</strong> · Owner: <strong className="text-slate-200">{lItem.reporter_alias || 'Owner'}</strong>
+                        </p>
+                        {fItem.location_text && <p className="text-[11px] text-slate-500 mt-0.5">{fItem.location_text}</p>}
+                      </div>
+                      <span className="text-[11px] text-slate-500">{timeAgo(m.created_at)}</span>
+                    </div>
+                    <button
+                      onClick={() => openChat(m.id)}
+                      className="w-full py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/35 text-cyan-100 font-semibold text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> {resolved ? 'View Closed Chat' : 'Open Meetup Chat'}
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>
@@ -355,9 +568,20 @@ export default function LostFoundTab() {
               <div className="space-y-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
                 <div className="font-semibold">Match Confirmed!</div>
                 {vResult.matches.map((m: any) => (
-                  <div key={m.claim_id} className="space-y-0.5">
-                    <div>Claim Code: <strong className="font-mono text-white text-sm">{m.claim_code}</strong> ({m.confidence}% match)</div>
-                    <div>Found at <strong>{m.location_text}</strong> · Finder: {m.finder_alias}</div>
+                  <div key={m.claim_id} className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div>Claim Code: <strong className="font-mono text-white text-sm">{m.claim_code}</strong> ({m.confidence}% match)</div>
+                      <div>Found at <strong>{m.location_text}</strong> · Finder: {m.finder_alias}</div>
+                    </div>
+                    {m.match_id && (
+                      <button
+                        type="button"
+                        onClick={() => openChat(m.match_id)}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Open Chat
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -367,6 +591,110 @@ export default function LostFoundTab() {
           )}
         </form>
       )}
+
+      {activeMatchId !== null && (() => {
+        const curMatch = matches.find((m) => m.id === activeMatchId)
+        const fItem = curMatch?.found_item || {}
+        const lItem = curMatch?.lost_item || {}
+        return (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm">
+            <div className="card-glass w-full max-w-md rounded-t-3xl sm:rounded-3xl p-4 flex flex-col max-h-[85vh] space-y-3">
+              <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-800">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4 text-cyan-300" />
+                    <h3 className="text-sm font-bold text-white">{fItem.public_title || lItem.public_title || `Match #${activeMatchId}`}</h3>
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${chatLocked ? 'bg-slate-700 text-slate-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                      {chatLocked ? 'Closed' : `${Math.round(curMatch?.score || 100)}%`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {fItem.location_text || 'Campus'} · {fItem.reporter_alias || 'Finder'} ↔ {lItem.reporter_alias || 'Owner'}
+                  </p>
+                </div>
+                <button onClick={() => setActiveMatchId(null)} className="p-1.5 rounded-full bg-slate-800 text-slate-300 hover:text-white">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
+                  {(['owner', 'finder'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setChatRole(r)}
+                      className={`px-2.5 py-1 rounded-md font-semibold capitalize transition ${chatRole === r ? 'bg-cyan-500 text-slate-950' : 'text-slate-400'}`}
+                    >
+                      As {r}
+                    </button>
+                  ))}
+                </div>
+                {!chatLocked && (
+                  <button
+                    type="button"
+                    onClick={resolveMatch}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-200 font-semibold flex items-center gap-1"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" /> Item Returned · Close Chat
+                  </button>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[180px] max-h-[340px]">
+                {chatMessages.map((msg) => {
+                  const isSys = msg.sender_id === 'system'
+                  const mine = !isSys && msg.sender_alias === (getActiveUser() || (chatRole === 'finder' ? 'Finder' : 'Owner'))
+                  if (isSys) {
+                    return (
+                      <div key={msg.id} className="text-center text-[11px] text-emerald-200/90 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-1.5">
+                        {msg.content}
+                      </div>
+                    )
+                  }
+                  return (
+                    <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                      <span className="text-[10px] text-slate-500 mb-0.5 px-1">
+                        {msg.sender_alias} · {timeAgo(msg.created_at)}
+                      </span>
+                      <div className={`max-w-[82%] rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+                        mine ? 'bg-cyan-500 text-slate-950 font-medium' : 'bg-slate-800 text-slate-100'
+                      }`}>
+                        {msg.content}
+                      </div>
+                    </div>
+                  )
+                })}
+                <div ref={chatEndRef} />
+              </div>
+
+              {chatError && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-1.5">{chatError}</div>}
+
+              {chatLocked ? (
+                <div className="text-center text-xs text-slate-400 bg-slate-900 border border-slate-800 rounded-xl py-2.5">
+                  Item returned — this chat is closed (read-only).
+                </div>
+              ) : (
+                <form onSubmit={sendChatMessage} className="flex gap-2">
+                  <input
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Suggest a meetup spot & time…"
+                    className="flex-1 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 focus:outline-none px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!chatInput.trim() || chatSending}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 font-semibold text-xs flex items-center gap-1"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        )
+      })()}
 
       {claimItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">

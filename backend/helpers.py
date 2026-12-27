@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 import secrets
 import uuid
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, UploadFile
+from PIL import Image
 
 from db import UPLOADS_DIR, dict_row, dict_rows, iso_now, utc_now
 from llm import resize_image_bytes
@@ -17,15 +19,25 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 CLUSTER_STOP_WORDS = {"broken", "missing", "issue", "problem", "large", "small", "needs", "damaged", "faulty", "near", "very", "with", "from", "this", "that", "there"}
 
 
+def _verify_image(data: bytes) -> None:
+    with Image.open(io.BytesIO(data)) as img:
+        img.verify()
+
+
 async def read_image_upload(file: UploadFile, max_bytes: int = MAX_IMAGE_BYTES) -> bytes:
-    """Validate content type and size before decoding uploaded images."""
-    if file.content_type and not file.content_type.lower().startswith("image/"):
+    """Validate content type, size, and image bytes before processing uploaded images."""
+    ctype = (file.content_type or "").split(";")[0].strip().lower()
+    if ctype and not ctype.startswith("image/") and ctype != "application/octet-stream":
         raise HTTPException(400, f"Expected an image upload, got {file.content_type}.")
     raw = await file.read()
     if not raw:
         raise HTTPException(400, "Empty image upload.")
     if len(raw) > max_bytes:
         raise HTTPException(413, f"Image too large (max {max_bytes // (1024 * 1024)} MB).")
+    try:
+        await asyncio.to_thread(_verify_image, raw)
+    except Exception:
+        raise HTTPException(400, "Uploaded file is not a valid image.") from None
     return raw
 
 

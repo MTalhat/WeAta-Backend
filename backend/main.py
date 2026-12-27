@@ -17,7 +17,7 @@ load_backend_env()
 from db import UPLOADS_DIR, get_conn, init_db
 from helpers import expire_stale_sessions
 from realtime import hub
-from routers import complaints, library, lost_found, meal, overview, rag, study
+from routers import agent, clubs, complaints, exam_prep, library, lost_found, meal, overview, rag, study
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -96,6 +96,9 @@ app.include_router(lost_found.router)
 app.include_router(complaints.router)
 app.include_router(study.router)
 app.include_router(rag.router)
+app.include_router(agent.router)
+app.include_router(clubs.router)
+app.include_router(exam_prep.router)
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 

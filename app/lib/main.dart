@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'screens/agent.dart';
+import 'screens/clubs.dart';
 import 'screens/complaints.dart';
 import 'screens/desk.dart';
+import 'screens/exam_prep.dart';
 import 'screens/library.dart';
 import 'screens/lost_found.dart';
 import 'screens/meal.dart';
@@ -21,17 +24,21 @@ class WeAtaApp extends StatelessWidget {
 }
 
 enum AppTab {
-  home('Board', Icons.home_outlined),
-  library('Library', Icons.menu_book_outlined),
-  meal('Meal', Icons.restaurant_outlined),
-  rag('Ask', Icons.auto_awesome_outlined),
-  lostFound('L&F', Icons.search),
-  complaints('Reports', Icons.report_problem_outlined),
-  study('Study', Icons.school_outlined);
+  home('Board', Icons.home_outlined, true),
+  library('Library', Icons.menu_book_outlined, true),
+  meal('Meal', Icons.restaurant_outlined, true),
+  rag('Ask', Icons.auto_awesome_outlined, true),
+  lostFound('L&F', Icons.search, true),
+  complaints('Reports', Icons.report_problem_outlined, true),
+  study('Study', Icons.school_outlined, true),
+  agent('Agent', Icons.smart_toy_outlined, false),
+  clubs('Clubs', Icons.groups_outlined, false),
+  examPrep('Exam', Icons.quiz_outlined, false);
 
-  const AppTab(this.label, this.icon);
+  const AppTab(this.label, this.icon, this.inNav);
   final String label;
   final IconData icon;
+  final bool inNav;
 }
 
 class Shell extends StatefulWidget {
@@ -94,13 +101,22 @@ class _ShellState extends State<Shell> {
           AppTab.lostFound => const LostFoundScreen(),
           AppTab.complaints => const ComplaintsScreen(),
           AppTab.study => StudyScreen(onGoLibrary: () => go(AppTab.library)),
+          AppTab.agent => AgentScreen(
+              onNavigate: (target) => go(switch (target) {
+                'clubs' => AppTab.clubs,
+                'exam_prep' => AppTab.examPrep,
+                _ => AppTab.home,
+              }),
+            ),
+          AppTab.clubs => const ClubsScreen(),
+          AppTab.examPrep => const ExamPrepScreen(),
         },
         bottomNavigationBar: DecoratedBox(
           decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
           child: SafeArea(
             top: false,
             child: Row(children: [
-              for (final t in AppTab.values)
+              for (final t in AppTab.values.where((x) => x.inNav))
                 Expanded(
                   child: Semantics(
                     selected: t == tab,
@@ -151,6 +167,9 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
     final d = data;
     String badge(String Function(Json) text) => d == null ? '…' : text(d);
     final tiles = [
+      (AppTab.agent, 'Campus Agent', 'Timetable, errands & approvals in chat', 'Approval-gated AI'),
+      (AppTab.clubs, 'Clubs & Events', 'Browse clubs, join & RSVP with approval', 'Directory'),
+      (AppTab.examPrep, 'Exam Prep', 'Verified quiz questions from lecture slides', 'Slide practice'),
       (AppTab.library, 'Library & Seats', 'Free desks, focus timer and collab', badge((d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
       (AppTab.meal, 'Meal', 'Live cafeteria queues', badge((d) => 'Best: ~${d['meal']['best_wait_min']}m (${d['meal']['best_venue'] ?? 'Dining'})')),
       (AppTab.rag, 'Ask Campus', 'Questions about live campus data', badge((d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,7 +17,7 @@ class LostFoundScreen extends StatefulWidget {
 }
 
 class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
-  List<Json> items = [], claims = [];
+  List<Json> items = [], claims = [], activeMatches = [], notifications = [];
   String view = 'feed';
   bool busy = false;
   String? message;
@@ -29,11 +30,16 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
   final owner = TextEditingController(), last4 = TextEditingController(), alias = TextEditingController();
 
   @override
+  Duration? get every => const Duration(seconds: 6);
+
+  @override
   Future<void> load() async {
     final d = await api(_base);
     update(() {
       items = listOf(d['items']);
       claims = listOf(d['claims']);
+      activeMatches = listOf(d['matches']);
+      notifications = listOf(d['notifications']);
     });
   }
 
@@ -131,13 +137,42 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
     await run(() => api('$_base/claims/${c['id']}/verify', method: 'POST', body: body));
   }
 
+  Future<void> openChat(int matchId, {String? title, String? subtitle}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (_) => _MatchChatSheet(matchId: matchId, title: title, subtitle: subtitle),
+    );
+    if (mounted) await refresh(quiet: true);
+  }
+
   @override
-  Widget build(BuildContext context) => page(
-        title: 'Lost & Found',
-        subtitle: 'Everyday items are shown openly. Names and numbers on IDs and cards stay hidden.',
-        action: Tabs(value: view, options: const {'feed': 'Public feed', 'found': 'I found something', 'lost': 'Report lost', 'verify': 'Verify ID match'}, onChanged: open),
-        children: switch (view) { 'found' => [_found()], 'lost' => [_lost()], 'verify' => [_verify()], _ => [...items.map(_item), if (claims.isNotEmpty) _claims()] },
-      );
+  Widget build(BuildContext context) {
+    final activeCount = activeMatches.where((m) => m['status'] == 'ACTIVE').length;
+    return page(
+      title: 'Lost & Found',
+      subtitle: 'Everyday items are shown openly. Names and numbers on IDs and cards stay hidden.',
+      action: Tabs(
+        value: view,
+        options: {
+          'feed': 'Public feed',
+          'matches': 'Chat ($activeCount)',
+          'found': 'I found something',
+          'lost': 'Report lost',
+          'verify': 'Verify ID match',
+        },
+        onChanged: open,
+      ),
+      children: switch (view) {
+        'matches' => _matchesView(),
+        'found' => [_found()],
+        'lost' => [_lost()],
+        'verify' => [_verify()],
+        _ => [...items.map(_item), if (claims.isNotEmpty) _claims()],
+      },
+    );
+  }
 
   Widget _item(Json i) {
     final secret = truthy(i['is_sensitive']), found = i['entry_type'] == 'found';
@@ -172,9 +207,75 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
           const Divider(height: 1),
           small('${c['claim_code']} · ${c['public_title']}', tone: Tone.neutral, weight: FontWeight.w600),
           small('${c['claimant_alias']} (${c['handoff_note']})'),
+          if (c['match_id'] is int)
+            Btn(
+              'Open chat',
+              () => openChat(
+                c['match_id'] as int,
+                title: '${c['public_title']}',
+                subtitle: '${c['claimant_alias']} · ${c['location_text'] ?? ''}',
+              ),
+              tone: Tone.primary,
+              tonal: true,
+              icon: Icons.chat_bubble_outline,
+            ),
           c['status'] == 'completed' ? small('Completed', tone: Tone.success) : Btn(truthy(c['is_sensitive']) ? 'Verify & return' : 'Mark returned', () => complete(c), tonal: true),
         ],
       ]);
+
+  List<Widget> _matchesView() => [
+        if (notifications.isNotEmpty)
+          Panel(children: [
+            Row(children: [
+              Icon(Icons.notifications_active_outlined, size: 16, color: context.colors.tone(Tone.success).base),
+              const SizedBox(width: 6),
+              strong('Recent match alerts'),
+            ]),
+            for (final n in notifications.take(6)) ...[
+              const Divider(height: 1),
+              small('${n['user_id']}: ${n['message']}', tone: Tone.neutral),
+              if (n['match_id'] is int)
+                Btn(
+                  'Open chat',
+                  () => openChat(n['match_id'] as int, title: 'Match #${n['match_id']}'),
+                  tone: Tone.primary,
+                  tonal: true,
+                  icon: Icons.chat_bubble_outline,
+                ),
+            ],
+          ]),
+        if (activeMatches.isEmpty)
+          const Notice('No matches yet. When an owner matches or claims an item, both sides get notified here with a meetup chat.', tone: Tone.neutral)
+        else
+          for (final m in activeMatches) ...[
+            Builder(builder: (_) {
+              final f = m['found_item'] is Json ? m['found_item'] as Json : const <String, dynamic>{};
+              final l = m['lost_item'] is Json ? m['lost_item'] as Json : const <String, dynamic>{};
+              final resolved = m['status'] == 'RESOLVED';
+              final titleText = '${f['public_title'] ?? l['public_title'] ?? 'Match #${m['id']}'}';
+              final subText = '${f['reporter_alias'] ?? 'Finder'} ↔ ${l['reporter_alias'] ?? 'Owner'} · ${f['location_text'] ?? 'Campus'}';
+              final scoreVal = (m['score'] is num) ? (m['score'] as num).round() : 0;
+              return Panel(
+                children: [
+                  Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Pill(resolved ? 'Closed' : 'Active', tone: resolved ? Tone.neutral : Tone.success),
+                    Pill('$scoreVal% match', tone: Tone.info),
+                    small(timeAgo(m['created_at'])),
+                  ]),
+                  strong(titleText),
+                  small(subText),
+                  Btn(
+                    resolved ? 'View closed chat' : 'Open chat',
+                    () => openChat(m['id'] as int, title: titleText, subtitle: subText),
+                    tone: Tone.primary,
+                    tonal: true,
+                    icon: Icons.chat_bubble_outline,
+                  ),
+                ],
+              );
+            }),
+          ],
+      ];
 
   Widget get _place => Pick(value: building, options: same(buildings), onChanged: (v) => setState(() => building = v));
 
@@ -224,6 +325,236 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         Field(alias, 'Your pickup alias'),
         Btn('Check private records', verify, busy: busy, icon: Icons.search),
         if (matches != null && matches!.isEmpty) const Notice('No matching ID found yet.', tone: Tone.neutral),
-        for (final m in matches ?? const <Json>[]) Notice('Match confirmed (${m['confidence']}%). Claim code ${m['claim_code']}. Found at ${m['location_text']} by ${m['finder_alias']}.'),
+        for (final m in matches ?? const <Json>[]) ...[
+          Notice('Match confirmed (${m['confidence']}%). Claim code ${m['claim_code']}. Found at ${m['location_text']} by ${m['finder_alias']}.'),
+          if (m['match_id'] is int)
+            Btn(
+              'Open chat',
+              () => openChat(
+                m['match_id'] as int,
+                title: 'Verified ID Match',
+                subtitle: '${m['finder_alias']} · ${m['location_text']}',
+              ),
+              tone: Tone.primary,
+              tonal: true,
+              icon: Icons.chat_bubble_outline,
+            ),
+        ],
       ]);
+}
+
+class _MatchChatSheet extends StatefulWidget {
+  const _MatchChatSheet({required this.matchId, this.title, this.subtitle});
+  final int matchId;
+  final String? title;
+  final String? subtitle;
+
+  @override
+  State<_MatchChatSheet> createState() => _MatchChatSheetState();
+}
+
+class _MatchChatSheetState extends State<_MatchChatSheet> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  Timer? _poll;
+  List<Json> _messages = [];
+  bool _locked = false;
+  bool _loading = true;
+  bool _sending = false;
+  String _role = 'owner';
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch();
+    _poll = Timer.periodic(const Duration(milliseconds: 2500), (_) => _fetch(quiet: true));
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  Future<void> _fetch({bool quiet = false}) async {
+    try {
+      final d = await api('$_base/matches/${widget.matchId}/messages');
+      if (!mounted) return;
+      final msgs = listOf(d['messages']);
+      final changed = msgs.length != _messages.length;
+      setState(() {
+        _messages = msgs;
+        _locked = truthy(d['is_locked']);
+        _loading = false;
+        if (!quiet) _error = null;
+      });
+      if (changed) _scrollBottom();
+    } on ApiError catch (e) {
+      if (!mounted || quiet) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty || _sending || _locked) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      final senderLabel = _role == 'finder' ? 'Finder' : 'Owner';
+      await api(
+        '$_base/matches/${widget.matchId}/messages',
+        method: 'POST',
+        body: {
+          'sender_id': _role,
+          'sender_role': _role,
+          'sender_alias': senderLabel,
+          'content': text,
+        },
+      );
+      _input.clear();
+      await _fetch(quiet: true);
+    } on ApiError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _resolve() async {
+    setState(() => _error = null);
+    try {
+      await api('$_base/matches/${widget.matchId}/resolve', method: 'POST', body: {'resolved_by': _role});
+      await _fetch(quiet: true);
+    } on ApiError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final height = MediaQuery.of(context).size.height * 0.78;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SizedBox(
+        height: height,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.chat_bubble_outline, color: context.colors.primary, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      strong(widget.title ?? 'Match #${widget.matchId}'),
+                      if (widget.subtitle != null && widget.subtitle!.isNotEmpty) small(widget.subtitle!),
+                    ]),
+                  ),
+                  Pill(_locked ? 'Closed' : 'Live', tone: _locked ? Tone.neutral : Tone.success),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Tabs(
+                      value: _role,
+                      options: const {'owner': 'As owner', 'finder': 'As finder'},
+                      onChanged: (v) => setState(() => _role = v),
+                    ),
+                  ),
+                  if (!_locked) ...[
+                    const SizedBox(width: 8),
+                    Btn('Item returned', _resolve, tone: Tone.success, tonal: true, icon: Icons.check_circle_outline),
+                  ],
+                ],
+              ),
+              const Divider(height: 18),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView.separated(
+                        controller: _scroll,
+                        itemCount: _messages.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final msg = _messages[idx];
+                          final isSys = msg['sender_id'] == 'system';
+                          if (isSys) {
+                            return Notice('${msg['content']}', tone: Tone.success);
+                          }
+                          final mine = msg['sender_id'] == _role;
+                          return Align(
+                            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                            child: Container(
+                              constraints: const BoxConstraints(maxWidth: 280),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: mine ? context.colors.tone(Tone.primary).tint : context.colors.background,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: mine ? context.colors.tone(Tone.primary).base.withValues(alpha: .3) : context.colors.line),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  small('${msg['sender_alias'] ?? 'User'} · ${timeAgo(msg['created_at'])}', tone: mine ? Tone.primary : null),
+                                  const SizedBox(height: 2),
+                                  Text('${msg['content']}', style: TextStyle(color: context.colors.text, fontSize: 13.5, height: 1.35)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Notice(_error!, tone: Tone.danger),
+              ],
+              const SizedBox(height: 10),
+              if (_locked)
+                const Notice('Item returned — chat is closed (read-only).', tone: Tone.neutral)
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: Field(_input, 'Suggest a meetup spot & time…'),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: _sending ? null : _send,
+                      icon: const Icon(Icons.send),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
