@@ -199,7 +199,7 @@ class _OpsViewState extends LoaderState<_OpsView> {
   @override
   Widget build(BuildContext context) => page(title: 'Campus Reports', subtitle: 'All issues, grouped and sorted by urgency.', action: widget.tabs, children: [
         Panel(children: [
-          strong('Dean & Facilities Dispatch Briefing'),
+          section('Dean & Facilities Dispatch Briefing'),
           Btn(drafting ? 'Drafting…' : 'Generate AI Briefing', brief, busy: drafting, icon: Icons.auto_awesome_outlined),
           if (briefing != null) SelectableText(briefing!, style: const TextStyle(fontSize: 13.5, height: 1.5)),
         ]),
@@ -208,7 +208,7 @@ class _OpsViewState extends LoaderState<_OpsView> {
       ]);
 
   List<Widget> _section(String title, Iterable<Json> list) => [
-        if (list.isNotEmpty) strong('$title · ${list.length}', size: 16),
+        if (list.isNotEmpty) section('$title · ${list.length}', size: 16),
         for (final c in list)
           Panel(key: ValueKey(c['id']), children: [
             Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [

@@ -216,7 +216,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
             }), tone: Tone.warning, tonal: true, icon: waiting ? Icons.notifications_off_outlined : Icons.notifications_none),
       ]),
       Panel(children: [
-        strong('Nobody at this desk?'),
+        section('Nobody at this desk?'),
         small('If the student left without checking out, scan the sticker and take the desk.'),
         ..._setup(lib),
         Btn(code == null ? 'Scan QR & reclaim' : 'Reclaim desk', () => take(reclaim: true), tone: Tone.danger, tonal: true, busy: busy, icon: Icons.qr_code_scanner),

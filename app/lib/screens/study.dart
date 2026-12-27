@@ -82,14 +82,14 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   Widget _week(List<Json> days) {
     final top = days.fold<num>(60, (m, x) => max(m, x['minutes'] as num));
     return Panel(gap: 14, children: [
-      strong('Study minutes this week'),
+      section('Study minutes this week'),
       Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         for (final x in days)
           Expanded(
             child: Column(children: [
               FittedBox(child: small('${x['minutes']}', tone: Tone.neutral)),
               const SizedBox(height: 4),
-              Container(height: max(4, 90 * (x['minutes'] as num) / top).toDouble(), margin: const EdgeInsets.symmetric(horizontal: 5), decoration: BoxDecoration(color: x['distractions'] >= 2 ? context.colors.tone(Tone.warning).base : context.colors.primary, borderRadius: BorderRadius.circular(5))),
+              Container(height: max(4, 90 * (x['minutes'] as num) / top).toDouble(), margin: const EdgeInsets.symmetric(horizontal: 5), decoration: BoxDecoration(color: x['distractions'] >= 2 ? context.colors.tone(Tone.warning).base : context.colors.chart, borderRadius: BorderRadius.circular(5))),
               const SizedBox(height: 5),
               FittedBox(child: small('${x['label']}')),
             ]),
@@ -100,7 +100,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   }
 
   Widget _planner() => Panel(children: [
-        strong('Where should I start?'),
+        section('Where should I start?'),
         Field(question, 'Your question', lines: 2),
         Btn(planning ? 'Planning…' : 'Ask the local model', ask, busy: planning, icon: Icons.auto_awesome_outlined),
         if (plan != null) SelectableText(plan!, style: const TextStyle(fontSize: 14, height: 1.5)),
@@ -110,7 +110,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
     final all = listOf(c['courses']), now = listOf(c['current_courses']);
     final current = c['profile']['current_semester'] as int;
     return Panel(children: [
-      strong('Curriculum'),
+      section('Curriculum'),
       Pick(value: current, options: _semesters, label: 'Active semester', onChanged: (s) => send('/api/curriculum/profile', 'PUT', {'current_year': _yearOf(s), 'current_semester': s})),
       Row(children: [
         Expanded(child: Btn('Add class', () => form('Add class', _CourseForm(current), '/api/curriculum/courses'), tonal: true, icon: Icons.add)),
@@ -127,7 +127,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   }
 
   Widget _finals(List<Json> finals) => Panel(children: [
-        Row(children: [Expanded(child: strong('Finals')), Btn('Add exam', () => form('Add exam', const _ExamForm(), '/api/study/finals'), tonal: true, icon: Icons.add)]),
+        Row(children: [Expanded(child: section('Finals')), Btn('Add exam', () => form('Add exam', const _ExamForm(), '/api/study/finals'), tonal: true, icon: Icons.add)]),
         for (final f in finals) ...[
           const Divider(height: 1),
           Row(key: ValueKey('f${f['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [

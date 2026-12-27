@@ -261,9 +261,9 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                       constraints: const BoxConstraints(maxWidth: 310),
                       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
                       decoration: BoxDecoration(
-                        color: m.role == 'user' ? context.colors.primaryFill : context.colors.surface,
+                        color: m.role == 'user' ? context.colors.primary : context.colors.surface,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: m.role == 'user' ? context.colors.primaryFill : context.colors.line),
+                        border: Border.all(color: m.role == 'user' ? context.colors.primary : context.colors.line),
                       ),
                       child: m.role == 'user'
                           ? Text(m.text, style: TextStyle(color: context.colors.onPrimary, fontSize: 13.5, height: 1.4))
@@ -290,6 +290,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
               Expanded(child: Field(_input, 'Ask the campus agent…')),
               const SizedBox(width: 8),
               IconButton.filled(
+                style: IconButton.styleFrom(foregroundColor: context.colors.onPrimary),
                 onPressed: _sending ? null : () => _send(),
                 icon: const Icon(Icons.send),
               ),

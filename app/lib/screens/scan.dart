@@ -37,7 +37,7 @@ class _ScanPageState extends State<_ScanPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.expected == null ? 'Scan desk QR' : 'Scan ${widget.expected}', style: const TextStyle(fontSize: 17))),
+        appBar: HeaderBar(title: widget.expected == null ? 'Scan desk QR' : 'Scan ${widget.expected}', subtitle: 'Library & campus seats'),
         body: Column(children: [
           Expanded(
             child: MobileScanner(

@@ -119,6 +119,8 @@ void main() {
       await start(t, textScale: scale);
       expect(find.text('Campus Agent'), findsOneWidget);
       expect(Theme.of(t.element(find.byType(Scaffold))).brightness, mode);
+      final active = t.widget<Icon>(find.byIcon(Icons.home_outlined)).color;
+      expect(active, mode == Brightness.light ? Brand.goldBright : Brand.ink);
       await scrollThrough(t);
       for (final (icon, text) in [
         (Icons.menu_book_outlined, 'Library & Campus Seats'),

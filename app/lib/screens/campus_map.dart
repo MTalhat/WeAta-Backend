@@ -73,7 +73,7 @@ class _MapPageState extends State<_MapPage> {
   Widget build(BuildContext context) {
     final at = point, pick = widget.campus != null;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title ?? 'Where is the problem?', style: const TextStyle(fontSize: 17))),
+      appBar: HeaderBar(title: widget.title ?? 'Where is the problem?', subtitle: 'Campus map'),
       body: Column(children: [
         if (pick)
           Padding(

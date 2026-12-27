@@ -202,7 +202,7 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
   }
 
   Widget _claims() => Panel(children: [
-        strong('Active claims & handoffs'),
+        section('Active claims & handoffs'),
         for (final c in claims) ...[
           const Divider(height: 1),
           small('${c['claim_code']} · ${c['public_title']}', tone: Tone.neutral, weight: FontWeight.w600),
@@ -227,9 +227,8 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         if (notifications.isNotEmpty)
           Panel(children: [
             Row(children: [
+              Expanded(child: section('Recent match alerts')),
               Icon(Icons.notifications_active_outlined, size: 16, color: context.colors.tone(Tone.success).base),
-              const SizedBox(width: 6),
-              strong('Recent match alerts'),
             ]),
             for (final n in notifications.take(6)) ...[
               const Divider(height: 1),
@@ -318,7 +317,7 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
       ]);
 
   Widget _verify() => Panel(children: [
-        strong('Private ID match'),
+        section('Private ID match'),
         small('Checks hidden ID cards without showing anyone else\'s data. Demo: Alex Morgan, 4821.'),
         Field(owner, 'Name printed on the ID'),
         Field(last4, 'Last 4 digits', max: 4),
@@ -546,6 +545,7 @@ class _MatchChatSheetState extends State<_MatchChatSheet> {
                     ),
                     const SizedBox(width: 8),
                     IconButton.filled(
+                style: IconButton.styleFrom(foregroundColor: context.colors.onPrimary),
                       onPressed: _sending ? null : _send,
                       icon: const Icon(Icons.send),
                     ),

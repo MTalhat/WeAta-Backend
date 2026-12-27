@@ -66,7 +66,7 @@ class _RagScreenState extends State<RagScreen> {
                 child: Container(
                   constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .84),
                   padding: const EdgeInsets.all(13),
-                  decoration: BoxDecoration(color: m.mine ? context.colors.primaryFill : context.colors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: m.mine ? context.colors.primaryFill : context.colors.line)),
+                  decoration: BoxDecoration(color: m.mine ? context.colors.primary : context.colors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: m.mine ? context.colors.primary : context.colors.line)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
                     SelectableText(m.text, style: TextStyle(fontSize: 14.5, height: 1.45, color: m.mine ? context.colors.onPrimary : context.colors.text)),
                     if (m.took != null) small('Local model · ${m.took}'),

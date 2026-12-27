@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
@@ -93,6 +93,59 @@ Widget small(String text, {Tone? tone, FontWeight? weight}) => Builder(
 Widget strong(String text, {double size = 14.5, FontWeight weight = FontWeight.w600}) =>
     Builder(builder: (context) => Text(text, style: TextStyle(fontSize: size, fontWeight: weight, color: context.colors.text)));
 
+/// Section heading with the gold line on its left.
+Widget section(String text, {double size = 14.5}) => Container(
+      padding: const EdgeInsets.only(left: 9),
+      decoration: const BoxDecoration(border: Border(left: BorderSide(color: Brand.gold, width: 3))),
+      child: strong(text, size: size),
+    );
+
+/// Rounded gradient header, the same in both modes. Shows a back button on pushed screens.
+class HeaderBar extends StatelessWidget implements PreferredSizeWidget {
+  const HeaderBar({super.key, required this.title, required this.subtitle, this.leading, this.action});
+  final String title, subtitle;
+  final Widget? leading, action;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(76);
+
+  @override
+  Widget build(BuildContext context) {
+    final back = Navigator.canPop(context);
+    final icons = context.colors.brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: icons,
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          height: 64,
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: EdgeInsets.only(left: back ? 4 : 12, right: 10),
+          decoration: BoxDecoration(gradient: Brand.header, borderRadius: BorderRadius.circular(32)),
+          child: Row(children: [
+            if (back) IconButton(tooltip: 'Back', color: Brand.onHeader, onPressed: () => Navigator.maybePop(context), icon: const Icon(Icons.arrow_back)),
+            if (leading != null) Padding(padding: const EdgeInsets.only(right: 10), child: leading),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  header: true,
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: const TextStyle(fontSize: 17, height: 1.25, fontWeight: FontWeight.w700, color: Brand.onHeader)),
+                    Text(subtitle, style: const TextStyle(fontSize: 12, height: 1.3, color: Brand.onHeaderMuted)),
+                  ]),
+                ),
+              ),
+            ),
+            if (action != null) Padding(padding: const EdgeInsets.only(left: 10), child: action),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 /// Card: soft shadow in light mode, only the border in dark mode.
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.children, this.tone, this.gap = 10, this.onTap});
@@ -140,7 +193,7 @@ class Pill extends StatelessWidget {
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 12, color: t.base)),
-        Flexible(child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: plain ? c.muted : t.text))),
+        Flexible(child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: t.text))),
       ]),
     );
   }
@@ -170,14 +223,14 @@ class Notice extends StatelessWidget {
   }
 }
 
-/// Main action: primary colour with white text. `tonal` is the quieter version, coloured by [tone]; neutral is the secondary button.
+/// Main action: filled with the primary colour. `gold` is for the header, where the primary colour would disappear. `tonal` is the quieter version, coloured by [tone]; neutral is the secondary button.
 class Btn extends StatelessWidget {
-  const Btn(this.label, this.onTap, {super.key, this.tone = Tone.primary, this.icon, this.busy = false, this.tonal = false});
+  const Btn(this.label, this.onTap, {super.key, this.tone = Tone.primary, this.icon, this.busy = false, this.tonal = false, this.gold = false});
   final String label;
   final VoidCallback? onTap;
   final Tone tone;
   final IconData? icon;
-  final bool busy, tonal;
+  final bool busy, tonal, gold;
 
   @override
   Widget build(BuildContext context) {
@@ -185,14 +238,14 @@ class Btn extends StatelessWidget {
     return FilledButton(
       onPressed: busy ? null : onTap,
       style: FilledButton.styleFrom(
-        backgroundColor: !tonal ? c.primaryFill : tone == Tone.neutral ? c.surface : t.tint,
-        foregroundColor: tonal ? t.text : c.onPrimary,
+        backgroundColor: gold ? Brand.gold : !tonal ? c.primary : tone == Tone.neutral ? c.secondary : t.tint,
+        foregroundColor: gold ? Brand.ink : tonal ? t.text : c.onPrimary,
         disabledBackgroundColor: c.line,
         disabledForegroundColor: c.muted,
         side: tonal ? BorderSide(color: tone == Tone.neutral ? c.line : t.base.withValues(alpha: .3)) : null,
         minimumSize: const Size(48, 46),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(gold ? 23 : 12)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
         if (busy)
@@ -267,7 +320,7 @@ class Tabs<T> extends StatelessWidget {
             selected: e.key == value,
             onSelected: (_) => onChanged(e.key),
             showCheckmark: false,
-            side: BorderSide(color: e.key == value ? context.colors.primaryFill : context.colors.line),
+            side: BorderSide(color: e.key == value ? context.colors.primary : context.colors.line),
             labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: e.key == value ? context.colors.onPrimary : context.colors.muted),
           ),
       ]);

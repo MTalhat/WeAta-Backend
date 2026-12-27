@@ -72,19 +72,17 @@ class _ShellState extends State<Shell> {
         if (!didPop) go(desk != null ? AppTab.library : AppTab.home);
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Row(children: [
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), color: c.primaryFill),
-              child: Text('W', style: TextStyle(color: c.onPrimary, fontWeight: FontWeight.w900, fontSize: 17)),
-            ),
-            const SizedBox(width: 10),
-            const Text('WeATA', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-          ]),
-          actions: [Padding(padding: const EdgeInsets.only(right: 12), child: Btn('Snap', snap, icon: Icons.photo_camera_outlined))],
+        appBar: HeaderBar(
+          title: 'WeATA',
+          subtitle: 'Atatürk Üniversitesi',
+          leading: Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: Brand.night, border: Border.all(color: Brand.gold, width: 2)),
+            child: const Text('W', style: TextStyle(color: Brand.onHeader, fontWeight: FontWeight.w900, fontSize: 17)),
+          ),
+          action: Btn('Snap', snap, gold: true, icon: Icons.photo_camera_outlined),
         ),
         body: switch (tab) {
           AppTab.home => HomeScreen(onOpen: go),
@@ -124,9 +122,14 @@ class _ShellState extends State<Shell> {
                     child: InkWell(
                       onTap: () => go(t),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        padding: const EdgeInsets.symmetric(vertical: 7),
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(t.icon, size: 21, color: t == tab ? c.primary : c.muted),
+                          Container(
+                            width: 44,
+                            height: 28,
+                            decoration: BoxDecoration(color: t == tab ? c.primary : null, borderRadius: BorderRadius.circular(14)),
+                            child: Icon(t.icon, size: 20, color: t == tab ? c.activeIcon : c.muted),
+                          ),
                           const SizedBox(height: 3),
                           FittedBox(child: Text(t.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t == tab ? c.tone(Tone.primary).text : c.muted))),
                         ]),
@@ -178,10 +181,16 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
       (AppTab.study, 'Study Assistant', 'Weekly log, finals and planner', badge((d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
     ];
     return page(title: 'Your whole campus, one app.', subtitle: 'Seats, food, lost items, reports and study in one place.', children: [
+      section('Quick access', size: 16),
       for (final (tab, title, text, info) in tiles)
         Panel(onTap: () => widget.onOpen(tab), children: [
           Row(children: [
-            Icon(tab.icon, color: context.colors.primary),
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: context.colors.soft, borderRadius: BorderRadius.circular(12)),
+              child: Icon(tab.icon, size: 22, color: context.colors.primary),
+            ),
             const SizedBox(width: 10),
             Expanded(child: Align(alignment: Alignment.centerRight, child: Pill(info))),
           ]),

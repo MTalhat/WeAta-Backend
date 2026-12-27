@@ -12,7 +12,12 @@ double contrast(Color a, Color b) {
 void main() {
   for (final c in [AppColors.light, AppColors.dark]) {
     test('text is readable in ${c.brightness.name} mode (WCAG AA)', () {
-      expect(contrast(c.onPrimary, c.primaryFill), greaterThanOrEqualTo(4.5));
+      expect(contrast(c.onPrimary, c.primary), greaterThanOrEqualTo(4.5));
+      expect(contrast(c.activeIcon, c.primary), greaterThanOrEqualTo(4.5));
+      expect(contrast(Brand.ink, Brand.gold), greaterThanOrEqualTo(4.5));
+      for (final under in Brand.header.colors) {
+        expect(contrast(Color.alphaBlend(Brand.onHeaderMuted, under), under), greaterThanOrEqualTo(4.5));
+      }
       for (final under in [c.background, c.surface]) {
         expect(contrast(c.text, under), greaterThanOrEqualTo(4.5));
         expect(contrast(c.muted, under), greaterThanOrEqualTo(4.5));
