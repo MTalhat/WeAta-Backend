@@ -61,7 +61,7 @@ class _RagScreenState extends State<RagScreen> {
         Expanded(
           child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 20, 16, 12), children: spaced([
             strong('Ask Campus', size: 21),
-            for (final s in _starters) Align(alignment: Alignment.centerLeft, child: ActionChip(label: Text(s, softWrap: true, maxLines: 3), labelStyle: TextStyle(fontSize: 12.5, color: context.colors.text), onPressed: busy ? null : () => ask(s))),
+            for (final s in _starters) Align(alignment: Alignment.centerLeft, child: ActionChip(label: Text(tr(s), softWrap: true, maxLines: 3), labelStyle: TextStyle(fontSize: 12.5, color: context.colors.text), onPressed: busy ? null : () => ask(tr(s)))),
             for (final m in messages)
               Align(
                 alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -72,7 +72,7 @@ class _RagScreenState extends State<RagScreen> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
                     m.mine
                         ? SelectableText(m.text, style: TextStyle(fontSize: 14.5, height: 1.45, color: context.colors.onPrimary))
-                        : MarkdownBody(m.text),
+                        : MarkdownBody(m.took == null ? tr(m.text) : m.text),
                     if (m.took != null) small('Local model · ${m.took}'),
                     if (m.sources.isNotEmpty) Wrap(spacing: 5, runSpacing: 5, children: [for (final s in m.sources) Pill(s)]),
                   ], 6)),

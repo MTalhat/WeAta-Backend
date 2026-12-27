@@ -141,7 +141,7 @@ class _MineViewState extends LoaderState<_MineView> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [Pill(label, tone: tone), _priority(r), small(timeAgo(r['created_at']))]),
-            strong('${r['note']}'.trim().isEmpty ? r['summary'] : r['note']),
+            strong('${r['note']}'.trim().isEmpty ? r['summary'] : r['note'], raw: true),
             small(_where(r)),
           ], 5)),
         ),
@@ -152,7 +152,7 @@ class _MineViewState extends LoaderState<_MineView> {
         for (final (i, h) in listOf(detail!['history']).indexed)
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             small('${h['status'] == 'open' && i > 0 ? 'Reopened' : _status[h['status']]!.$1} · ${timeAgo(h['created_at'])}', tone: Tone.neutral),
-            if (h['note'] != null) small(h['note']),
+            if (h['note'] != null) small(h['note'], raw: true),
           ]),
         if (r['status'] == 'resolved') Btn('Still a problem', () => reopen(r), tone: Tone.neutral, tonal: true, icon: Icons.replay),
       ],
@@ -185,7 +185,7 @@ class _OpsViewState extends LoaderState<_OpsView> {
   Future<void> brief() async {
     setState(() => drafting = true);
     await act(() async {
-      final res = await api('$_base/briefing', method: 'POST', usesModel: true);
+      final res = await api('$_base/briefing', method: 'POST', headers: {'Accept-Language': language.value}, usesModel: true);
       update(() => briefing = res['briefing']);
     });
     update(() => drafting = false);
@@ -220,7 +220,7 @@ class _OpsViewState extends LoaderState<_OpsView> {
             ]),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (c['image_path'] != null) PhotoThumb(c['image_path']),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([strong(c['summary']), small('${_where(c)} → ${c['suggested_team']}')], 4))),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([strong(c['summary'], raw: true), small('${_where(c)} → ${c['suggested_team']}')], 4))),
             ]),
             if (c['lat'] != null)
               Btn('Show on map', () => showSpot(context, LatLng((c['lat'] as num).toDouble(), (c['lng'] as num).toDouble()), '${c['building']}'), tone: Tone.neutral, tonal: true, icon: Icons.map_outlined),

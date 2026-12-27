@@ -99,7 +99,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
       table = next;
       pings = listOf(d['pings']).where((p) => p['to_table_id'] == widget.tableId).toList();
       curriculum = c;
-      if (course.isEmpty) course = '${listOf(c?['current_courses']).firstOrNull?['name'] ?? 'General Study'}';
+      if (course.isEmpty) course = '${listOf(c?['current_courses']).firstOrNull?['name'] ?? tr('General Study')}';
       if (mine) {
         collab = truthy(session!['collab_enabled']);
         collabNote.text = '${session!['collab_note'] ?? ''}';
@@ -153,11 +153,11 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
   Future<bool?> _confirm() => showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Is ${widget.tableId} really empty?'),
-          content: const Text('Taking it ends the current session of the other student.'),
+          title: Text(tr('Is ${widget.tableId} really empty?')),
+          content: Text(tr('Taking it ends the current session of the other student.')),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Yes, take it')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Yes, take it'))),
           ],
         ),
       );
@@ -173,7 +173,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
   @override
   Widget build(BuildContext context) {
     final t = table;
-    final back = Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onBack, icon: const Icon(Icons.arrow_back, size: 18), label: const Text('Back to seats')));
+    final back = Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: widget.onBack, icon: const Icon(Icons.arrow_back, size: 18), label: Text(tr('Back to seats'))));
     if (t == null) return page(title: widget.tableId, subtitle: error == null ? 'Loading desk…' : 'The desk could not be loaded.', children: [back]);
     final lib = t['zone'] == 'library';
     return page(title: '${t['label']}', subtitle: '${t['id']} · ${t['building']} · Floor ${t['floor']}', action: back, children: [
@@ -192,7 +192,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
         if (lib)
           const Notice('Library desk: pings are off so you can focus.', tone: Tone.primary)
         else ...[
-          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Open to collaborate', style: TextStyle(fontSize: 14.5)), value: collab, onChanged: (v) => setState(() => collab = v)),
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: Text(tr('Open to collaborate'), style: const TextStyle(fontSize: 14.5)), value: collab, onChanged: (v) => setState(() => collab = v)),
           if (collab) Field(collabNote, 'e.g. Solving graph problems, open to chat'),
         ],
       ];
@@ -241,7 +241,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
       if (!lib)
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Show as open to collaborate', style: TextStyle(fontSize: 14.5)),
+          title: Text(tr('Show as open to collaborate'), style: const TextStyle(fontSize: 14.5)),
           value: collab,
           onChanged: (v) {
             setState(() => collab = v);

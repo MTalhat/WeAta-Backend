@@ -104,7 +104,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
       update(() {
         _messages.add((
           role: 'assistant',
-          text: reply.isEmpty ? 'Done — check the cards below.' : reply,
+          text: reply.isEmpty ? tr('Done — check the cards below.') : reply,
           results: results,
         ));
       });
@@ -140,7 +140,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
       update(() {
         _messages.add((
           role: 'assistant',
-          text: msg,
+          text: tr(msg),
           results: ok ? [res] : const [],
         ));
       });
@@ -243,22 +243,22 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                     onPressed: _sending
                         ? null
                         : () => _runQuick(
-                              'Final needed: ${row[0]}',
+                              tr('Final needed: ${row[0]}'),
                               'final_needed',
                               {'course': '${row[0]}'},
                             ),
-                    child: const Text('Final needed?', style: TextStyle(fontSize: 11.5)),
+                    child: Text(tr('Final needed?'), style: const TextStyle(fontSize: 11.5)),
                   ),
                 if (tool == 'my_transcript' && row.length > 1)
                   TextButton(
                     onPressed: _sending
                         ? null
                         : () => _runQuick(
-                              'Course result: ${row[1]}',
+                              tr('Course result: ${row[1]}'),
                               'prepare_document',
                               {'kind': 'course_result', 'course': '${row[1]}'},
                             ),
-                    child: const Text('Issue doc', style: TextStyle(fontSize: 11.5)),
+                    child: Text(tr('Issue doc'), style: const TextStyle(fontSize: 11.5)),
                   ),
               ])
             else
@@ -270,8 +270,8 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
   }
 
   Widget _shortcutChip(String label, String tool, Json args, {Tone tone = Tone.neutral}) => ActionChip(
-        label: Text(label, style: const TextStyle(fontSize: 12.5)),
-        onPressed: _sending ? null : () => _runQuick(label, tool, args),
+        label: Text(tr(label), style: const TextStyle(fontSize: 12.5)),
+        onPressed: _sending ? null : () => _runQuick(tr(label), tool, args),
         side: BorderSide(color: tone == Tone.primary ? context.colors.primary : context.colors.line),
       );
 
@@ -315,8 +315,8 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                     Wrap(spacing: 6, runSpacing: 6, children: [
                       for (final q in _quickPrompts)
                         ActionChip(
-                          label: Text(q, style: const TextStyle(fontSize: 12.5)),
-                          onPressed: _sending ? null : () => _send(q),
+                          label: Text(tr(q), style: const TextStyle(fontSize: 12.5)),
+                          onPressed: _sending ? null : () => _send(tr(q)),
                           side: BorderSide(color: context.colors.primary),
                         ),
                     ]),

@@ -626,7 +626,7 @@ def api_complaint_upvote(complaint_id: int):
 
 
 @router.post("/api/complaints/briefing")
-async def api_complaints_briefing():
+async def api_complaints_briefing(accept_language: str = Header("")):
     conn = open_db()
     try:
         complaints = [with_priority(r) for r in dict_rows(conn.execute(ISSUE_SELECT).fetchall())]
@@ -639,6 +639,9 @@ async def api_complaints_briefing():
         for c in complaints
     )
     ctx += "\n\nDINING:\n" + "\n".join(f"- {m['venue']}: ~{m['est_wait_min']}m wait ({m['crowd_level']})" for m in meals)
+
+    if accept_language.lower().startswith("tr"):
+        ctx += "\n\nWrite the whole briefing in Turkish."
 
     started = time.perf_counter()
     try:

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:weata/api.dart';
+import 'package:weata/flow_bar.dart';
 import 'package:weata/main.dart';
 import 'package:weata/screens/campus_map.dart';
 import 'package:weata/screens/scan.dart';
@@ -32,6 +33,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    language.value = 'en';
     mine = [];
     seen = [];
     live = StreamController<Json>.broadcast();
@@ -100,9 +102,24 @@ void main() {
   }
 
   Future<void> tab(WidgetTester t, IconData icon) async {
-    await t.tap(find.descendant(of: find.byType(SafeArea), matching: find.byIcon(icon)).last);
+    final place = find.descendant(of: find.byType(FlowBar), matching: find.byIcon(icon));
+    for (var i = 0; i < 3; i++) {
+      await t.pump(const Duration(milliseconds: 500)); // the opening nudge
+    }
+    for (var i = 0; i < 9 && place.evaluate().isEmpty; i++) {
+      await t.tap(find.byTooltip(tr('More features')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+    }
+    await t.tap(place);
     for (var i = 0; i < 4; i++) {
       await t.pump(const Duration(milliseconds: 60));
+    }
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
     }
   }
 
@@ -124,20 +141,97 @@ void main() {
       await scrollThrough(t);
       for (final (icon, text) in [
         (Icons.menu_book_outlined, 'Library & Campus Seats'),
-        (Icons.groups_outlined, 'Fotoğraf ile Ölç'),
-        (Icons.auto_awesome_outlined, 'Ask Campus'),
-        (Icons.search, 'Kayıp Eşya'),
+        (Icons.groups_outlined, 'Measure with a photo'),
+        (Icons.search, 'Lost & Found'),
         (Icons.report_problem_outlined, 'Campus Reports'),
         (Icons.school_outlined, 'Study Assistant'),
       ]) {
         await tab(t, icon);
-        expect(find.text(text), findsOneWidget);
+        expect(find.text(text), findsWidgets);
         expect(find.textContaining('could not'), findsNothing);
         await scrollThrough(t);
       }
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  /// Everything written on the screen, including hints and tooltips.
+  Set<String> written(WidgetTester t) => {
+        for (final w in t.allWidgets) ...[
+          if (w is Text && w.data != null) w.data!,
+          if (w is TextField && w.decoration?.hintText != null) w.decoration!.hintText!,
+          if (w is Tooltip && w.message != null) w.message!,
+        ]
+      };
+
+  testWidgets('Turkish is the default and no screen leaves a known text in English', (t) async {
+    language.value = 'tr';
+    await start(t, textScale: 1.3, height: 900);
+    final all = <String>{};
+    Future<void> read() async {
+      for (var i = 0; i < 12; i++) {
+        all.addAll(written(t));
+        await t.drag(find.byType(ListView).first, const Offset(0, -500), warnIfMissed: false);
+        await t.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    expect(find.text('Ana Sayfa'), findsOneWidget);
+    await read();
+    for (final icon in [Icons.smart_toy_outlined, Icons.menu_book_outlined, Icons.report_problem_outlined, Icons.groups_outlined, Icons.school_outlined, Icons.search, Icons.quiz_outlined, Icons.diversity_3_outlined, Icons.settings_outlined]) {
+      await tab(t, icon);
+      await settle(t);
+      await read();
+      if (icon == Icons.report_problem_outlined) {
+        await t.drag(find.byType(ListView).first, const Offset(0, 6000), warnIfMissed: false);
+        await settle(t);
+        await t.tap(find.text('Yönetim'));
+        await settle(t);
+        await read();
+      }
+    }
+    final left = all.where((x) => tr(x) != x && x != 'English').toList();
+    if (Platform.environment['AUDIT'] != null) debugPrint(all.join('\n@@'), wrapWidth: 100000);
+    expect(left, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('settings switch the language and keep it', (t) async {
+    language.value = 'tr';
+    await start(t);
+    await tab(t, Icons.settings_outlined);
+    expect(find.text('Dil'), findsOneWidget);
+    await t.tap(find.text('English'));
+    await settle(t);
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('Board'), findsOneWidget);
+    language.value = 'tr';
+    await loadLanguage();
+    expect(language.value, 'en');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('home stays in the middle while the other two places flow', (t) async {
+    await start(t);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    final bar = find.byType(FlowBar);
+    List<IconData> places() => [
+          for (final w in t.widgetList<Icon>(find.descendant(of: bar, matching: find.byType(Icon))))
+            if (w.icon != Icons.chevron_left && w.icon != Icons.chevron_right) w.icon!
+        ];
+    final home = find.descendant(of: bar, matching: find.byIcon(Icons.home_outlined));
+    expect(t.getCenter(home).dx, moreOrLessEquals(t.getCenter(bar).dx, epsilon: 1));
+    expect(places().toSet(), {Icons.home_outlined, Icons.smart_toy_outlined, Icons.menu_book_outlined});
+    final before = t.getCenter(home);
+    await t.fling(bar, const Offset(-90, 0), 900);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(places().length, 3);
+    expect(places(), isNot(contains(Icons.smart_toy_outlined)));
+    expect(t.getCenter(home), before);
+    await t.pumpWidget(const SizedBox());
+  });
 
   for (final mode in Brightness.values) {
     testWidgets('agent, clubs and exam prep render in ${mode.name} mode', (t) async {
@@ -235,12 +329,6 @@ void main() {
     expect(find.text('Use this location'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
-
-  Future<void> settle(WidgetTester t) async {
-    for (var i = 0; i < 6; i++) {
-      await t.pump(const Duration(milliseconds: 100));
-    }
-  }
 
   test('desk stickers are read, anything else is ignored', () {
     expect(parseSeatQr('http://172.16.0.2:8000/t/lib-01?zone=library&code=aB_3-x'), (table: 'LIB-01', code: 'aB_3-x'));
