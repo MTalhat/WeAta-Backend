@@ -51,8 +51,6 @@ const LOOK_UP: [string, string, object?][] = [
 const ERRANDS: [string, string, object?][] = [
   ['Çalışma planı hazırla', 'prepare_study_schedule'],
   ['Gelecek dönemi planla', 'prepare_registration'],
-  ['Öğrenci belgesi al', 'prepare_document', { kind: 'student_certificate' }],
-  ['Transkript belgesi al', 'prepare_document', { kind: 'transcript' }],
 ]
 
 type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
