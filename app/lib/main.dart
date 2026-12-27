@@ -17,7 +17,7 @@ class WeAtaApp extends StatelessWidget {
   const WeAtaApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(title: 'WeATA', debugShowCheckedModeBanner: false, theme: appTheme(), home: const Shell());
+  Widget build(BuildContext context) => MaterialApp(title: 'WeATA', debugShowCheckedModeBanner: false, theme: appTheme(AppColors.light), darkTheme: appTheme(AppColors.dark), home: const Shell());
 }
 
 enum AppTab {
@@ -58,7 +58,7 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final desk = deskId;
+    final desk = deskId, c = context.colors;
     return PopScope(
       canPop: tab == AppTab.home,
       onPopInvokedWithResult: (didPop, _) {
@@ -66,16 +66,13 @@ class _ShellState extends State<Shell> {
       },
       child: Scaffold(
         appBar: AppBar(
-          backgroundColor: bg,
-          surfaceTintColor: Colors.transparent,
-          shape: const Border(bottom: BorderSide(color: line)),
           title: Row(children: [
             Container(
               width: 34,
               height: 34,
               alignment: Alignment.center,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), gradient: const LinearGradient(colors: [emerald, cyan])),
-              child: const Text('W', style: TextStyle(color: bg, fontWeight: FontWeight.w900, fontSize: 17)),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), color: c.primaryFill),
+              child: Text('W', style: TextStyle(color: c.onPrimary, fontWeight: FontWeight.w900, fontSize: 17)),
             ),
             const SizedBox(width: 10),
             const Text('WeATA', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
@@ -99,7 +96,7 @@ class _ShellState extends State<Shell> {
           AppTab.study => StudyScreen(onGoLibrary: () => go(AppTab.library)),
         },
         bottomNavigationBar: DecoratedBox(
-          decoration: const BoxDecoration(color: bg, border: Border(top: BorderSide(color: line))),
+          decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
           child: SafeArea(
             top: false,
             child: Row(children: [
@@ -113,9 +110,9 @@ class _ShellState extends State<Shell> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 9),
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(t.icon, size: 21, color: t == tab ? emerald : muted),
+                          Icon(t.icon, size: 21, color: t == tab ? c.primary : c.muted),
                           const SizedBox(height: 3),
-                          FittedBox(child: Text(t.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t == tab ? emerald : muted))),
+                          FittedBox(child: Text(t.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t == tab ? c.tone(Tone.primary).text : c.muted))),
                         ]),
                       ),
                     ),
@@ -154,18 +151,18 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
     final d = data;
     String badge(String Function(Json) text) => d == null ? '…' : text(d);
     final tiles = [
-      (AppTab.library, 'Library & Seats', 'Free desks, focus timer and collab', indigo, badge((d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
-      (AppTab.meal, 'Meal', 'Live cafeteria queues', amber, badge((d) => 'Best: ~${d['meal']['best_wait_min']}m (${d['meal']['best_venue'] ?? 'Dining'})')),
-      (AppTab.rag, 'Ask Campus', 'Questions about live campus data', violet, badge((d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
-      (AppTab.lostFound, 'Lost & Found', 'Items shared openly, IDs kept hidden', emerald, badge((d) => '${d['lost_found']['active']} active · ${d['lost_found']['sensitive_redacted']} redacted')),
-      (AppTab.complaints, 'Campus Reports', 'Report a problem and follow it', rose, badge((d) => '${d['complaints']['open']} open · ${d['complaints']['urgent']} urgent')),
-      (AppTab.study, 'Study Assistant', 'Weekly log, finals and planner', sky, badge((d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
+      (AppTab.library, 'Library & Seats', 'Free desks, focus timer and collab', badge((d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
+      (AppTab.meal, 'Meal', 'Live cafeteria queues', badge((d) => 'Best: ~${d['meal']['best_wait_min']}m (${d['meal']['best_venue'] ?? 'Dining'})')),
+      (AppTab.rag, 'Ask Campus', 'Questions about live campus data', badge((d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
+      (AppTab.lostFound, 'Lost & Found', 'Items shared openly, IDs kept hidden', badge((d) => '${d['lost_found']['active']} active · ${d['lost_found']['sensitive_redacted']} redacted')),
+      (AppTab.complaints, 'Campus Reports', 'Report a problem and follow it', badge((d) => '${d['complaints']['open']} open · ${d['complaints']['urgent']} urgent')),
+      (AppTab.study, 'Study Assistant', 'Weekly log, finals and planner', badge((d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
     ];
     return page(title: 'Your whole campus, one app.', subtitle: 'Seats, food, lost items, reports and study in one place.', children: [
-      for (final (tab, title, text, color, info) in tiles)
-        Panel(border: color.withValues(alpha: .35), onTap: () => widget.onOpen(tab), children: [
+      for (final (tab, title, text, info) in tiles)
+        Panel(onTap: () => widget.onOpen(tab), children: [
           Row(children: [
-            Icon(tab.icon, color: color),
+            Icon(tab.icon, color: context.colors.primary),
             const SizedBox(width: 10),
             Expanded(child: Align(alignment: Alignment.centerRight, child: Pill(info))),
           ]),

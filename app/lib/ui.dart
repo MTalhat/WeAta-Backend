@@ -5,39 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
+import 'theme.dart';
 
-// Same palette as the web mockup (Tailwind slate + accents).
-const bg = Color(0xFF090D16);
-const cardColor = Color(0xFF101726);
-const fieldColor = Color(0xFF0F172A);
-const line = Color(0xFF293548);
-const muted = Color(0xFF94A3B8);
-const soft = Color(0xFFCBD5E1);
-const emerald = Color(0xFF34D399);
-const cyan = Color(0xFF22D3EE);
-const amber = Color(0xFFFBBF24);
-const rose = Color(0xFFFB7185);
-const sky = Color(0xFF38BDF8);
-const violet = Color(0xFFA78BFA);
-const indigo = Color(0xFF818CF8);
-
-ThemeData appTheme() {
-  OutlineInputBorder border(Color c) => OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c));
-  return ThemeData(
-    colorScheme: ColorScheme.fromSeed(seedColor: emerald, brightness: Brightness.dark, surface: bg),
-    scaffoldBackgroundColor: bg,
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: fieldColor,
-      isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-      hintStyle: const TextStyle(color: Color(0xFF7C8BA1), fontSize: 14),
-      border: border(line),
-      enabledBorder: border(line),
-      focusedBorder: border(emerald),
-    ),
-  );
-}
+export 'theme.dart';
 
 /// Loads on open, then on a timer. Failures show as a line at the top.
 abstract class LoaderState<T extends StatefulWidget> extends State<T> {
@@ -98,12 +68,12 @@ abstract class LoaderState<T extends StatefulWidget> extends State<T> {
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
         children: spaced([
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white)),
+            strong(title, size: 21, weight: FontWeight.w700),
             const SizedBox(height: 2),
             small(subtitle),
           ]),
           ?action,
-          if (error != null) Notice(error!, color: rose),
+          if (error != null) Notice(error!, tone: Tone.danger),
           ...children,
         ], 14),
       ),
@@ -115,20 +85,30 @@ List<Widget> spaced(List<Widget> items, double gap) => [
       for (final (i, w) in items.indexed) ...[if (i > 0) SizedBox(height: gap), w],
     ];
 
-Text small(String text, {Color color = muted, FontWeight? weight}) => Text(text, style: TextStyle(fontSize: 12.5, height: 1.4, color: color, fontWeight: weight));
-Text strong(String text, {double size = 14.5}) => Text(text, style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, color: Colors.white));
+/// Secondary text. A [tone] makes it stand out; [Tone.neutral] is the main text colour.
+Widget small(String text, {Tone? tone, FontWeight? weight}) => Builder(
+      builder: (context) => Text(text, style: TextStyle(fontSize: 12.5, height: 1.4, color: tone == null ? context.colors.muted : context.colors.tone(tone).text, fontWeight: weight)),
+    );
 
+Widget strong(String text, {double size = 14.5, FontWeight weight = FontWeight.w600}) =>
+    Builder(builder: (context) => Text(text, style: TextStyle(fontSize: size, fontWeight: weight, color: context.colors.text)));
+
+/// Card: soft shadow in light mode, only the border in dark mode.
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.children, this.border = line, this.gap = 10, this.onTap});
+  const Panel({super.key, required this.children, this.tone, this.gap = 10, this.onTap});
   final List<Widget> children;
-  final Color border;
+  final Tone? tone; // coloured border for cards that need attention
   final double gap;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border)),
+  Widget build(BuildContext context) {
+    final c = context.colors, radius = BorderRadius.circular(16);
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: radius, boxShadow: c.cardShadow),
+      child: Material(
+        color: c.surface,
+        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: tone == null ? c.line : c.tone(tone!).base)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -137,70 +117,79 @@ class Panel extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: spaced(children, gap)),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class Pill extends StatelessWidget {
-  const Pill(this.text, {super.key, this.color = soft, this.icon});
+  const Pill(this.text, {super.key, this.tone = Tone.neutral, this.icon});
   final String text;
-  final Color color;
+  final Tone tone;
   final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: .15),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: .3)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 12, color: color)),
-          Flexible(child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color))),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final c = context.colors, t = c.tone(tone), plain = tone == Tone.neutral;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: t.tint,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: plain ? c.line : t.base.withValues(alpha: .3)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(icon, size: 12, color: t.base)),
+        Flexible(child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: plain ? c.muted : t.text))),
+      ]),
+    );
+  }
 }
 
 class Notice extends StatelessWidget {
-  const Notice(this.text, {super.key, this.color = emerald});
+  const Notice(this.text, {super.key, this.tone = Tone.success});
   final String text;
-  final Color color;
+  final Tone tone;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        liveRegion: true,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: .1),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: color.withValues(alpha: .3)),
-          ),
-          child: Text(text, style: TextStyle(fontSize: 13, height: 1.4, color: Color.lerp(color, Colors.white, .45))),
+  Widget build(BuildContext context) {
+    final c = context.colors, t = c.tone(tone);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: t.tint,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tone == Tone.neutral ? c.line : t.base.withValues(alpha: .3)),
         ),
-      );
+        child: Text(text, style: TextStyle(fontSize: 13, height: 1.4, color: t.text)),
+      ),
+    );
+  }
 }
 
-/// Filled button. `tonal` is the quieter version. Shows a spinner while busy.
+/// Main action: primary colour with white text. `tonal` is the quieter version, coloured by [tone]; neutral is the secondary button.
 class Btn extends StatelessWidget {
-  const Btn(this.label, this.onTap, {super.key, this.color = emerald, this.icon, this.busy = false, this.tonal = false});
+  const Btn(this.label, this.onTap, {super.key, this.tone = Tone.primary, this.icon, this.busy = false, this.tonal = false});
   final String label;
   final VoidCallback? onTap;
-  final Color color;
+  final Tone tone;
   final IconData? icon;
   final bool busy, tonal;
 
   @override
   Widget build(BuildContext context) {
-    final fg = tonal ? Color.lerp(color, Colors.white, .35)! : const Color(0xFF020617);
+    final c = context.colors, t = c.tone(tone);
     return FilledButton(
       onPressed: busy ? null : onTap,
       style: FilledButton.styleFrom(
-        backgroundColor: tonal ? color.withValues(alpha: .18) : color,
-        foregroundColor: fg,
-        disabledBackgroundColor: color.withValues(alpha: .25),
-        disabledForegroundColor: soft,
+        backgroundColor: !tonal ? c.primaryFill : tone == Tone.neutral ? c.surface : t.tint,
+        foregroundColor: tonal ? t.text : c.onPrimary,
+        disabledBackgroundColor: c.line,
+        disabledForegroundColor: c.muted,
+        side: tonal ? BorderSide(color: tone == Tone.neutral ? c.line : t.base.withValues(alpha: .3)) : null,
         minimumSize: const Size(48, 46),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -253,8 +242,8 @@ class Pick<T> extends StatelessWidget {
           child: DropdownButton<T>(
             value: value,
             isExpanded: true,
-            dropdownColor: fieldColor,
-            style: const TextStyle(fontSize: 15, color: Colors.white),
+            dropdownColor: context.colors.surface,
+            style: TextStyle(fontSize: 15, color: context.colors.text),
             items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
             onChanged: (v) => v == null ? null : onChanged(v),
           ),
@@ -265,11 +254,10 @@ class Pick<T> extends StatelessWidget {
 Map<String, String> same(Iterable<String> values) => {for (final v in values) v: v};
 
 class Tabs<T> extends StatelessWidget {
-  const Tabs({super.key, required this.value, required this.options, required this.onChanged, this.color = soft});
+  const Tabs({super.key, required this.value, required this.options, required this.onChanged});
   final T value;
   final Map<T, String> options;
   final ValueChanged<T> onChanged;
-  final Color color;
 
   @override
   Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 0, children: [
@@ -279,19 +267,18 @@ class Tabs<T> extends StatelessWidget {
             selected: e.key == value,
             onSelected: (_) => onChanged(e.key),
             showCheckmark: false,
-            backgroundColor: fieldColor,
-            selectedColor: color.withValues(alpha: .25),
-            side: BorderSide(color: e.key == value ? color.withValues(alpha: .5) : line),
-            labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: e.key == value ? Colors.white : muted),
+            side: BorderSide(color: e.key == value ? context.colors.primaryFill : context.colors.line),
+            labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: e.key == value ? context.colors.onPrimary : context.colors.muted),
           ),
       ]);
 }
 
-/// Asks camera or gallery, then returns a photo already reduced for upload.
-Future<Uint8List?> pickPhoto(BuildContext context) async {
+/// Asks camera or gallery, then returns a photo already reduced for upload. Replaced in tests.
+Future<Uint8List?> Function(BuildContext context) pickPhoto = _pickPhoto;
+
+Future<Uint8List?> _pickPhoto(BuildContext context) async {
   final source = await showModalBottomSheet<ImageSource>(
     context: context,
-    backgroundColor: cardColor,
     builder: (context) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Take a photo'), onTap: () => Navigator.pop(context, ImageSource.camera)),
@@ -305,11 +292,10 @@ Future<Uint8List?> pickPhoto(BuildContext context) async {
 }
 
 class PhotoBox extends StatelessWidget {
-  const PhotoBox({super.key, required this.photo, required this.onChanged, required this.label, this.color = emerald});
+  const PhotoBox({super.key, required this.photo, required this.onChanged, required this.label});
   final Uint8List? photo;
   final ValueChanged<Uint8List?> onChanged;
   final String label;
-  final Color color;
 
   Future<void> _pick(BuildContext context) async {
     try {
@@ -330,9 +316,9 @@ class PhotoBox extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 112),
             padding: const EdgeInsets.all(12),
             alignment: Alignment.center,
-            decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(16), border: Border.all(color: line, width: 1.5)),
+            decoration: BoxDecoration(color: context.colors.background, borderRadius: BorderRadius.circular(16), border: Border.all(color: context.colors.line, width: 1.5)),
             child: photo == null
-                ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.photo_camera_outlined, color: color, size: 28), const SizedBox(height: 6), small(label, color: soft)])
+                ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.photo_camera_outlined, color: context.colors.primary, size: 28), const SizedBox(height: 6), small(label, tone: Tone.neutral)])
                 : ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(photo!, height: 180, fit: BoxFit.contain, semanticLabel: 'Selected photo')),
           ),
         ),
@@ -355,7 +341,7 @@ class PhotoThumb extends StatelessWidget {
               width: size,
               height: size,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Container(width: size, height: size, color: fieldColor, child: const Icon(Icons.image_not_supported_outlined, color: muted, size: 20))),
+              errorBuilder: (_, _, _) => Container(width: size, height: size, color: context.colors.background, child: Icon(Icons.image_not_supported_outlined, color: context.colors.muted, size: 20))),
         ),
       );
 }
@@ -366,7 +352,6 @@ Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildCon
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: cardColor,
       builder: (context) => Padding(
         padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
         child: SingleChildScrollView(

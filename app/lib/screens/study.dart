@@ -71,11 +71,11 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   }
 
   Widget _numbers(Json d) {
-    Widget cell(String label, String value, String sub, Color color) => Expanded(child: Panel(gap: 3, children: [small(label), Text(value, style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: color)), small(sub)]));
+    Widget cell(String label, String value, String sub, [Tone tone = Tone.neutral]) => Expanded(child: Panel(gap: 3, children: [small(label), Text(value, style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: context.colors.tone(tone).text)), small(sub)]));
     return Column(children: [
-      Row(children: [cell('Last 7 days', '${d['total_hours']}h', '${d['session_count']} sessions', Colors.white), const SizedBox(width: 10), cell('Focus score', '${d['avg_focus_score']}/100', 'average', emerald)]),
+      Row(children: [cell('Last 7 days', '${d['total_hours']}h', '${d['session_count']} sessions'), const SizedBox(width: 10), cell('Focus score', '${d['avg_focus_score']}/100', 'average', Tone.success)]),
       const SizedBox(height: 10),
-      Row(children: [cell('App switches', '${d['total_distractions']}', '${d['total_away_seconds']}s away', amber), const SizedBox(width: 10), cell('Streak', '${d['streak_days']}d', 'study days', rose)]),
+      Row(children: [cell('App switches', '${d['total_distractions']}', '${d['total_away_seconds']}s away', Tone.warning), const SizedBox(width: 10), cell('Streak', '${d['streak_days']}d', 'study days', Tone.primary)]),
     ]);
   }
 
@@ -87,9 +87,9 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
         for (final x in days)
           Expanded(
             child: Column(children: [
-              FittedBox(child: small('${x['minutes']}', color: soft)),
+              FittedBox(child: small('${x['minutes']}', tone: Tone.neutral)),
               const SizedBox(height: 4),
-              Container(height: max(4, 90 * (x['minutes'] as num) / top).toDouble(), margin: const EdgeInsets.symmetric(horizontal: 5), decoration: BoxDecoration(color: x['distractions'] >= 2 ? amber : emerald, borderRadius: BorderRadius.circular(5))),
+              Container(height: max(4, 90 * (x['minutes'] as num) / top).toDouble(), margin: const EdgeInsets.symmetric(horizontal: 5), decoration: BoxDecoration(color: x['distractions'] >= 2 ? context.colors.tone(Tone.warning).base : context.colors.primary, borderRadius: BorderRadius.circular(5))),
               const SizedBox(height: 5),
               FittedBox(child: small('${x['label']}')),
             ]),
@@ -99,47 +99,47 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
     ]);
   }
 
-  Widget _planner() => Panel(border: indigo.withValues(alpha: .4), children: [
+  Widget _planner() => Panel(children: [
         strong('Where should I start?'),
         Field(question, 'Your question', lines: 2),
-        Btn(planning ? 'Planning…' : 'Ask the local model', ask, color: indigo, busy: planning, icon: Icons.auto_awesome_outlined),
-        if (plan != null) SelectableText(plan!, style: const TextStyle(fontSize: 14, height: 1.5, color: soft)),
+        Btn(planning ? 'Planning…' : 'Ask the local model', ask, busy: planning, icon: Icons.auto_awesome_outlined),
+        if (plan != null) SelectableText(plan!, style: const TextStyle(fontSize: 14, height: 1.5)),
       ]);
 
   Widget _courses(Json c) {
     final all = listOf(c['courses']), now = listOf(c['current_courses']);
     final current = c['profile']['current_semester'] as int;
-    return Panel(border: emerald.withValues(alpha: .3), children: [
+    return Panel(children: [
       strong('Curriculum'),
       Pick(value: current, options: _semesters, label: 'Active semester', onChanged: (s) => send('/api/curriculum/profile', 'PUT', {'current_year': _yearOf(s), 'current_semester': s})),
       Row(children: [
         Expanded(child: Btn('Add class', () => form('Add class', _CourseForm(current), '/api/curriculum/courses'), tonal: true, icon: Icons.add)),
         const SizedBox(width: 8),
-        Expanded(child: Btn('Paste list', () => form('Paste classes', const _BulkForm(), '/api/curriculum/bulk'), color: soft, tonal: true)),
+        Expanded(child: Btn('Paste list', () => form('Paste classes', const _BulkForm(), '/api/curriculum/bulk'), tone: Tone.neutral, tonal: true)),
       ]),
-      Tabs(value: year, options: {0: 'This semester (${now.length})', for (var y = 1; y <= 4; y++) y: 'Year $y'}, color: emerald, onChanged: (y) => setState(() => year = y)),
+      Tabs(value: year, options: {0: 'This semester (${now.length})', for (var y = 1; y <= 4; y++) y: 'Year $y'}, onChanged: (y) => setState(() => year = y)),
       for (final x in year == 0 ? now : all.where((x) => x['year'] == year))
         Row(key: ValueKey('c${x['id']}'), children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${x['code']} · ${x['name']}', color: Colors.white, weight: FontWeight.w600), small('Sem ${x['semester']} (${x['term']}) · ${x['credits']} cr')])),
-          IconButton(tooltip: 'Delete ${x['name']}', onPressed: () => send('/api/curriculum/courses/${x['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20, color: muted)),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${x['code']} · ${x['name']}', tone: Tone.neutral, weight: FontWeight.w600), small('Sem ${x['semester']} (${x['term']}) · ${x['credits']} cr')])),
+          IconButton(tooltip: 'Delete ${x['name']}', onPressed: () => send('/api/curriculum/courses/${x['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
         ]),
     ]);
   }
 
   Widget _finals(List<Json> finals) => Panel(children: [
-        Row(children: [Expanded(child: strong('Finals')), Btn('Add exam', () => form('Add exam', const _ExamForm(), '/api/study/finals'), color: cyan, tonal: true, icon: Icons.add)]),
+        Row(children: [Expanded(child: strong('Finals')), Btn('Add exam', () => form('Add exam', const _ExamForm(), '/api/study/finals'), tonal: true, icon: Icons.add)]),
         for (final f in finals) ...[
-          const Divider(height: 1, color: line),
+          const Divider(height: 1),
           Row(key: ValueKey('f${f['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
-                Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [strong('${f['course']}'), Pill(_when(f['days_left']), color: f['days_left'] <= 3 ? rose : cyan)]),
+                Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [strong('${f['course']}'), Pill(_when(f['days_left']), tone: f['days_left'] <= 3 ? Tone.danger : Tone.info)]),
                 small(['${f['exam_date']} at ${f['exam_time']}', if ('${f['location'] ?? ''}'.isNotEmpty) f['location']].join(' · ')),
-                small('Difficulty ${f['difficulty']}/5 · Confidence ${f['confidence']}/5 · ${f['hours_logged_week']}h this week', color: soft),
+                small('Difficulty ${f['difficulty']}/5 · Confidence ${f['confidence']}/5 · ${f['hours_logged_week']}h this week', tone: Tone.neutral),
                 if ('${f['notes'] ?? ''}'.isNotEmpty) small('${f['notes']}'),
               ], 3)),
             ),
-            IconButton(tooltip: 'Delete ${f['course']}', onPressed: () => send('/api/study/finals/${f['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20, color: muted)),
+            IconButton(tooltip: 'Delete ${f['course']}', onPressed: () => send('/api/study/finals/${f['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
           ]),
         ],
       ]);
@@ -237,21 +237,21 @@ class _ExamFormState extends State<_ExamForm> {
               final now = DateTime.now();
               final d = await showDatePicker(context: context, firstDate: now, lastDate: now.add(const Duration(days: 730)));
               if (d != null && mounted) setState(() => date = d);
-            }, color: soft, tonal: true, icon: Icons.event),
+            }, tone: Tone.neutral, tonal: true, icon: Icons.event),
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Btn(clock, () async {
               final t = await showTimePicker(context: context, initialTime: time);
               if (t != null && mounted) setState(() => time = t);
-            }, color: soft, tonal: true, icon: Icons.schedule),
+            }, tone: Tone.neutral, tonal: true, icon: Icons.schedule),
           ),
         ]),
-        small('Difficulty: ${difficulty.round()}/5', color: soft),
+        small('Difficulty: ${difficulty.round()}/5', tone: Tone.neutral),
         Slider(value: difficulty, min: 1, max: 5, divisions: 4, onChanged: (v) => setState(() => difficulty = v)),
-        small('Confidence: ${confidence.round()}/5', color: soft),
+        small('Confidence: ${confidence.round()}/5', tone: Tone.neutral),
         Slider(value: confidence, min: 1, max: 5, divisions: 4, onChanged: (v) => setState(() => confidence = v)),
         Field(notes, 'Key topics to review'),
-        Btn('Save exam', course.text.trim().isEmpty || date == null ? null : () => Navigator.pop<Json>(context, {'course': course.text.trim(), 'exam_date': day, 'exam_time': clock, 'difficulty': difficulty.round(), 'confidence': confidence.round(), 'notes': notes.text}), color: cyan),
+        Btn('Save exam', course.text.trim().isEmpty || date == null ? null : () => Navigator.pop<Json>(context, {'course': course.text.trim(), 'exam_date': day, 'exam_time': clock, 'difficulty': difficulty.round(), 'confidence': confidence.round(), 'notes': notes.text})),
       ], 10));
 }

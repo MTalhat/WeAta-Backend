@@ -58,7 +58,7 @@ class _SnapFormState extends State<_SnapForm> {
             Pick(value: building, options: same(buildings), onChanged: (v) => setState(() => building = v)),
             Field(spot, 'Spot, e.g. 2F Atrium'),
             Field(note, 'Optional short note'),
-            if (error != null) Notice(error!, color: rose),
+            if (error != null) Notice(error!, tone: Tone.danger),
             Btn(busy ? 'Analyzing…' : 'Analyze & Route', photo == null ? null : send, busy: busy),
           ], 10));
   }

@@ -141,45 +141,45 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
 
   Widget _item(Json i) {
     final secret = truthy(i['is_sensitive']), found = i['entry_type'] == 'found';
-    return Panel(key: ValueKey(i['id']), border: secret ? amber.withValues(alpha: .4) : line, children: [
+    return Panel(key: ValueKey(i['id']), children: [
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Pill('${i['entry_type']}', color: found ? emerald : rose),
-        secret ? const Pill('Details hidden', color: amber, icon: Icons.lock_outline) : Pill('${i['category']}'),
+        Pill('${i['entry_type']}', tone: found ? Tone.success : Tone.danger),
+        secret ? const Pill('Details hidden', tone: Tone.warning, icon: Icons.lock_outline) : Pill('${i['category']}'),
         small(timeAgo(i['created_at'])),
       ]),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!secret && i['image_path'] != null) PhotoThumb(i['image_path'], size: 76),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
           strong('${i['public_title']}'),
-          small(secret ? 'Name, ID number and photo are hidden.' : '${i['public_description'] ?? ''}', color: soft),
+          small(secret ? 'Name, ID number and photo are hidden.' : '${i['public_description'] ?? ''}', tone: Tone.neutral),
           small('${i['location_text']} · ${i['reporter_alias']}'),
         ], 4))),
       ]),
       if (i['status'] == 'returned')
-        small('Returned', color: emerald, weight: FontWeight.w600)
+        small('Returned', tone: Tone.success, weight: FontWeight.w600)
       else if (secret)
-        Btn('Verify match', () => open('verify'), color: amber, tonal: true)
+        Btn('Verify match', () => open('verify'), tone: Tone.warning, tonal: true)
       else if (found)
         Btn('Claim', () => claim(i), tonal: true, icon: Icons.handshake_outlined)
       else
-        small('${i['status']}', color: rose),
+        small('${i['status']}', tone: Tone.danger),
     ]);
   }
 
   Widget _claims() => Panel(children: [
         strong('Active claims & handoffs'),
         for (final c in claims) ...[
-          const Divider(height: 1, color: line),
-          small('${c['claim_code']} · ${c['public_title']}', color: Colors.white, weight: FontWeight.w600),
+          const Divider(height: 1),
+          small('${c['claim_code']} · ${c['public_title']}', tone: Tone.neutral, weight: FontWeight.w600),
           small('${c['claimant_alias']} (${c['handoff_note']})'),
-          c['status'] == 'completed' ? small('Completed', color: emerald) : Btn(truthy(c['is_sensitive']) ? 'Verify & return' : 'Mark returned', () => complete(c), tonal: true),
+          c['status'] == 'completed' ? small('Completed', tone: Tone.success) : Btn(truthy(c['is_sensitive']) ? 'Verify & return' : 'Mark returned', () => complete(c), tonal: true),
         ],
       ]);
 
   Widget get _place => Pick(value: building, options: same(buildings), onChanged: (v) => setState(() => building = v));
 
   Widget _found() => Panel(children: [
-        PhotoBox(photo: photo, color: amber, label: 'Photo of the found item or ID card', onChanged: (p) => setState(() => photo = p)),
+        PhotoBox(photo: photo, label: 'Photo of the found item or ID card', onChanged: (p) => setState(() => photo = p)),
         _place,
         Field(spot, 'Exact spot'),
         Field(alias, 'Your name or alias'),
@@ -205,14 +205,14 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         Field(title, 'Item title, e.g. Black mouse', onChanged: (_) => setState(() {})),
         Field(text, 'Identifying details (optional)', lines: 2),
         if (_private.contains(category)) ...[
-          small('Kept private, used only for matching:', color: amber),
+          small('Kept private, used only for matching:', tone: Tone.warning),
           Field(owner, 'Full name on the ID'),
           Field(last4, 'Last 4 digits', max: 4),
         ],
         _place,
         Field(spot, 'Last seen spot'),
         Field(alias, 'Your alias or contact note'),
-        Btn('Submit lost report', title.text.trim().isEmpty ? null : sendLost, color: rose, busy: busy),
+        Btn('Submit lost report', title.text.trim().isEmpty ? null : sendLost, busy: busy),
         if (message != null) Notice(message!),
       ]);
 
@@ -222,8 +222,8 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         Field(owner, 'Name printed on the ID'),
         Field(last4, 'Last 4 digits', max: 4),
         Field(alias, 'Your pickup alias'),
-        Btn('Check private records', verify, color: amber, busy: busy, icon: Icons.search),
-        if (matches != null && matches!.isEmpty) const Notice('No matching ID found yet.', color: soft),
+        Btn('Check private records', verify, busy: busy, icon: Icons.search),
+        if (matches != null && matches!.isEmpty) const Notice('No matching ID found yet.', tone: Tone.neutral),
         for (final m in matches ?? const <Json>[]) Notice('Match confirmed (${m['confidence']}%). Claim code ${m['claim_code']}. Found at ${m['location_text']} by ${m['finder_alias']}.'),
       ]);
 }

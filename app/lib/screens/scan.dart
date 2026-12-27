@@ -37,7 +37,7 @@ class _ScanPageState extends State<_ScanPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(backgroundColor: bg, title: Text(widget.expected == null ? 'Scan desk QR' : 'Scan ${widget.expected}', style: const TextStyle(fontSize: 17))),
+        appBar: AppBar(title: Text(widget.expected == null ? 'Scan desk QR' : 'Scan ${widget.expected}', style: const TextStyle(fontSize: 17))),
         body: Column(children: [
           Expanded(
             child: MobileScanner(
@@ -45,14 +45,14 @@ class _ScanPageState extends State<_ScanPage> {
               errorBuilder: (_, e) => Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Notice(e.errorCode == MobileScannerErrorCode.permissionDenied ? 'Camera access is off. Allow it for WeATA in the phone settings.' : 'The camera could not be opened.', color: rose),
+                  child: Notice(e.errorCode == MobileScannerErrorCode.permissionDenied ? 'Camera access is off. Allow it for WeATA in the phone settings.' : 'The camera could not be opened.', tone: Tone.danger),
                 ),
               ),
             ),
           ),
           SafeArea(
             top: false,
-            child: Padding(padding: const EdgeInsets.all(16), child: problem == null ? small('Point the camera at the QR sticker on the desk.') : Notice(problem!, color: amber)),
+            child: Padding(padding: const EdgeInsets.all(16), child: problem == null ? small('Point the camera at the QR sticker on the desk.') : Notice(problem!, tone: Tone.warning)),
           ),
         ]),
       );

@@ -59,22 +59,22 @@ class _RagScreenState extends State<RagScreen> {
         Expanded(
           child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 20, 16, 12), children: spaced([
             strong('Ask Campus', size: 21),
-            for (final s in _starters) Align(alignment: Alignment.centerLeft, child: ActionChip(label: Text(s, softWrap: true, maxLines: 3), labelStyle: const TextStyle(fontSize: 12.5, color: soft), backgroundColor: fieldColor, side: const BorderSide(color: line), onPressed: busy ? null : () => ask(s))),
+            for (final s in _starters) Align(alignment: Alignment.centerLeft, child: ActionChip(label: Text(s, softWrap: true, maxLines: 3), labelStyle: TextStyle(fontSize: 12.5, color: context.colors.text), onPressed: busy ? null : () => ask(s))),
             for (final m in messages)
               Align(
                 alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
                   constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .84),
                   padding: const EdgeInsets.all(13),
-                  decoration: BoxDecoration(color: m.mine ? violet.withValues(alpha: .25) : cardColor, borderRadius: BorderRadius.circular(16), border: Border.all(color: m.mine ? violet.withValues(alpha: .4) : line)),
+                  decoration: BoxDecoration(color: m.mine ? context.colors.primaryFill : context.colors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: m.mine ? context.colors.primaryFill : context.colors.line)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
-                    SelectableText(m.text, style: const TextStyle(fontSize: 14.5, height: 1.45)),
+                    SelectableText(m.text, style: TextStyle(fontSize: 14.5, height: 1.45, color: m.mine ? context.colors.onPrimary : context.colors.text)),
                     if (m.took != null) small('Local model · ${m.took}'),
                     if (m.sources.isNotEmpty) Wrap(spacing: 5, runSpacing: 5, children: [for (final s in m.sources) Pill(s)]),
                   ], 6)),
                 ),
               ),
-            if (busy) small('Looking at live campus data…', color: violet),
+            if (busy) small('Looking at live campus data…', tone: Tone.primary),
           ], 10)),
         ),
         Padding(
@@ -82,7 +82,7 @@ class _RagScreenState extends State<RagScreen> {
           child: Row(children: [
             Expanded(child: Field(input, 'Ask about seats, food, lost items…', onSubmitted: ask)),
             const SizedBox(width: 8),
-            Btn('Ask', () => ask(input.text), color: violet, busy: busy),
+            Btn('Ask', () => ask(input.text), busy: busy),
           ]),
         ),
       ]);

@@ -153,7 +153,6 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
   Future<bool?> _confirm() => showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          backgroundColor: cardColor,
           title: Text('Is ${widget.tableId} really empty?'),
           content: const Text('Taking it ends the current session of the other student.'),
           actions: [
@@ -188,10 +187,10 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
   }
 
   List<Widget> _setup(bool lib) => [
-        Tabs(value: duration, options: const {15: '15 min', 25: '25 min', 50: '50 min'}, color: emerald, onChanged: (v) => setState(() => duration = v)),
+        Tabs(value: duration, options: const {15: '15 min', 25: '25 min', 50: '50 min'}, onChanged: (v) => setState(() => duration = v)),
         Pick(value: course, options: courses, label: 'Studying', onChanged: (v) => setState(() => course = v)),
         if (lib)
-          const Notice('Library desk: pings are off so you can focus.', color: indigo)
+          const Notice('Library desk: pings are off so you can focus.', tone: Tone.primary)
         else ...[
           SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Open to collaborate', style: TextStyle(fontSize: 14.5)), value: collab, onChanged: (v) => setState(() => collab = v)),
           if (collab) Field(collabNote, 'e.g. Solving graph problems, open to chat'),
@@ -201,7 +200,7 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
   Widget _clock() {
     String two(int n) => '$n'.padLeft(2, '0');
     final left = secondsLeft;
-    return Center(child: Text('${two(left ~/ 60)}:${two(left % 60)}', style: const TextStyle(fontSize: 58, fontWeight: FontWeight.w700, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()])));
+    return Center(child: Text('${two(left ~/ 60)}:${two(left % 60)}', style: TextStyle(fontSize: 58, fontWeight: FontWeight.w700, color: context.colors.text, fontFeatures: const [FontFeature.tabularFigures()])));
   }
 
   /// Someone else sits here.
@@ -210,17 +209,17 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
     return [
       Panel(children: [
         _clock(),
-        Center(child: small(s['status'] == 'break' ? 'On break, seat held' : 'Occupied · ${s['course_tag'] ?? 'Study'}', color: amber, weight: FontWeight.w600)),
+        Center(child: small(s['status'] == 'break' ? 'On break, seat held' : 'Occupied · ${s['course_tag'] ?? 'Study'}', tone: Tone.warning, weight: FontWeight.w600)),
         Btn(waiting ? 'Stop waiting' : 'Tell me when it is free', () => act(() async {
               await setWatch(table!);
               await load();
-            }), color: amber, tonal: true, icon: waiting ? Icons.notifications_off_outlined : Icons.notifications_none),
+            }), tone: Tone.warning, tonal: true, icon: waiting ? Icons.notifications_off_outlined : Icons.notifications_none),
       ]),
       Panel(children: [
         strong('Nobody at this desk?'),
         small('If the student left without checking out, scan the sticker and take the desk.'),
         ..._setup(lib),
-        Btn(code == null ? 'Scan QR & reclaim' : 'Reclaim desk', () => take(reclaim: true), color: rose, tonal: true, busy: busy, icon: Icons.qr_code_scanner),
+        Btn(code == null ? 'Scan QR & reclaim' : 'Reclaim desk', () => take(reclaim: true), tone: Tone.danger, tonal: true, busy: busy, icon: Icons.qr_code_scanner),
       ]),
     ];
   }
@@ -229,15 +228,15 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
     final left = secondsLeft, total = ((s['duration_min'] as num?) ?? 25) * 60, focus = s['status'] == 'focus';
     return Panel(gap: 14, children: [
       _clock(),
-      Center(child: small(focus ? 'Focusing · ${s['course_tag'] ?? 'Study'}' : 'Break, seat held', color: emerald, weight: FontWeight.w600)),
-      ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: ((total - left) / total).clamp(0, 1).toDouble(), minHeight: 8, color: emerald, backgroundColor: line)),
+      Center(child: small(focus ? 'Focusing · ${s['course_tag'] ?? 'Study'}' : 'Break, seat held', tone: Tone.success, weight: FontWeight.w600)),
+      ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: ((total - left) / total).clamp(0, 1).toDouble(), minHeight: 8)),
       Center(child: small('App switches: ${s['distraction_count'] ?? 0} · Away: ${s['away_seconds'] ?? 0}s')),
       Row(children: [
-        Expanded(child: focus ? Btn('Break', () => action('break'), color: sky, tonal: true) : Btn('Resume', () => action('resume'), tonal: true)),
+        Expanded(child: focus ? Btn('Break', () => action('break'), tone: Tone.info, tonal: true) : Btn('Resume', () => action('resume'), tonal: true)),
         const SizedBox(width: 8),
-        Expanded(child: Btn('+25m', () => action('extend'), color: soft, tonal: true)),
+        Expanded(child: Btn('+25m', () => action('extend'), tone: Tone.neutral, tonal: true)),
         const SizedBox(width: 8),
-        Expanded(child: Btn('Finish', () => action('leave'), color: rose, tonal: true)),
+        Expanded(child: Btn('Finish', () => action('leave'), tone: Tone.danger, tonal: true)),
       ]),
       if (!lib)
         SwitchListTile(
@@ -251,12 +250,12 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
         ),
       if (!lib)
         for (final p in pings) ...[
-          small('${p['from_table_id']}: ${p['message']}', color: soft),
+          small('${p['from_table_id']}: ${p['message']}', tone: Tone.neutral),
           if (p['status'] == 'pending')
             Row(children: [
               Btn('Accept', () => post('/api/collab/pings/${p['id']}/respond', {'status': 'accepted'})),
               const SizedBox(width: 8),
-              Btn('Skip', () => post('/api/collab/pings/${p['id']}/respond', {'status': 'declined'}), color: soft, tonal: true),
+              Btn('Skip', () => post('/api/collab/pings/${p['id']}/respond', {'status': 'declined'}), tone: Tone.neutral, tonal: true),
             ])
           else
             small('${p['status']}'),

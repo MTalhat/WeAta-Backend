@@ -3,13 +3,23 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:weata/api.dart';
 import 'package:weata/main.dart';
+import 'package:weata/screens/campus_map.dart';
 import 'package:weata/screens/scan.dart';
+import 'package:weata/ui.dart';
+
+final _pixel = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+
+class _NoTiles extends TileProvider {
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) => MemoryImage(_pixel);
+}
 
 /// Answers with recorded server replies, plus a tiny in-memory "my reports".
 void main() {
@@ -29,13 +39,15 @@ void main() {
     seat = null;
     seatOwner = null;
     alerts = [];
+    mapTiles = _NoTiles.new;
+    pickPhoto = (_) async => _pixel;
     httpClient = MockClient((r) async {
       seen.add(r);
       http.Response ok(Object body) => http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
       final path = r.url.path.replaceFirst('/api/', '');
       if (path == 'complaints/snap') {
         mine = [
-          {'id': 7, 'title': 'Işık yanmıyor', 'summary': 's', 'category': 'facility', 'severity': 3, 'priority': 7, 'priority_level': 'high', 'note': 'karanlık', 'image_path': null, 'building': 'CS Building', 'location_text': '3. kat', 'status': 'resolved', 'created_at': '2026-12-27T10:00:00+00:00'}
+          {'id': 7, 'title': 'Işık yanmıyor', 'summary': 's', 'category': 'facility', 'severity': 3, 'priority': 7, 'priority_level': 'high', 'note': 'karanlık', 'image_path': null, 'building': 'CS Building', 'location_text': '39.9, 41.2', 'lat': 39.9005, 'lng': 41.2455, 'status': 'resolved', 'created_at': '2026-12-27T10:00:00+00:00'}
         ];
         return ok({'latency_ms': 5, 'report': mine.first});
       }
@@ -101,10 +113,12 @@ void main() {
     }
   }
 
-  for (final scale in [1.0, 1.4]) {
-    testWidgets('every tab renders without overflow at text scale $scale', (t) async {
+  for (final (scale, mode) in [(1.0, Brightness.light), (1.4, Brightness.dark)]) {
+    testWidgets('every tab renders without overflow at text scale $scale in ${mode.name} mode', (t) async {
+      t.platformDispatcher.platformBrightnessTestValue = mode;
       await start(t, textScale: scale);
       expect(find.text('Library & Seats'), findsOneWidget);
+      expect(Theme.of(t.element(find.byType(Scaffold))).brightness, mode);
       await scrollThrough(t);
       for (final (icon, text) in [
         (Icons.menu_book_outlined, 'Library & Campus Seats'),
@@ -127,20 +141,54 @@ void main() {
     await start(t, height: 1600);
     await tab(t, Icons.report_problem_outlined);
     expect(find.text('You have not sent a report yet.'), findsOneWidget);
-    await t.enterText(find.byType(TextField).last, 'Işık yanmıyor');
-    await t.pump();
-    await t.ensureVisible(find.text('Send Report'));
-    await t.tap(find.text('Send Report'));
-    for (var i = 0; i < 4; i++) {
-      await t.pump(const Duration(milliseconds: 60));
+    Future<void> settle() async {
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
     }
-    expect(find.text('Report sent: Işık yanmıyor (priority 7/10)'), findsOneWidget);
-    final ids = seen.where((r) => r.url.path.contains('/complaints')).map((r) => r.headers['X-User-Id'] ?? r.headers['x-user-id']).toSet();
+
+    Future<void> trySend() async {
+      await t.tap(find.text('Send Report'), warnIfMissed: false);
+      await settle();
+    }
+
+    bool sent() => seen.any((r) => r.url.path.endsWith('/snap'));
+
+    // Nothing is sent without both a photo and a point.
+    await t.enterText(find.byType(TextField).last, 'karanlık');
+    await trySend();
+    expect(sent(), isFalse);
+    await t.tap(find.text('Add a photo (required)'));
+    await settle();
+    await trySend();
+    expect(sent(), isFalse);
+
+    await t.tap(find.text('Choose location on map'));
+    await settle();
+    await t.tap(find.text('Use this location'), warnIfMissed: false); // disabled until a point is chosen
+    await settle();
+    expect(find.text('Where is the problem?'), findsOneWidget);
+    await t.tapAt(t.getCenter(find.byType(FlutterMap)));
+    await settle();
+    expect(find.byIcon(Icons.location_on), findsOneWidget);
+    await t.tap(find.text('Use this location'));
+    await settle();
+    expect(find.text('Where is the problem?'), findsNothing);
+    expect(find.textContaining('Near '), findsOneWidget);
+    await trySend();
+    final fields = latin1.decode((seen.singleWhere((r) => r.url.path.endsWith('/snap')) as http.Request).bodyBytes);
+    expect(fields, contains('name="lat"\r\n\r\n39.9'));
+    expect(fields, contains('name="lng"\r\n\r\n41.24'));
+    expect(fields, contains('filename="photo.jpg"'));
+    expect(find.text('Report sent. Priority 7/10'), findsOneWidget);
+    expect(find.text('Işık yanmıyor'), findsNothing); // the title is not shown
+    expect(find.text('Choose location on map'), findsOneWidget); // the form is empty again
+    final ids = seen.where((r) => r.url.path.contains('/complaints') && !r.url.path.endsWith('/places')).map((r) => r.headers['X-User-Id'] ?? r.headers['x-user-id']).toSet();
     expect(find.text('Priority 7/10 · High'), findsOneWidget);
     expect(ids.length, 1);
     expect(ids.single, hasLength(32));
 
-    await t.tap(find.text('Işık yanmıyor'));
+    await t.tap(find.text('karanlık'));
     await t.pump(const Duration(milliseconds: 100));
     expect(find.text('Tamir edildi'), findsOneWidget);
     await t.tap(find.text('Still a problem'));
@@ -161,6 +209,12 @@ void main() {
     }
     final critical = t.getTopLeft(find.text('Critical (9–10) · 1')).dy, medium = t.getTopLeft(find.text('Medium (4–5) · 2')).dy;
     expect(critical, lessThan(medium));
+    await t.tap(find.text('Show on map')); // only the issue that has a point
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byIcon(Icons.location_on), findsOneWidget);
+    expect(find.text('Use this location'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

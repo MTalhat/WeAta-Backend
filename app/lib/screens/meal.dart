@@ -54,27 +54,27 @@ class _MealScreenState extends LoaderState<MealScreen> {
             small('Recent anonymous pulses', weight: FontWeight.w600),
             for (final h in history)
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${h['venue']}', color: Colors.white, weight: FontWeight.w600), small('${h['note'] ?? ''}')])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${h['venue']}', tone: Tone.neutral, weight: FontWeight.w600), small('${h['note'] ?? ''}')])),
                 const SizedBox(width: 10),
-                small('~${h['est_wait_min']}m · ${h['est_people']} ppl', color: soft),
+                small('~${h['est_wait_min']}m · ${h['est_people']} ppl', tone: Tone.neutral),
               ]),
           ]),
       ]);
 
   Widget _place(Json v) {
-    final (color, fill) = switch (v['crowd_level']) { 'low' => (emerald, .3), 'medium' => (amber, .62), _ => (rose, .92) };
+    final (tone, fill) = switch (v['crowd_level']) { 'low' => (Tone.success, .3), 'medium' => (Tone.warning, .62), _ => (Tone.danger, .92) };
     return Panel(children: [
       Row(children: [
-        const Icon(Icons.restaurant_outlined, size: 18, color: amber),
+        Icon(Icons.restaurant_outlined, size: 18, color: context.colors.primary),
         const SizedBox(width: 8),
         Expanded(child: strong('${v['venue']}')),
-        Pill('${v['crowd_level']}', color: color),
+        Pill('${v['crowd_level']}', tone: tone),
       ]),
       Wrap(spacing: 10, crossAxisAlignment: WrapCrossAlignment.end, children: [
-        Text('~${v['est_wait_min']}m', style: const TextStyle(fontSize: 30, height: 1.1, fontWeight: FontWeight.w700, color: Colors.white)),
+        Text('~${v['est_wait_min']}m', style: TextStyle(fontSize: 30, height: 1.1, fontWeight: FontWeight.w700, color: context.colors.text)),
         small('~${v['est_people']} in line · ${timeAgo(v['created_at'])}'),
       ]),
-      ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: fill, minHeight: 8, color: color, backgroundColor: line)),
+      ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: fill, minHeight: 8, color: context.colors.tone(tone).base)),
       if (v['note'] != null) small('${v['note']}'),
     ]);
   }

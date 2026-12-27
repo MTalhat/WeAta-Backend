@@ -94,20 +94,20 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
       action: Btn('Scan desk QR', scan, icon: Icons.qr_code_scanner),
       children: [
         for (final a in opened)
-          Panel(border: emerald.withValues(alpha: .5), children: [
+          Panel(tone: Tone.success, children: [
             strong('${a['table_id']} is free now'),
             small('${a['label']} · ${a['building']}'),
             Row(children: [
               Expanded(child: Btn('Scan to take it', () => scan('${a['table_id']}'))),
               const SizedBox(width: 8),
-              Btn('Close', () => setState(() => opened.remove(a)), color: soft, tonal: true),
+              Btn('Close', () => setState(() => opened.remove(a)), tone: Tone.neutral, tonal: true),
             ]),
           ]),
         Tabs(value: filter, options: {'all': 'All (${tables.length})', 'library': 'Library (${free('library')} free)', 'campus': 'Campus (${free('campus')} free)'}, onChanged: (v) => setState(() => filter = v)),
         Row(children: [
           Expanded(child: Pick(value: floor ?? _everyFloor, options: {_everyFloor: 'All floors', for (final f in floors) f: 'Floor $f'}, onChanged: (v) => setState(() => floor = v == _everyFloor ? null : v))),
           const SizedBox(width: 10),
-          Expanded(child: FilterChip(label: const Text('Power outlet', overflow: TextOverflow.ellipsis), selected: outletOnly, onSelected: (v) => setState(() => outletOnly = v), backgroundColor: fieldColor, selectedColor: amber.withValues(alpha: .25), side: const BorderSide(color: line))),
+          Expanded(child: FilterChip(label: Text('Power outlet', overflow: TextOverflow.ellipsis, style: TextStyle(color: outletOnly ? context.colors.onPrimary : context.colors.muted)), selected: outletOnly, onSelected: (v) => setState(() => outletOnly = v))),
         ]),
         if (tables.isNotEmpty && list.isEmpty) Center(child: small('No desk matches these filters.')),
         ...list.map(_desk),
@@ -118,26 +118,26 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
   Widget _desk(Json t) {
     final id = '${t['id']}', lib = t['zone'] == 'library', s = t['session'] as Json?, own = mine.contains(id);
     final collab = s != null && truthy(s['collab_enabled']), onBreak = s?['status'] == 'break';
-    return Panel(key: ValueKey(id), border: (s == null || own ? emerald : collab ? cyan : amber).withValues(alpha: .35), children: [
+    return Panel(key: ValueKey(id), children: [
       Row(children: [
-        Expanded(child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [small(id, color: soft, weight: FontWeight.w700), Pill(lib ? 'Focus only' : 'Collab allowed', color: lib ? indigo : cyan), if (own) const Pill('Your desk', color: emerald)])),
-        if (truthy(t['has_outlet'])) const Tooltip(message: 'Power outlet', child: Icon(Icons.power_outlined, size: 20, color: amber)),
+        Expanded(child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [small(id, tone: Tone.neutral, weight: FontWeight.w700), Pill(lib ? 'Focus only' : 'Collab allowed', tone: lib ? Tone.primary : Tone.info), if (own) const Pill('Your desk', tone: Tone.success)])),
+        if (truthy(t['has_outlet'])) Tooltip(message: 'Power outlet', child: Icon(Icons.power_outlined, size: 20, color: context.colors.muted)),
       ]),
       strong('${t['label']}'),
       small('${t['building']} · Floor ${t['floor']} · ${t['capacity']} ${t['capacity'] == 1 ? 'seat' : 'seats'}'),
       Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         s == null
-            ? const Pill('Available now', color: emerald)
-            : Pill(onBreak ? 'On break · ${s['break_minutes_left']}m' : 'Occupied · free in ${s['minutes_left']}m', color: onBreak ? sky : amber, icon: Icons.schedule),
+            ? const Pill('Available now', tone: Tone.success)
+            : Pill(onBreak ? 'On break · ${s['break_minutes_left']}m' : 'Occupied · free in ${s['minutes_left']}m', tone: onBreak ? Tone.info : Tone.warning, icon: Icons.schedule),
         if ((t['watcher_count'] ?? 0) > 0) small('${t['watcher_count']} waiting'),
       ]),
-      if (s?['course_tag'] != null) small([s!['course_tag'], ?s['owner_alias']].join(' · '), color: soft),
-      if (collab) Notice('${s['collab_note'] ?? ''}'.isEmpty ? 'Open to collaborate!' : '${s['collab_note']}', color: cyan),
+      if (s?['course_tag'] != null) small([s!['course_tag'], ?s['owner_alias']].join(' · '), tone: Tone.neutral),
+      if (collab) Notice('${s['collab_note'] ?? ''}'.isEmpty ? 'Open to collaborate!' : '${s['collab_note']}', tone: Tone.info),
       if (s == null)
         Btn('Scan QR to take it', () => scan(id), tonal: true, icon: Icons.qr_code_scanner)
       else
         Row(children: [
-          Expanded(child: Btn(own ? 'My timer' : 'Open desk', () => widget.onOpenDesk(id, null), color: own ? emerald : soft, tonal: true)),
+          Expanded(child: Btn(own ? 'My timer' : 'Open desk', () => widget.onOpenDesk(id, null), tone: own ? Tone.primary : Tone.neutral, tonal: true)),
           if (!own) ...[const SizedBox(width: 8), _watchButton(t)],
           if (collab && !own) ...[const SizedBox(width: 8), IconButton.filledTonal(tooltip: 'Ping $id', onPressed: () => ping(t), icon: const Icon(Icons.send_outlined, size: 19))],
         ]),
@@ -150,7 +150,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
       tooltip: on ? 'Stop waiting for ${t['id']}' : 'Tell me when ${t['id']} is free',
       isSelected: on,
       onPressed: () => watch(t),
-      icon: Icon(on ? Icons.notifications_active : Icons.notifications_none, size: 19, color: on ? amber : null),
+      icon: Icon(on ? Icons.notifications_active : Icons.notifications_none, size: 19, color: on ? context.colors.tone(Tone.warning).base : null),
     );
   }
 
@@ -203,7 +203,7 @@ class _PingFormState extends State<_PingForm> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: spaced([
         if (widget.from.length > 1) Pick(value: selected, options: {for (final id in widget.from) id: 'From $id'}, onChanged: (v) => setState(() => selected = v)),
         Field(message, 'Message', lines: 2, max: 160),
-        if (error != null) Notice(error!, color: rose),
-        Btn('Send ping', send, color: cyan, busy: busy, icon: Icons.send_outlined),
+        if (error != null) Notice(error!, tone: Tone.danger),
+        Btn('Send ping', send, busy: busy, icon: Icons.send_outlined),
       ], 10));
 }
