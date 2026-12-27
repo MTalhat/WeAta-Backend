@@ -22,6 +22,7 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 POINTS = {"AA": 4.0, "BA": 3.5, "BB": 3.0, "CB": 2.5, "CC": 2.0, "DC": 1.5, "DD": 1.0, "FF": 0.0}
 # Sample grading rule: 40% midterm, 60% final, 50 to pass and at least 45 in the final.
 MIDTERM, FINAL, PASS_MARK, MIN_FINAL = 40, 60, 50, 45
+LETTERS = (("AA", 88), ("BA", 81), ("BB", 74), ("CB", 67), ("CC", 60), ("DC", 53), ("DD", PASS_MARK))
 
 _TIMETABLE = {
     "MATH101": (0, 9), "PHYS101": (1, 9), "CS101": (2, 9), "MATH102": (0, 9), "PHYS102": (1, 9), "CS102": (2, 9),
@@ -29,19 +30,32 @@ _TIMETABLE = {
     "CS301": (0, 9), "CS303": (1, 9), "CS305": (3, 9), "CS302": (0, 13), "CS304": (2, 13), "CS306": (4, 9),
     "CS401": (0, 13), "CS403": (2, 13), "CS491": (4, 13), "CS402": (1, 13), "CS492": (4, 13),
 }
-_RESULTS = {"MATH101": "BB", "PHYS101": "CC", "CS101": "AA", "MATH102": "CB", "PHYS102": "FF", "CS102": "BA"}
+# Letter, midterm and final of each finished course. The letters follow LETTERS below.
+_RESULTS = {
+    "MATH101": ("BB", 72, 76), "PHYS101": ("CC", 55, 66), "CS101": ("AA", 90, 92),
+    "CHEM101": ("BB", 78, 73), "ENG101": ("BB", 80, 72), "TUR101": ("CC", 60, 65),
+    "MATH102": ("CB", 61, 72), "PHYS102": ("FF", 38, 41), "CS102": ("BA", 84, 81),
+    "ENG102": ("CB", 74, 66), "TUR102": ("CC", 65, 62), "HIST101": ("CC", 70, 57),
+}
 _CURRENT = {"CS201": (62, 6, 12), "MATH201": (78, 3, 12), "EE201": (48, 11, 12), "STAT201": (41, 9, 12)}
 
 # This synthetic student has CS courses, independent of the department catalogue
 # used by the team’s finals importer. Never replace the shared curriculum.
+# This list seeds agent_courses. Read courses from the database.
 _CATALOG = [
     # Year 1
     ("MATH101", "Calc I", 1, 1, "Fall", 4),
     ("PHYS101", "Physics I", 1, 1, "Fall", 4),
     ("CS101", "Intro to Programming", 1, 1, "Fall", 4),
+    ("CHEM101", "General Chemistry", 1, 1, "Fall", 3),
+    ("ENG101", "English I", 1, 1, "Fall", 2),
+    ("TUR101", "Turkish Language I", 1, 1, "Fall", 2),
     ("MATH102", "Calc II", 1, 2, "Spring", 4),
     ("PHYS102", "Physics II", 1, 2, "Spring", 4),
     ("CS102", "OOP & Design", 1, 2, "Spring", 3),
+    ("ENG102", "English II", 1, 2, "Spring", 2),
+    ("TUR102", "Turkish Language II", 1, 2, "Spring", 2),
+    ("HIST101", "History of the Turkish Republic", 1, 2, "Spring", 2),
     # Year 2 (Default Active: Year 2, Semester 3 Fall)
     ("CS201", "Data Structures", 2, 3, "Fall", 4),
     ("MATH201", "Linear Algebra", 2, 3, "Fall", 3),
@@ -68,8 +82,7 @@ _CATALOG = [
 
 def fetch_curriculum(conn):
     profile = dict(conn.execute("SELECT * FROM student_profile WHERE id=1").fetchone())
-    courses = [dict(code=code, name=name, year=year, semester=semester, term=term, credits=credits)
-               for code, name, year, semester, term, credits in _CATALOG]
+    courses = dict_rows(conn.execute("SELECT * FROM agent_courses ORDER BY rowid").fetchall())
     return {"profile": profile, "courses": courses,
             "current_courses": [c for c in courses if c["semester"] == profile["current_semester"]]}
 
@@ -79,11 +92,14 @@ def _seed_demo_exams(conn):
     if conn.execute("SELECT 1 FROM finals LIMIT 1").fetchone():
         return
     today = utc_now().date()
+    # One final for every course of this semester. Calc II is already passed with CB; the student
+    # sits its exam again to raise the grade, so it has no classes or attendance this semester.
     finals_seed = [
         ("Calc II", (today + timedelta(days=2)).isoformat(), "09:30", 5, 2, "Hall A-101", "Series convergence, polar integrals, Taylor polynomials"),
+        ("Probability & Stats", (today + timedelta(days=3)).isoformat(), "10:00", 4, 2, "Eng-B104", "Conditional probability, random variables, normal distribution"),
         ("Data Structures", (today + timedelta(days=4)).isoformat(), "13:00", 4, 3, "CS-204", "Graphs, Dijkstra, dynamic programming, AVL trees"),
         ("Linear Algebra", (today + timedelta(days=6)).isoformat(), "10:00", 3, 4, "Eng-B202", "Eigenvalues, SVD, orthogonality proofs"),
-        ("Physics II", (today + timedelta(days=8)).isoformat(), "14:30", 4, 2, "Sci-110", "Maxwell equations, induction, optics"),
+        ("Digital Logic", (today + timedelta(days=8)).isoformat(), "14:30", 4, 2, "Eng-A110", "Karnaugh maps, flip-flops, finite state machines"),
     ]
     conn.executemany(
         "INSERT INTO finals (course, exam_date, exam_time, difficulty, confidence, location, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -99,7 +115,7 @@ def _seed_demo_exams(conn):
         ("Calc II", "LIB-03", "library", 50, 2, 48, 86, "pomodoro", iso_offset(days=-5, hours=-3)),
         ("Linear Algebra", "CMP-01", "campus", 60, 1, 22, 92, "pomodoro", iso_offset(days=-4, hours=-1)),
         ("Data Structures", "LIB-02", "library", 90, 0, 0, 100, "pomodoro", iso_offset(days=-3, hours=-4)),
-        ("Physics II", "CMP-03", "campus", 35, 3, 95, 72, "pomodoro", iso_offset(days=-2, hours=-2)),
+        ("Digital Logic", "CMP-03", "campus", 35, 3, 95, 72, "pomodoro", iso_offset(days=-2, hours=-2)),
         ("Calc II", "LIB-03", "library", 50, 1, 19, 93, "pomodoro", iso_offset(days=-1, hours=-3)),
         ("Data Structures", "LIB-02", "library", 25, 0, 0, 100, "pomodoro", iso_offset(hours=-3)),
     ]
@@ -115,7 +131,8 @@ def _seed_demo_exams(conn):
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_timetable (code TEXT PRIMARY KEY, day TEXT NOT NULL, starts TEXT NOT NULL, ends TEXT NOT NULL, room TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_results (code TEXT PRIMARY KEY, grade TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_courses (code TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER NOT NULL, semester INTEGER NOT NULL, term TEXT NOT NULL, credits INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_results (code TEXT PRIMARY KEY, grade TEXT NOT NULL, midterm INTEGER, final INTEGER);
 CREATE TABLE IF NOT EXISTS agent_progress (code TEXT PRIMARY KEY, midterm INTEGER NOT NULL, absent_hours INTEGER NOT NULL, absence_limit INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_registration (
     code TEXT NOT NULL, semester INTEGER NOT NULL, registered_at TEXT NOT NULL,
@@ -166,11 +183,19 @@ def connect() -> sqlite3.Connection:
     conn.executescript(SCHEMA + club_records.SCHEMA)
     conn.execute("BEGIN IMMEDIATE")
     split_by_student(conn)
+    if "midterm" not in [r["name"] for r in conn.execute("PRAGMA table_info(agent_results)")]:
+        conn.execute("ALTER TABLE agent_results ADD COLUMN midterm INTEGER")
+        conn.execute("ALTER TABLE agent_results ADD COLUMN final INTEGER")
     if not conn.execute("SELECT 1 FROM agent_timetable LIMIT 1").fetchone():
         _seed_demo_exams(conn)
         conn.executemany("INSERT OR IGNORE INTO agent_timetable VALUES (?,?,?,?,?)", [(c, DAYS[d], f"{h:02d}:00", f"{h + 3:02d}:00", f"Room {101 + i}") for i, (c, (d, h)) in enumerate(_TIMETABLE.items())])
-        conn.executemany("INSERT OR IGNORE INTO agent_results VALUES (?,?)", _RESULTS.items())
         conn.executemany("INSERT OR IGNORE INTO agent_progress VALUES (?,?,?,?)", [(c, *v) for c, v in _CURRENT.items()])
+    if not conn.execute("SELECT 1 FROM agent_courses LIMIT 1").fetchone():
+        conn.executemany("INSERT INTO agent_courses VALUES (?,?,?,?,?,?)", _CATALOG)
+        # An older database has some of these letters already. Marks only join the letter they explain.
+        conn.executemany("""INSERT INTO agent_results (code, grade, midterm, final) VALUES (?,?,?,?)
+                            ON CONFLICT(code) DO UPDATE SET midterm=excluded.midterm, final=excluded.final
+                            WHERE grade=excluded.grade""", [(c, *v) for c, v in _RESULTS.items()])
     conn.commit()
     return conn
 
@@ -184,7 +209,8 @@ ALIASES = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats
            "veri yapilari": "Data Structures", "veri yapilari ve algoritmalar": "Data Structures",
            "olasilik ve istatistik": "Probability & Stats", "lineer cebir": "Linear Algebra",
            "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
-           "fizik": "Physics", "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
+           "fizik": "Physics", "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I",
+           "matematik ii": "Calc II", "matematik 2": "Calc II", "matematik i": "Calc I", "matematik 1": "Calc I"}
 
 
 # The department's codes for courses the sample student also has.
@@ -237,17 +263,17 @@ def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
 
 
 def results(conn) -> list[dict[str, Any]]:
-    grades = {r["code"]: r["grade"] for r in conn.execute("SELECT * FROM agent_results")}
-    seen: dict[str, dict[str, Any]] = {}
-    for c in fetch_curriculum(conn)["courses"]:
-        if c["code"] in grades:
-            seen.setdefault(c["code"], {**c, "grade": grades[c["code"]]})
-    return list(seen.values())
+    marks = {r["code"]: r for r in dict_rows(conn.execute("SELECT * FROM agent_results").fetchall())}
+    return [{**c, **marks[c["code"]]} for c in fetch_curriculum(conn)["courses"] if c["code"] in marks]
 
 
 def gpa(rows: list[dict[str, Any]]) -> float | None:
     credits = sum(r["credits"] for r in rows)
     return round(sum(POINTS[r["grade"]] * r["credits"] for r in rows) / credits + 1e-9, 2) if credits else None
+
+
+def average(midterm: int, final: int) -> float:
+    return (midterm * MIDTERM + final * FINAL) / 100
 
 
 def current_courses(conn) -> list[dict[str, Any]]:
@@ -261,13 +287,13 @@ _TEXT = {
     "en": {
         "student_certificate": "Student Certificate", "transcript": "Transcript", "course_result": "Course Result",
         "body": "{name} is enrolled in the {major} programme, year {year}, semester {semester}.",
-        "cols": ["Semester", "Code", "Course", "Credits", "Grade"], "gpa": "GPA", "date": "Date",
+        "cols": ["Semester", "Code", "Course", "Credits", "Grade"], "marks": ["Midterm", "Final", "Average"], "gpa": "GPA", "date": "Date",
         "sample": "SAMPLE from the WeAta demo. Not an official document.",
     },
     "tr": {
         "student_certificate": "Öğrenci Belgesi", "transcript": "Transkript", "course_result": "Ders Sonuç Belgesi",
         "body": "{name}, {major} programında {year}. sınıf, {semester}. yarıyıl öğrencisidir.",
-        "cols": ["Yarıyıl", "Kod", "Ders", "Kredi", "Not"], "gpa": "AGNO", "date": "Tarih",
+        "cols": ["Yarıyıl", "Kod", "Ders", "Kredi", "Not"], "marks": ["Vize", "Final", "Ortalama"], "gpa": "AGNO", "date": "Tarih",
         "sample": "ÖRNEKTİR. WeAta demosunda üretildi, resmî belge değildir.",
     },
 }
@@ -291,8 +317,13 @@ def issue_document(conn, kind: str, language: str, course: str | None) -> dict[s
     text = t["body"].format(name=profile["student_name"], major=profile["major"], year=profile["current_year"], semester=profile["current_semester"])
     listing = ""
     if rows:
-        head = "".join(f"<th>{escape(c)}</th>" for c in t["cols"])
-        body = "".join(f"<tr>{''.join(f'<td>{escape(str(v))}</td>' for v in (r['semester'], r['code'], r['name'], r['credits'], r['grade']))}</tr>" for r in rows)
+        # A course result also shows the marks behind the letter.
+        marks = kind == "course_result" and rows[0]["midterm"] is not None
+        if marks:
+            r = rows[0]
+            rows = [{**r, "marks": (r["midterm"], r["final"], f"{average(r['midterm'], r['final']):.1f}")}]
+        head = "".join(f"<th>{escape(c)}</th>" for c in (*t["cols"], *(t["marks"] if marks else ())))
+        body = "".join(f"<tr>{''.join(f'<td>{escape(str(v))}</td>' for v in (r['semester'], r['code'], r['name'], r['credits'], r['grade'], *r.get('marks', ())))}</tr>" for r in rows)
         listing = f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>" + (f"<p><b>{t['gpa']}: {gpa(rows):.2f}</b></p>" if kind == "transcript" else "")
     title = t[kind] + (f": {rows[0]['code']}" if kind == "course_result" else "")
     html = (
