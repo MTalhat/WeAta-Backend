@@ -67,3 +67,51 @@ class CampusTest(unittest.TestCase):
             response = self.api.post("/api/agent/chat", json={"message": "Şifremi değiştir."})
             self.assertEqual(response.json()["actions"], [])
             model.assert_not_called()
+
+    def test_member_only_event_rechecked_on_approval(self):
+        def change(operation):
+            return self.tool("prepare_membership", club_id="KULUP-0002", operation=operation)["action"]
+        self.assertFalse(self.tool("prepare_event", event_id="ETKINLIK-0037")["ok"])
+        self.approve(change("join")).raise_for_status()
+        pending = self.tool("prepare_event", event_id="ETKINLIK-0037")["action"]
+        self.approve(change("leave")).raise_for_status()
+        self.assertIn(self.approve(pending).status_code, (409, 422))
+        with closing(agent_records.connect()) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM event_registrations").fetchone()[0], 0)
+
+    def test_readonly_campus_data_never_exposes_seat_or_item_secrets(self):
+        for section in ("library", "meal", "lost-found"):
+            data = self.tool("campus_info", section=section)["data"]
+            self.assertNotRegex(json.dumps(data), "qr_code|session_token|private_|reporter_alias|image_path|owner_alias")
+
+    def test_complaint_is_only_inserted_once(self):
+        args = dict(location="C Blok", description="Projeksiyon çalışmıyor")
+        card = self.tool("prepare_complaint", **args)["action"]
+        self.approve(card).raise_for_status()
+        self.assertEqual(self.approve(card).status_code, 409)
+        with closing(agent_records.connect()) as conn:
+            count = conn.execute("SELECT count(*) FROM complaints WHERE location_text=? AND summary=?",
+                                 tuple(args.values())).fetchone()[0]
+            self.assertEqual(count, 1)
+
+    def test_question_refers_to_week_without_leaking_slide_or_answer(self):
+        import exam_records
+        with closing(exam_records.connect()) as conn, conn:
+            file_id = conn.execute("""INSERT INTO exam_files (course,week,name,status,created_at)
+                                      VALUES ('CS201',2,'example.pptx','used','now')""").lastrowid
+            conn.execute("INSERT INTO exam_units (file_id,page,text) VALUES (?,1,?)", (file_id, "PRIVATE SLIDE " * 12))
+        result = self.tool("exam_question", week=2)
+        self.assertEqual(result["data"]["course"], "CS201")
+        self.assertNotIn("PRIVATE SLIDE", json.dumps(result))
+        self.assertNotIn("answer", result["data"])
+        with closing(exam_records.connect()) as conn:
+            self.assertEqual(conn.execute("SELECT sum(tries) FROM exam_units").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM exam_questions").fetchone()[0], 0)
+
+    def test_stream_never_exposes_false_claim_even_as_a_delta(self):
+        with patch.object(agent, "_complete", return_value={"content": "Kulübün üyesisin."}):
+            r = self.api.post("/api/agent/chat/stream", json={"message": "Şimdi ne oldu?"})
+        events = [json.loads(line) for line in r.text.splitlines()]
+        self.assertEqual(events[-1]["type"], "answer")
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "delta"), events[-1]["reply"])
+        self.assertNotIn("üyesisin", r.text)

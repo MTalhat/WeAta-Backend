@@ -71,13 +71,17 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'agent' | 'exam'>('agent')
+  const [provider, setProvider] = useState<string>()
+  const [status, setStatus] = useState('')
+  const [partial, setPartial] = useState('')
   const latest = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!active || started.current) return
     started.current = true
     apiJson('/api/agent/actions')
-      .then(({ actions }: { actions: Action[] }) => {
+      .then(({ actions, provider }: { actions: Action[]; provider?: string }) => {
+        setProvider(provider)
         const waiting = actions.filter((a) => a.status === 'pending')
         if (waiting.length) {
           setMessages((m) => [{ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: waiting.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m])
@@ -87,8 +91,9 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   }, [active])
 
   useEffect(() => {
-    if (active && view === 'agent') latest.current?.scrollIntoView({ block: 'nearest' })
-  }, [messages, active, view])
+    const log = latest.current?.parentElement
+    if (active && log && view === 'agent') log.scrollTop = log.scrollHeight
+  }, [messages, active, view, partial, busy])
 
   const add = (m: Msg) => setMessages((all) => [...all, m])
 
@@ -106,7 +111,9 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       })), answer])
       const page = results.find(r => r.page)?.page
       if (page === 'clubs') {
-        setFocus(results.find(r => r.action)?.action?.payload.club_id || results.find(r => r.data?.[0])?.data[0].id || '')
+        const item = results.find(r => r.action)?.action?.payload
+        const search = results.find(r => r.tool.startsWith('search_'))
+        setFocus(item?.club_id || item?.event_id || search?.data?.[0]?.id || (search?.tool === 'search_events' ? 'ETKINLIK' : ''))
         setClubs(true)
       } else if (page && ['home', 'agent', 'library', 'meal', 'rag', 'lost-found', 'complaints', 'study'].includes(page)) {
         setClubs(false)
@@ -116,6 +123,8 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       add({ role: 'assistant', text: errorText(e) })
     } finally {
       setBusy(false)
+      setPartial('')
+      setStatus('')
     }
   }
 
@@ -125,7 +134,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
     setInput('')
     const history = messages.filter((m) => m.text).slice(-10).map((m) => ({ role: m.role, content: m.text.slice(0, 4000) }))
     work(message, async () => {
-      const res = await apiJson('/api/agent/chat', { method: 'POST', body: JSON.stringify({ message, history }) })
+      const res = await streamAnswer(message, history, setPartial, setStatus)
       return { role: 'assistant', text: res.reply, results: res.actions.filter((a: ToolResult) => a.ok) }
     })
   }
@@ -141,7 +150,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
 
   return (
     <div className={`${clubs ? 'max-w-6xl' : view === 'exam' ? 'max-w-5xl' : 'max-w-3xl'} mx-auto space-y-4`}>
-      <div className="flex gap-1 w-fit p-1 rounded-xl bg-slate-900 border border-slate-800">
+      <div className="flex gap-1 w-fit max-w-full p-1 rounded-xl bg-slate-900 border border-slate-800">
         {([['agent', 'Sohbet'], ['exam', 'Sınav hazırlığı']] as const).map(([id, label]) => (
           <button key={id} aria-pressed={view === id} onClick={() => setView(id)} className={`px-4 py-2 rounded-lg text-sm font-medium ${view === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>
             {label}
@@ -160,15 +169,25 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       <div>
         <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
         <p className="text-sm text-slate-400 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. Demo verileri kullanılır.
+          <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {provider ? <strong className="text-amber-200 font-medium">Bulut bağlantısı · {provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
         </p>
       </div>
 
       <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Sohbet">
         {!messages.length && (
-          <div className="grid sm:grid-cols-2 gap-5">
+          <div className="space-y-5">
+            <div className="rounded-2xl bg-gradient-to-br from-teal-400/10 to-transparent p-4 border border-teal-400/20">
+              <p className="text-white text-lg font-semibold">Bugün neye bakalım?</p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {['Bugün hangi derslerim var?', 'AGNO’m kaç?', 'Bu hafta ne var?'].map(q =>
+                  <button key={q} className="rounded-full border border-teal-400/30 px-3 py-2 text-xs text-teal-100 hover:bg-teal-400/10" onClick={() => ask(q)}>{q}</button>
+                )}
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-5">
             <Shortcuts title="İşlem hazırla" items={ERRANDS} run={run} busy={busy} />
             <Shortcuts title="Bilgilerime bak" items={LOOK_UP} run={run} busy={busy} />
+            </div>
           </div>
         )}
         {messages.map((m, i) => (
@@ -178,14 +197,16 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
                 {m.text}
               </div>
             )}
-            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} locked={busy} onDecision={() => setRevision(n => n + 1)} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
+            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} locked={busy} onDecision={() => setRevision(n => n + 1)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
         ))}
-        {busy && (
+        {busy && (partial ? (
+          <p role="status" className="text-sm text-slate-100 whitespace-pre-wrap">{partial}</p>
+        ) : (
           <div className="flex items-center gap-2 text-sm text-teal-300" role="status">
-            <Loader2 className="w-4 h-4 animate-spin" /> Kontrol ediyorum…
+            <Loader2 className="w-4 h-4 animate-spin" /> {status || 'Kontrol ediyorum…'}
           </div>
-        )}
+        ))}
       </div>
 
       {messages.length > 0 && (
@@ -216,6 +237,102 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       </div>
     </div>
   )
+}
+
+async function streamAnswer(message: string, history: object[], display: (text: string) => void, status: (text: string) => void) {
+  const response = await fetch('/api/agent/chat/stream', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ message, history }),
+  })
+  if (!response.ok || !response.body) throw new Error('Sohbet bağlantısı kurulamadı.')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  let text = ''
+  try {
+    while (true) {
+      const {done, value} = await reader.read()
+      if (done) break
+      buffer += value
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+      for (const line of lines) {
+        const item = JSON.parse(line)
+        if (item.type === 'error') throw new Error(item.text)
+        if (item.type === 'answer') return item
+        if (item.type === 'status') status(item.text || (item.ok ? 'Kayıtları kontrol ediyorum…' : 'Sonucu doğruluyorum…'))
+        if (item.type === 'delta') {
+          text += item.text
+          display(text)
+        }
+      }
+    }
+    throw new Error('Yanıt kesildi. Bekleyen kartları kontrol et.')
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+interface Practice {
+  id: number
+  question: string
+  options: string[]
+}
+interface Review {
+  correct: boolean
+  explanation: string
+  answer: number
+  source: {page: number; quote: string}
+}
+
+function ChatQuestion({data, upload}: {data: {week: number; course?: string; upload?: boolean}; upload: () => void}) {
+  const [question, setQuestion] = useState<Practice>()
+  const [review, setReview] = useState<Review>()
+  const [choice, setChoice] = useState<number>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const send = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      if (question) {
+        const response = await apiJson<Review>(`/api/exam-prep/questions/${question.id}/answer`, {
+          method: 'POST', body: JSON.stringify({choice}),
+        })
+        setReview(response)
+      } else {
+        const res = await apiJson(`/api/exam-prep/courses/${encodeURIComponent(data.course!)}/questions`, {
+          method: 'POST', body: JSON.stringify({weeks:[data.week]}),
+        })
+        if (!res.question) throw new Error('Kaynak kontrolünden geçen soru bulunamadı.')
+        setQuestion(res.question)
+      }
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const button = 'rounded-xl bg-teal-400 text-slate-950 font-medium py-2 px-3 text-sm disabled:opacity-50'
+  if (data.upload) return <button className={button} onClick={upload}>Sınav hazırlığını aç</button>
+  if (!data.course) return null
+  return <section className="rounded-2xl p-4 bg-slate-900 border border-slate-700 space-y-3 text-sm">
+    <h3 className="text-teal-300">{data.course} · {data.week}. hafta</h3>
+    {question && <>
+      <p className="text-white">{question.question}</p>
+      {question.options.map((option, index) =>
+        <button key={index} disabled={busy || !!review} onClick={() => setChoice(index)}
+          aria-pressed={choice === index} className={`block w-full text-left border p-2 rounded-xl ${review?.answer === index ? 'border-emerald-400' : choice === index ? 'border-teal-300 bg-slate-800' : 'border-slate-700'}`}>
+          {option}
+        </button>)}
+    </>}
+    {!review && <button onClick={send} disabled={busy || (!!question && choice === undefined)} className={button}>
+      {busy ? 'Kontrol ediyorum…' : question ? 'Cevabımı kaydet' : 'Slayttan soru hazırla ve kaydet'}
+    </button>}
+    {review && <div role="status" className="space-y-2">
+      <p>{review.correct ? 'Doğru.' : 'Doğru seçenek ' + question!.options[review.answer] + '.'} {review.explanation}</p>
+      <blockquote className="border-l-2 border-teal-400 pl-3 text-slate-300">Sayfa {review.source.page} · {review.source.quote}</blockquote>
+    </div>}
+    {error && <p role="alert" className="text-rose-300">{error}</p>}
+  </section>
 }
 
 function Shortcuts({ title, items, run, busy }: { title: string; items: [string, string, object?][]; run: RunTool; busy: boolean }) {
