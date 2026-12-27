@@ -63,9 +63,13 @@ const _quick = Duration(seconds: 20);
 /// The local model can take up to two minutes (LLM_TIMEOUT in llm.py).
 const _slow = Duration(seconds: 130);
 
+const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep'];
+
 Future<Json> api(String path, {String method = 'GET', Object? body, Map<String, String>? headers, bool usesModel = false}) {
   return _guard(() async {
     final request = http.Request(method, _uri(path));
+    // Memberships, approvals and exam practice belong to one student.
+    if (_personal.any(path.startsWith)) request.headers.addAll(await asMe());
     if (headers != null) request.headers.addAll(headers);
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
@@ -86,6 +90,7 @@ Future<Json> apiForm(
 }) {
   return _guard(() async {
     final request = http.MultipartRequest('POST', _uri(path))..fields.addAll(fields);
+    if (_personal.any(path.startsWith)) request.headers.addAll(await asMe());
     if (headers != null) request.headers.addAll(headers);
     final payload = fileBytes ?? image;
     if (payload != null) {

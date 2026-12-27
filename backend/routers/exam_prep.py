@@ -13,7 +13,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import exam_records as records
@@ -23,8 +23,9 @@ import llm
 from db import iso_now
 from helpers import fetch_curriculum as fetch_real_curriculum
 from agent_records import fetch_curriculum
+from persona import student, use_student
 
-router = APIRouter(prefix="/api/exam-prep", tags=["Exam Prep"])
+router = APIRouter(prefix="/api/exam-prep", tags=["Exam Prep"], dependencies=[Depends(use_student)])
 
 SLIDES_PER_REQUEST = 3
 MAX_SLIDE_CHARS = 4000
@@ -136,7 +137,7 @@ def api_sample(code: str):
         course = _course(conn, code)
         if course["code"] != exam_sample.COURSE:
             raise HTTPException(404, f"The sample files belong to {exam_sample.COURSE}.")
-        present = {r["name"] for r in conn.execute("SELECT name FROM exam_files WHERE course=?", (course["code"],))}
+        present = {r["name"] for r in conn.execute("SELECT name FROM exam_files WHERE course=? AND student=?", (course["code"], student()))}
         for week, name, data in exam_sample.files():
             if name not in present:
                 records.add_file(conn, course["code"], name, data, week)
@@ -167,7 +168,7 @@ def api_delete_file(file_id: int):
     conn = records.connect()
     try:
         with conn:
-            if not conn.execute("DELETE FROM exam_files WHERE id=?", (file_id,)).rowcount:
+            if not conn.execute("DELETE FROM exam_files WHERE id=? AND student=?", (file_id, student())).rowcount:
                 raise HTTPException(404, "File not found.")
         return {"ok": True}
     finally:
