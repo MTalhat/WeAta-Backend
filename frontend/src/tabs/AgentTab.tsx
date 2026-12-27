@@ -26,6 +26,7 @@ interface ToolResult {
   rows?: (string | number)[][]
   note?: string
   needs_approval?: boolean
+  superseded?: string[]
   action?: Action
 }
 
@@ -58,7 +59,7 @@ type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | '
 function errorText(e: any): string {
   try {
     const { detail } = JSON.parse(e.message)
-    return typeof detail === 'string' ? detail : 'Please check the fields and try again.'
+    return typeof detail === 'string' ? String(displayText(detail)) : 'Alanları kontrol edip tekrar dene.'
   } catch {
     return e instanceof Error ? e.message : 'İşlem başarısız. Tekrar dene.'
   }
@@ -179,7 +180,8 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       const answer = await call()
       if (!mounted.current) return // the student was switched, so this answer must not move the new one
       const results = answer.results || []
-      const moved = cardIds([answer])
+      // A replaced card leaves the screen together with the one that moved.
+      const moved = new Set([...cardIds([answer]), ...results.flatMap(r => r.superseded || [])])
       // An edit moves the same card to the latest turn, leaving only one approve button.
       setMessages(all => [...all.map(m => !moved.size ? m : ({
         ...m, results: m.results?.filter(r => !r.action || !moved.has(r.action.id)),
@@ -218,7 +220,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   const run: RunTool = (label, tool, args = {}) =>
     work(label, async () => {
       const res: ToolResult = await apiJson('/api/agent/run', { method: 'POST', body: JSON.stringify({ tool, args }) })
-      const text = !res.ok ? res.error || 'That did not work.' : res.needs_approval ? 'Kartı kontrol edip onaylayabilirsin.' : ''
+      const text = !res.ok ? String(displayText(res.error || 'İşlem başarısız.')) : res.needs_approval ? 'Kartı kontrol edip onaylayabilirsin.' : ''
       return { role: 'assistant', text, results: res.ok ? [res] : [] }
     })
 
@@ -237,7 +239,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
       </div>
 
       {view === 'exam' && (
-        <ExamPrep onSchedule={() => { setView('agent'); run('Prepare my study schedule with the topics I got wrong', 'prepare_study_schedule') }} />
+        <ExamPrep onSchedule={() => { setView('agent'); run('Yanlış yaptığım konularla çalışma planı hazırla', 'prepare_study_schedule') }} />
       )}
 
       <div className={view === 'agent' ? (clubs ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start' : '') : 'hidden'}>
@@ -447,30 +449,108 @@ function Shortcuts({ title, items, run, busy }: { title: string; items: [string,
   )
 }
 
+// Keep API keys, course names, and the student's message intact. Only localize display text.
+const labels: Record<string, string> = {
+  To: 'Kime', Subject: 'Konu', Message: 'Mesaj', Document: 'Belge', Language: 'Dil', Covers: 'Kapsam',
+  Course: 'Ders', Courses: 'Dersler', Total: 'Toplam', 'Left out': 'Dışarıda kalanlar', Daily: 'Günlük süre',
+  'Total per course': 'Ders başına toplam', 'First sessions': 'İlk çalışma oturumları',
+  'Topics you got wrong': 'Yanlış yaptığın konular', 'Also kept, on top of this daily time': 'Ayrıca korunan dersler',
+  Skipped: 'Atlananlar', 'Save this study schedule': 'Çalışma planını kaydet',
+  'Mark session complete': 'Oturumu tamamlandı olarak işaretle', 'Reopen study session': 'Oturumu yeniden aç',
+  'This semester': 'Bu dönem', 'Final exams': 'Final sınavları', 'Study today': 'Bugünkü çalışmalar',
+  Transcript: 'Transkript', Attendance: 'Devamsızlık', Day: 'Gün', Time: 'Saat', Room: 'Derslik', Date: 'Tarih',
+  Place: 'Yer', 'Days left': 'Kalan gün', Code: 'Kod', Start: 'Başlangıç', End: 'Bitiş', Retake: 'Tekrar',
+  Semester: 'Dönem', Grade: 'Harf notu', Credits: 'Kredi', Midterm: 'Vize', Target: 'Hedef', 'Final needed': 'Gereken final notu',
+  Absent: 'Devamsızlık', Limit: 'Sınır', 'Hours left': 'Kalan saat', Id: 'No', Topic: 'Konu', Minutes: 'Dakika', Done: 'Bitti',
+  yes: 'Evet', no: 'Hayır', none: 'Yok', 'not announced': 'Açıklanmadı', 'not reachable': 'Ulaşılamaz',
+  'student certificate': 'Öğrenci belgesi', transcript: 'Transkript', 'course result': 'Ders sonuç belgesi',
+  Turkish: 'Türkçe', English: 'İngilizce', 'No classes.': 'Ders yok.', 'No upcoming finals.': 'Yaklaşan final yok.',
+  'No study schedule yet.': 'Henüz çalışma planın yok.', 'Session marked complete.': 'Oturum tamamlandı.',
+  'Session reopened.': 'Oturum yeniden açıldı.', 'There is no upcoming final to plan for.': 'Planlanacak final yok.',
+  'This plan has changed since the card was prepared. Ask for a new one.': 'Plan değişti. Yeni kart iste.',
+  'Only a message waiting for approval can be edited.': 'Yalnızca onay bekleyen mesaj düzenlenebilir.',
+}
+const days: Record<string, string> = {
+  Monday: 'Pazartesi', Tuesday: 'Salı', Wednesday: 'Çarşamba', Thursday: 'Perşembe',
+  Friday: 'Cuma', Saturday: 'Cumartesi', Sunday: 'Pazar', 'whole week': 'Tüm hafta',
+}
+
+const courseNames: Record<string, string> = {
+  'Calc II': 'Matematik II', 'Calc I': 'Matematik I', 'Physics II': 'Fizik II', 'Physics I': 'Fizik I',
+  'Intro to Programming': 'Programlamaya Giriş', 'OOP & Design': 'Nesne Yönelimli Programlama ve Tasarım',
+  'Data Structures': 'Veri Yapıları', 'Linear Algebra': 'Lineer Cebir', 'Digital Logic': 'Sayısal Mantık',
+  'Probability & Stats': 'Olasılık ve İstatistik', 'Computer Architecture': 'Bilgisayar Mimarisi',
+  Algorithms: 'Algoritmalar', 'Database Systems': 'Veritabanı Sistemleri', 'Operating Systems': 'İşletim Sistemleri',
+  'Computer Networks': 'Bilgisayar Ağları', 'Software Engineering': 'Yazılım Mühendisliği',
+  'Machine Learning': 'Makine Öğrenmesi', Compilers: 'Derleyiciler', 'Distributed Systems': 'Dağıtık Sistemler',
+  'AI & Vision Systems': 'Yapay Zekâ ve Görüntü Sistemleri', Cybersecurity: 'Siber Güvenlik',
+  'Senior Capstone II': 'Bitirme Projesi II', 'Senior Capstone I': 'Bitirme Projesi I',
+  'Cloud & Edge Ops': 'Bulut ve Uç Bilişim İşletimi',
+}
+
+function displayText(value: string | number = '') {
+  if (typeof value === 'number') return value
+  if (Object.hasOwn(labels, value)) return labels[value]
+  for (const [name, label] of Object.entries(courseNames)) value = value.replaceAll(name, label)
+  return value.replace(/^Room /, 'Derslik ').replace(/^Hall /, 'Salon ')
+    .replace(/^Timetable: /, 'Ders programı · ').replace(/^Final needed: /, 'Gereken final notu · ')
+    .replace(/^Suggested courses for semester (\d+)$/, '$1. dönem için öneriler')
+    .replace(/^Register for semester (\d+)$/, '$1. dönem ders kaydı')
+    .replace(/^Send message to /, 'Mesaj taslağı · ')
+    .replace(/^Issue (.*)$/, (_, kind) => (labels[kind] || kind) + ' talebi')
+    .replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|whole week)\b/g, day => days[day])
+    .replace(/\bcompleted courses\b/g, 'tamamlanmış ders').replace(/\bcredits\b/g, 'kredi')
+    .replace(/ \(retake\)/g, ' (tekrar)').replace(/\bkept free\b/g, 'boş bırakıldı')
+    .replace(/offered in Spring/g, 'bahar döneminde açılır').replace(/offered in Fall/g, 'güz döneminde açılır')
+    .replace(/no timetable entry/g, 'programda yok').replace(/overlaps (\w+)/g, '$1 ile çakışıyor')
+    .replace(/over (\d+) kredi/g, '$1 kredi sınırını aşıyor')
+    .replace(/\b(?:minutes|min)\b/g, 'dk').replace(/Full review, start with /g, 'Genel tekrar, önce ')
+    .replace(/Full review/g, 'Genel tekrar').replace(/Course notes/g, 'Ders notları')
+    .replace(/Series convergence/g, 'Serilerin yakınsaklığı').replace(/polar integrals/g, 'kutupsal integraller')
+    .replace(/Taylor polynomials/g, 'Taylor polinomları').replace(/Graphs/g, 'Çizgeler')
+    .replace(/dynamic programming/g, 'dinamik programlama').replace(/AVL trees/g, 'AVL ağaçları')
+    .replace(/Eigenvalues/g, 'Özdeğerler').replace(/orthogonality proofs/g, 'diklik ispatları')
+    .replace(/Maxwell equations/g, 'Maxwell denklemleri').replace(/induction/g, 'indüksiyon').replace(/optics/g, 'optik')
+    .replace(/^GPA (.+)\. To retake: /, 'AGNO $1. Tekrar alınacak dersler → ')
+    .replace(/^Close to the limit: /, 'Sınıra yakın dersler → ').replace(/\bnone\./g, 'yok.')
+    .replace(/Skipped invalid exam dates: /, 'Geçersiz tarih nedeniyle atlananlar → ')
+    .replace(/^(\d+) of (\d+) planned dk done\.$/, 'Planlanan $2 dakikanın $1 dakikası tamamlandı.')
+    .replace(/^Counts midterm (\d+)%, final (\d+)%, at least (\d+) in the final\..*$/,
+      'Vize %$1, final %$2 etkili. Final alt sınırı $3. Bağıl değerlendirmede sonuç değişebilir.')
+    .replace(/^Registered for (.*)\.$/, 'Ders kaydın yapıldı → $1.')
+    .replace(/^Study schedule saved: (\d+) days, (\d+) sessions\.$/, 'Çalışma planı kaydedildi. $1 gün, $2 oturum.')
+    .replace(/^Message approved and saved.*$/, 'Mesaj demo giden kutusuna kaydedildi. E-posta gönderilmedi.')
+    .replace(/^.* is ready\.$/, 'Belgen hazır.').replace(/^This action is already .*$/, 'Bu kart artık onay beklemiyor.')
+}
+
+function detailText(name: string, value: string) {
+  return ['To', 'Subject', 'Message', 'Konum', 'Açıklama'].includes(name) ? value : displayText(value)
+}
+
 function ResultTable({ result, run, busy }: { result: ToolResult; run: RunTool; busy: boolean }) {
   if (!result.columns) return null
   // Rows of these two tables lead to the obvious next errand for that course.
   const next: Record<string, [string, (row: (string | number)[]) => void]> = {
-    my_transcript: ['Belge al', (row) => run(`Course result: ${row[1]}`, 'prepare_document', { kind: 'course_result', course: String(row[1]) })],
-    my_grades: ['Finalde kaç lazım?', (row) => run(`Final needed: ${row[0]}`, 'final_needed', { course: String(row[0]) })],
+    my_transcript: ['Belge al', (row) => run(`Ders sonuç belgesi · ${row[1]}`, 'prepare_document', { kind: 'course_result', course: String(row[1]) })],
+    my_grades: ['Finalde kaç lazım?', (row) => run(`Gereken final notu · ${row[0]}`, 'final_needed', { course: String(row[0]) })],
   }
   const follow = next[result.tool]
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-950/50 overflow-hidden">
-      <h3 className="px-4 pt-3 text-sm font-semibold text-white">{result.title}</h3>
+      <h3 className="px-4 pt-3 text-sm font-semibold text-white">{displayText(result.title)}</h3>
       {!!result.rows?.length && (
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead>
               <tr className="text-xs text-slate-400">
-                {result.columns.map((c) => <th key={c} className="px-4 py-2 font-medium whitespace-nowrap">{c}</th>)}
-                {follow && <th><span className="sr-only">Next step</span></th>}
+                {result.columns.map((c) => <th key={c} className="px-4 py-2 font-medium whitespace-nowrap">{displayText(c)}</th>)}
+                {follow && <th><span className="sr-only">Sonraki adım</span></th>}
               </tr>
             </thead>
             <tbody>
               {result.rows.map((row, i) => (
                 <tr key={i} className="border-t border-slate-800/80 text-slate-200">
-                  {row.map((v, j) => <td key={j} className="px-4 py-2 tabular-nums">{v}</td>)}
+                  {row.map((v, j) => <td key={j} className="px-4 py-2 tabular-nums">{displayText(v)}</td>)}
                   {follow && (
                     <td className="px-4 py-2 text-right">
                       <button disabled={busy} onClick={() => follow[1](row)} className="text-xs text-teal-300 hover:text-teal-200 underline underline-offset-4 whitespace-nowrap">{follow[0]}</button>
@@ -482,7 +562,7 @@ function ResultTable({ result, run, busy }: { result: ToolResult; run: RunTool; 
           </table>
         </div>
       )}
-      {result.note && <p className="px-4 py-3 text-sm text-slate-300">{result.note}</p>}
+      {result.note && <p className="px-4 py-3 text-sm text-slate-300">{displayText(result.note)}</p>}
     </section>
   )
 }
@@ -515,7 +595,7 @@ function ApprovalCard({ action, locked, onDecision, onStale }: { action: Action;
   return (
     <section className={`rounded-2xl border p-4 space-y-3 ${waiting ? 'border-amber-400/50 bg-amber-400/5' : 'border-slate-800 bg-slate-950/50'}`}>
       <div className="flex items-start justify-between gap-3">
-        <h3 className="font-semibold text-white">{action.title}</h3>
+        <h3 className="font-semibold text-white">{displayText(action.title)}</h3>
         <span className={`text-xs whitespace-nowrap pt-1 ${waiting ? 'text-amber-300' : 'text-slate-400'}`}>{waiting ? 'Onay bekliyor' : action.status === 'done' ? 'Onaylandı' : 'İptal edildi'}</span>
       </div>
 
@@ -529,9 +609,9 @@ function ApprovalCard({ action, locked, onDecision, onStale }: { action: Action;
         <dl className="grid gap-2 text-sm">
           {Object.entries(action.details).filter(([name]) => name !== 'operation').map(([name, value]) => (
             <div key={name}>
-              <dt className="text-xs text-slate-400">{name}</dt>
+              <dt className="text-xs text-slate-400">{displayText(name)}</dt>
               <dd className="text-slate-200 whitespace-pre-wrap break-words">
-                {Array.isArray(value) ? <ul className="space-y-0.5">{value.map((v) => <li key={v}>{v}</li>)}</ul> : value}
+                {Array.isArray(value) ? <ul className="space-y-0.5">{value.map((v) => <li key={v}>{detailText(name, v)}</li>)}</ul> : detailText(name, value)}
               </dd>
             </div>
           ))}
@@ -549,7 +629,7 @@ function ApprovalCard({ action, locked, onDecision, onStale }: { action: Action;
         </div>
       )}
       <div role="status" className="text-sm">
-        {action.result && <p className="text-teal-200">{action.result.message}</p>}
+        {action.result && <p className="text-teal-200">{displayText(action.result.message)}</p>}
         {error && <p className="text-rose-300">{error}</p>}
       </div>
       {action.result?.url && (

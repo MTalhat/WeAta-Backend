@@ -131,6 +131,45 @@ class PersonaTest(Base):
         self.assertNotIn("Mesaj taslağı", reply)
         self.assertNotIn("Mesaj taslağı", stream)
 
+    def test_model_context_and_history_never_include_another_student(self):
+        self.done("Ali", "prepare_membership", **CLUB)
+        self.tool("Ali", "prepare_message", **{**MAIL, "body": "Ali'nin gizli burs konusu var, görüşelim."})
+        self.assertEqual(self.tool("Ayşe", "search_clubs")["changes"], [])
+        self.assertEqual(len(self.tool("Ali", "search_clubs")["changes"]), 1)
+        seen = []
+
+        async def model(messages, tools):
+            seen.append(str(messages))
+            return {"content": "Merhaba."}
+        with patch.object(agent, "_complete", model):
+            for who in ("Ayşe", "Ali"):
+                self.call(who, "POST", "/api/agent/chat", json={"message": "Bekleyen işim var mı?"})
+        self.assertNotIn("gizli burs", seen[0])
+        self.assertIn("gizli burs", seen[-1])
+
+    def test_changing_the_club_leaves_another_students_card_alone(self):
+        ali = self.tool("Ali", "prepare_membership", **CLUB)["action"]
+        with closing(agent_records.connect()) as conn:
+            token = persona._student.set(persona.normal("Ayşe"))
+            try:
+                r = agent.prepare_membership(conn, agent.MembershipArgs(club_id="KULUP-0004", operation="join"), previous=dict(CLUB))
+            finally:
+                persona._student.reset(token)
+        self.assertEqual(r["superseded"], [])
+        self.assertEqual(self.decide("Ali", ali).status_code, 200)
+
+    def test_last_message_status_is_the_students_own(self):
+        self.done("Ali", "prepare_message", **MAIL)
+        status = {}
+        for who in ("Ali", "Ayşe"):
+            token = persona._student.set(persona.normal(who))
+            try:
+                status[who] = agent._last_status()
+            finally:
+                persona._student.reset(token)
+        self.assertIn("demo kutusuna kaydedildi", status["Ali"])
+        self.assertNotIn("kaydedildi", status["Ayşe"])
+
     def test_streamed_chat_writes_for_the_student_who_asked(self):
         steps = [{"content": "", "tool_calls": [{"id": "1", "function": {"name": "prepare_complaint",
                   "arguments": '{"location": "D Blok", "description": "Lamba yanmıyor"}'}}]}, {"content": "Kart hazır."}]
@@ -245,6 +284,12 @@ class WrongTopicPlanTest(Base):
                 details = self.tool("Çığ", "prepare_study_schedule")["action"]["details"]
                 self.assertEqual(details["Topics you got wrong"], [f"{finals[0][0] if finals else name}: Circular queues"])
                 self.assertEqual("No final in the calendar" in details, not finals)
+
+    def test_turkish_physics_finds_the_only_physics_course_and_asks_when_there_are_two(self):
+        one = [{"code": "PHYS102", "name": "Physics II"}, {"code": "CS201", "name": "Data Structures"}]
+        self.assertEqual(agent_records.find_course(one, "Fizik")["code"], "PHYS102")
+        with self.assertRaisesRegex(ValueError, "Several courses match"):
+            agent_records.find_course([*one, {"code": "PHYS101", "name": "Physics I"}], "fizik")
 
     def test_similar_course_names_do_not_match(self):
         self.finals(("Physics II", 5), ("Fizik II", 6))

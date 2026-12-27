@@ -208,7 +208,7 @@ export default function App() {
             </div>
             <div className="leading-tight">
               <div className="text-sm font-bold text-white tracking-tight">CampusBrain</div>
-              <div className="text-[10px] text-slate-400">On-Device AI Campus</div>
+              <div className="text-[10px] text-slate-400">Kampüs asistanı</div>
             </div>
           </button>
 
@@ -243,7 +243,8 @@ export default function App() {
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
             }`}>
               <span className={`w-1.5 h-1.5 rounded-full ${overview?.ai?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
-              {overview?.ai?.online ? 'Qwen4-35B Local' : 'Model Offline'}
+              {!overview?.ai?.online ? 'Model çevrimdışı' : overview.ai.model === 'qwen/qwen4-35b-a3b'
+                ? 'Qwen 4 · OpenRouter' : 'Qwen 4 · Yerel'}
             </div>
             <button
               onClick={() => setSnapOpen(true)}

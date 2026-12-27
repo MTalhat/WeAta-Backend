@@ -184,7 +184,7 @@ ALIASES = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats
            "veri yapilari": "Data Structures", "veri yapilari ve algoritmalar": "Data Structures",
            "olasilik ve istatistik": "Probability & Stats", "lineer cebir": "Linear Algebra",
            "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
-           "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
+           "fizik": "Physics", "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
 
 
 # The department's codes for courses the sample student also has.
