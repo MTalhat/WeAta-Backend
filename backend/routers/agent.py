@@ -242,8 +242,44 @@ def open_page(conn, args):
     return result
 
 
+_DAY_MAP = {
+    "today": "today",
+    "bugun": "today",
+    "tomorrow": "tomorrow",
+    "yarin": "tomorrow",
+    "monday": "Monday",
+    "pazartesi": "Monday",
+    "tuesday": "Tuesday",
+    "sali": "Tuesday",
+    "wednesday": "Wednesday",
+    "carsamba": "Wednesday",
+    "thursday": "Thursday",
+    "persembe": "Thursday",
+    "friday": "Friday",
+    "cuma": "Friday",
+    "saturday": "Saturday",
+    "cumartesi": "Saturday",
+    "sunday": "Sunday",
+    "pazar": "Sunday",
+}
+
+
 class TimetableArgs(Strict):
-    day: Literal["today", "tomorrow"] | Weekday | None = Field(None, description="Omit for the whole week.")
+    day: Literal["today", "tomorrow", "Saturday", "Sunday"] | Weekday | None = Field(None, description="Omit for the whole week.")
+
+    @field_validator("day", mode="before")
+    @classmethod
+    def _normalize_day(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            raw = value.strip()
+            folded = club_records.fold(raw)
+            if folded in _DAY_MAP:
+                return _DAY_MAP[folded]
+            try:
+                return date.fromisoformat(raw[:10]).strftime("%A")
+            except ValueError:
+                pass
+        return value
 
 
 class CourseArgs(Strict):
@@ -261,6 +297,16 @@ class FinalNeededArgs(CourseArgs):
 class RegistrationArgs(Strict):
     free_day: Weekday | None = Field(None, description="A weekday the student wants without classes.")
     max_credits: int = Field(24, ge=1, le=40, description="Credit ceiling. Omit if the student did not say.")
+
+    @field_validator("free_day", mode="before")
+    @classmethod
+    def _normalize_free_day(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            folded = club_records.fold(value.strip())
+            mapped = _DAY_MAP.get(folded)
+            if mapped in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday"):
+                return mapped
+        return value
 
 
 class ScheduleArgs(Strict):

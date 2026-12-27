@@ -3485,7 +3485,7 @@ def api_mark_notification_read(
         notif = dict_row(conn.execute("SELECT * FROM lf_notifications WHERE id=?", (notif_id,)).fetchone())
         if not notif:
             raise HTTPException(404, "Notification not found")
-        if viewer_id and _uid_key(notif.get("user_id")) != _uid_key(viewer_id):
+        if not viewer_id or _uid_key(notif.get("user_id")) != _uid_key(viewer_id):
             raise HTTPException(403, "Başka bir kullanıcının bildirimine erişilemez.")
         conn.execute("UPDATE lf_notifications SET is_read=1 WHERE id=?", (notif_id,))
         conn.commit()
