@@ -28,7 +28,6 @@ router = APIRouter(prefix="/api/exam-prep", tags=["Exam Prep"])
 SLIDES_PER_REQUEST = 3
 MAX_SLIDE_CHARS = 4000
 
-# TASLAK — gözden geçirilecek
 WRITER = """You write one multiple-choice exam question from one lecture slide.
 - If the slide has no course knowledge to examine, return {"skip": true}. Examples: schedules, grading and homework rules, contact details, a cover, a list of topics without explanation.
 - Use only what the slide states. Write every field, also the explanation, in the language of the slide.
@@ -42,7 +41,6 @@ WRITER = """You write one multiple-choice exam question from one lecture slide.
 Return valid JSON only:
 {"topic": "...", "question": "...", "options": ["...", "...", "...", "..."], "answer": index of the correct option from 0 to 3, "explanation": "one short sentence", "quote": "..."}"""
 
-# TASLAK — gözden geçirilecek
 CHECKER = """You check a multiple-choice question against a lecture slide.
 - Judge each option on its own, in order: is it a correct answer to the question?
 - Use the slide and well-established knowledge of the subject. An option that is true in general is correct even if the slide does not mention it.
