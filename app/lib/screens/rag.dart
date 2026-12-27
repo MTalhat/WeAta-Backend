@@ -16,12 +16,14 @@ class RagScreen extends StatefulWidget {
   State<RagScreen> createState() => _RagScreenState();
 }
 
+final _savedRagMessages = <({bool mine, String text, List<String> sources, String? took})>[
+  (mine: false, text: 'Ask me about live campus state: free seats, dining wait times, public Lost & Found items or campus hours.', sources: const [], took: null),
+];
+
 class _RagScreenState extends State<RagScreen> {
   final input = TextEditingController(), scroll = ScrollController();
   bool busy = false;
-  final messages = <({bool mine, String text, List<String> sources, String? took})>[
-    (mine: false, text: 'Ask me about live campus state: free seats, dining wait times, public Lost & Found items or campus hours.', sources: const [], took: null),
-  ];
+  List<({bool mine, String text, List<String> sources, String? took})> get messages => _savedRagMessages;
 
   @override
   void dispose() {
@@ -68,7 +70,9 @@ class _RagScreenState extends State<RagScreen> {
                   padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(color: m.mine ? context.colors.primaryFill : context.colors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: m.mine ? context.colors.primaryFill : context.colors.line)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
-                    SelectableText(m.text, style: TextStyle(fontSize: 14.5, height: 1.45, color: m.mine ? context.colors.onPrimary : context.colors.text)),
+                    m.mine
+                        ? SelectableText(m.text, style: TextStyle(fontSize: 14.5, height: 1.45, color: context.colors.onPrimary))
+                        : MarkdownBody(m.text),
                     if (m.took != null) small('Local model · ${m.took}'),
                     if (m.sources.isNotEmpty) Wrap(spacing: 5, runSpacing: 5, children: [for (final s in m.sources) Pill(s)]),
                   ], 6)),

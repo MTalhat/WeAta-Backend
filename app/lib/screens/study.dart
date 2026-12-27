@@ -103,7 +103,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
         strong('Where should I start?'),
         Field(question, 'Your question', lines: 2),
         Btn(planning ? 'Planning…' : 'Ask the local model', ask, busy: planning, icon: Icons.auto_awesome_outlined),
-        if (plan != null) SelectableText(plan!, style: const TextStyle(fontSize: 14, height: 1.5)),
+        if (plan != null) MarkdownBody(plan!),
       ]);
 
   Widget _courses(Json c) {

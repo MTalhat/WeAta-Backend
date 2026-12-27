@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Loader2, Send, ShieldCheck, Sparkles } from 'lucide-react'
+import MarkdownText from '../components/MarkdownText'
 
 interface Msg {
   role: 'user' | 'assistant'
@@ -107,9 +108,9 @@ export default function RagTab() {
       <div className="card-glass rounded-3xl p-4 space-y-3 min-h-[340px] max-h-[55vh] overflow-y-auto">
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+            <div className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
               m.role === 'user'
-                ? 'bg-violet-500/25 border border-violet-400/30 text-white'
+                ? 'bg-violet-500/25 border border-violet-400/30 text-white whitespace-pre-wrap'
                 : 'bg-slate-900/90 border border-slate-800 text-slate-200'
             }`}>
               {m.role === 'assistant' && (
@@ -118,7 +119,7 @@ export default function RagTab() {
                   {m.latencyMs ? <span className="text-slate-500 font-normal ml-1">{(m.latencyMs / 1000).toFixed(1)}s</span> : null}
                 </div>
               )}
-              {m.text}
+              {m.role === 'assistant' ? <MarkdownText text={m.text} /> : m.text}
               {m.sources && m.sources.length > 0 && (
                 <div className="flex flex-wrap gap-1 mt-2">
                   {m.sources.map((src) => (
