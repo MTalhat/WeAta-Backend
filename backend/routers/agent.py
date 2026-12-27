@@ -26,7 +26,8 @@ import exam_records
 import llm
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
-from helpers import compute_study_summary, fetch_curriculum
+from helpers import compute_study_summary
+from agent_records import fetch_curriculum
 from planning import best_course_plan, build_study_schedule, slots_overlap
 
 router = APIRouter(prefix="/api/agent", tags=["Campus Agent"])

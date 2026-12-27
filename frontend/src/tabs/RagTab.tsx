@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import { Loader2, Send, ShieldCheck, Sparkles } from 'lucide-react'
-import { apiJson } from '../api'
 
 interface Msg {
   role: 'user' | 'assistant'
@@ -31,16 +30,51 @@ export default function RagTab() {
     const query = q.trim()
     if (!query || loading) return
     setInput('')
-    setMessages((m) => [...m, { role: 'user', text: query }])
+    setMessages((m) => [...m, { role: 'user', text: query }, { role: 'assistant', text: '', sources: [] }])
     setLoading(true)
+    const t0 = performance.now()
     try {
-      const res = await apiJson('/api/rag/ask', {
+      const res = await fetch('/api/rag/ask/stream', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: query }),
       })
-      setMessages((m) => [...m, { role: 'assistant', text: res.answer, sources: res.sources, latencyMs: res.latency_ms }])
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+      let buf = ''
+      let acc = ''
+      let sources: string[] = []
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buf += dec.decode(value, { stream: true })
+        const parts = buf.split('\n\n')
+        buf = parts.pop() || ''
+        for (const p of parts) {
+          if (!p.startsWith('data:')) continue
+          const payload = p.slice(5).trim()
+          if (payload === '[DONE]') continue
+          try {
+            const obj = JSON.parse(payload)
+            if (obj.sources) sources = obj.sources
+            if (obj.token) acc += obj.token
+            setMessages((m) => {
+              const copy = [...m]
+              copy[copy.length - 1] = { role: 'assistant', text: acc, sources, latencyMs: Math.round(performance.now() - t0) }
+              return copy
+            })
+          } catch {
+            // skip
+          }
+        }
+      }
     } catch (e: any) {
-      setMessages((m) => [...m, { role: 'assistant', text: `Error talking to local Qwen4: ${e.message}` }])
+      setMessages((m) => {
+        const copy = [...m]
+        copy[copy.length - 1] = { role: 'assistant', text: `Error talking to local Qwen4: ${e.message}` }
+        return copy
+      })
     } finally {
       setLoading(false)
     }

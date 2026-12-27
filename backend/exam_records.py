@@ -9,6 +9,7 @@ import sqlite3
 from typing import Any
 
 import exam_sources as sources
+from agent_records import fetch_curriculum
 from db import dict_row, dict_rows, get_conn, iso_now
 
 MIN_TEXT = 80  # shorter slides are mostly titles
@@ -128,7 +129,7 @@ def weak_topics(conn, course: str) -> list[str]:
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='exam_attempts'").fetchone():
         return []
     wanted = course.casefold()
-    codes = {r["code"] for r in conn.execute("SELECT code, name FROM curriculum_courses") if wanted in (r["code"].casefold(), r["name"].casefold())}
+    codes = {r["code"] for r in fetch_curriculum(conn)["courses"] if wanted in (r["code"].casefold(), r["name"].casefold())}
     topics: dict[str, str] = {}
     for code in sorted(codes):
         for q in wrong_questions(conn, code):

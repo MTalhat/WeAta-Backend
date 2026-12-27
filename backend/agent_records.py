@@ -6,12 +6,13 @@ the agent module, so db.py stays untouched.
 from __future__ import annotations
 
 import secrets
+from datetime import timedelta
 import sqlite3
 from html import escape
 from typing import Any
 
-from db import dict_rows, get_conn, iso_now, utc_now
-from helpers import fetch_curriculum
+from db import dict_rows, get_conn, iso_now, iso_offset, utc_now
+
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 POINTS = {"AA": 4.0, "BA": 3.5, "BB": 3.0, "CB": 2.5, "CC": 2.0, "DC": 1.5, "DD": 1.0, "FF": 0.0}
@@ -26,6 +27,87 @@ _TIMETABLE = {
 }
 _RESULTS = {"MATH101": "BB", "PHYS101": "CC", "CS101": "AA", "MATH102": "CB", "PHYS102": "FF", "CS102": "BA"}
 _CURRENT = {"CS201": (62, 6, 12), "MATH201": (78, 3, 12), "EE201": (48, 11, 12), "STAT201": (41, 9, 12)}
+
+# This synthetic student has CS courses, independent of the department catalogue
+# used by the team’s finals importer. Never replace the shared curriculum.
+_CATALOG = [
+    # Year 1
+    ("MATH101", "Calc I", 1, 1, "Fall", 4),
+    ("PHYS101", "Physics I", 1, 1, "Fall", 4),
+    ("CS101", "Intro to Programming", 1, 1, "Fall", 4),
+    ("MATH102", "Calc II", 1, 2, "Spring", 4),
+    ("PHYS102", "Physics II", 1, 2, "Spring", 4),
+    ("CS102", "OOP & Design", 1, 2, "Spring", 3),
+    # Year 2 (Default Active: Year 2, Semester 3 Fall)
+    ("CS201", "Data Structures", 2, 3, "Fall", 4),
+    ("MATH201", "Linear Algebra", 2, 3, "Fall", 3),
+    ("EE201", "Digital Logic", 2, 3, "Fall", 3),
+    ("STAT201", "Probability & Stats", 2, 3, "Fall", 3),
+    ("CS202", "Computer Architecture", 2, 4, "Spring", 4),
+    ("CS204", "Algorithms", 2, 4, "Spring", 4),
+    ("CS206", "Database Systems", 2, 4, "Spring", 3),
+    # Year 3
+    ("CS301", "Operating Systems", 3, 5, "Fall", 4),
+    ("CS303", "Computer Networks", 3, 5, "Fall", 3),
+    ("CS305", "Software Engineering", 3, 5, "Fall", 3),
+    ("CS302", "Machine Learning", 3, 6, "Spring", 4),
+    ("CS304", "Compilers", 3, 6, "Spring", 3),
+    ("CS306", "Distributed Systems", 3, 6, "Spring", 3),
+    # Year 4
+    ("CS401", "AI & Vision Systems", 4, 7, "Fall", 3),
+    ("CS403", "Cybersecurity", 4, 7, "Fall", 3),
+    ("CS491", "Senior Capstone I", 4, 7, "Fall", 4),
+    ("CS402", "Cloud & Edge Ops", 4, 8, "Spring", 3),
+    ("CS492", "Senior Capstone II", 4, 8, "Spring", 4),
+]
+
+
+def fetch_curriculum(conn):
+    profile = dict(conn.execute("SELECT * FROM student_profile WHERE id=1").fetchone())
+    courses = [dict(code=code, name=name, year=year, semester=semester, term=term, credits=credits)
+               for code, name, year, semester, term, credits in _CATALOG]
+    return {"profile": profile, "courses": courses,
+            "current_courses": [c for c in courses if c["semester"] == profile["current_semester"]]}
+
+
+def _seed_demo_exams(conn):
+    """Seed the empty demo calendar once, without re-adding removed or imported exams."""
+    if conn.execute("SELECT 1 FROM finals LIMIT 1").fetchone():
+        return
+    today = utc_now().date()
+    finals_seed = [
+        ("Calc II", (today + timedelta(days=2)).isoformat(), "09:30", 5, 2, "Hall A-101", "Series convergence, polar integrals, Taylor polynomials"),
+        ("Data Structures", (today + timedelta(days=4)).isoformat(), "13:00", 4, 3, "CS-204", "Graphs, Dijkstra, dynamic programming, AVL trees"),
+        ("Linear Algebra", (today + timedelta(days=6)).isoformat(), "10:00", 3, 4, "Eng-B202", "Eigenvalues, SVD, orthogonality proofs"),
+        ("Physics II", (today + timedelta(days=8)).isoformat(), "14:30", 4, 2, "Sci-110", "Maxwell equations, induction, optics"),
+    ]
+    conn.executemany(
+        "INSERT INTO finals (course, exam_date, exam_time, difficulty, confidence, location, notes, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        [(*row, iso_now()) for row in finals_seed],
+    )
+
+
+    if conn.execute("SELECT 1 FROM study_logs LIMIT 1").fetchone():
+        return
+    # 7. Past 7 days of study logs
+    logs_seed = [
+        ("Data Structures", "LIB-01", "library", 75, 0, 0, 100, "pomodoro", iso_offset(days=-6, hours=-2)),
+        ("Calc II", "LIB-03", "library", 50, 2, 48, 86, "pomodoro", iso_offset(days=-5, hours=-3)),
+        ("Linear Algebra", "CMP-01", "campus", 60, 1, 22, 92, "pomodoro", iso_offset(days=-4, hours=-1)),
+        ("Data Structures", "LIB-02", "library", 90, 0, 0, 100, "pomodoro", iso_offset(days=-3, hours=-4)),
+        ("Physics II", "CMP-03", "campus", 35, 3, 95, 72, "pomodoro", iso_offset(days=-2, hours=-2)),
+        ("Calc II", "LIB-03", "library", 50, 1, 19, 93, "pomodoro", iso_offset(days=-1, hours=-3)),
+        ("Data Structures", "LIB-02", "library", 25, 0, 0, 100, "pomodoro", iso_offset(hours=-3)),
+    ]
+    conn.executemany(
+        """
+        INSERT INTO study_logs
+            (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        """,
+        logs_seed,
+    )
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_timetable (code TEXT PRIMARY KEY, day TEXT NOT NULL, starts TEXT NOT NULL, ends TEXT NOT NULL, room TEXT NOT NULL);
@@ -50,11 +132,13 @@ CREATE TABLE IF NOT EXISTS agent_actions (
 def connect() -> sqlite3.Connection:
     conn = get_conn()
     conn.executescript(SCHEMA)
+    conn.execute("BEGIN IMMEDIATE")
     if not conn.execute("SELECT 1 FROM agent_timetable LIMIT 1").fetchone():
+        _seed_demo_exams(conn)
         conn.executemany("INSERT OR IGNORE INTO agent_timetable VALUES (?,?,?,?,?)", [(c, DAYS[d], f"{h:02d}:00", f"{h + 3:02d}:00", f"Room {101 + i}") for i, (c, (d, h)) in enumerate(_TIMETABLE.items())])
         conn.executemany("INSERT OR IGNORE INTO agent_results VALUES (?,?)", _RESULTS.items())
         conn.executemany("INSERT OR IGNORE INTO agent_progress VALUES (?,?,?,?)", [(c, *v) for c, v in _CURRENT.items()])
-        conn.commit()
+    conn.commit()
     return conn
 
 

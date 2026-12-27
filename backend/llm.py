@@ -7,10 +7,44 @@ import json
 import os
 import re
 import time
+from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 from PIL import Image, ImageOps
+
+
+class LLMUnavailableError(Exception):
+    """Raised when the local LLM server is offline, timed out, or returned invalid output."""
+
+
+def load_backend_env(env_path: Path | None = None) -> None:
+    """Load key=value pairs from backend/.env into os.environ without overriding existing vars."""
+    path = env_path or (Path(__file__).resolve().parent / ".env")
+    if not path.is_file():
+        return
+    try:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            if key:
+                os.environ.setdefault(key, val)
+    except OSError:
+        pass
+
+
+load_backend_env()
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8081/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen4-35B-A3B")
@@ -21,6 +55,11 @@ _llm_lock = asyncio.Lock()
 _queue_waiters = 0
 _active_task: str | None = None
 _last_latency_ms: int | None = None
+
+# Cache /health probes briefly so frequent UI polls don't stall if the model restarts
+_HEALTH_CACHE_TTL_SEC = 3.0
+_health_cache_ok = False
+_health_cache_ts = 0.0
 
 
 def get_ai_status() -> dict[str, Any]:
@@ -34,18 +73,25 @@ def get_ai_status() -> dict[str, Any]:
     }
 
 
-async def check_llm_health() -> bool:
+async def check_llm_health(force: bool = False) -> bool:
+    global _health_cache_ok, _health_cache_ts
+    now = time.monotonic()
+    if not force and _health_cache_ts > 0.0 and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SEC:
+        return _health_cache_ok
     base = LLM_BASE_URL.rstrip("/")
     if base.endswith("/v1"):
         health_url = base[:-3] + "/health"
     else:
         health_url = base + "/health"
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=1.5) as client:
             r = await client.get(health_url)
-            return r.status_code == 200
+            ok = r.status_code == 200
     except Exception:
-        return False
+        ok = False
+    _health_cache_ok = ok
+    _health_cache_ts = time.monotonic()
+    return ok
 
 
 def resize_image_bytes(raw_bytes: bytes, max_side: int = 768, quality: int = 82) -> bytes:
@@ -89,10 +135,13 @@ def extract_json(text: str) -> dict[str, Any]:
         except Exception:
             # Strip trailing commas before closing braces/brackets
             candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-            data = json.loads(candidate)
-            if isinstance(data, dict):
-                return data
-    raise ValueError(f"Could not parse JSON from model output: {text[:240]}")
+            try:
+                data = json.loads(candidate)
+                if isinstance(data, dict):
+                    return data
+            except Exception as exc:
+                raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}") from exc
+    raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
 
 
 async def _chat(
@@ -104,8 +153,10 @@ async def _chat(
 ) -> tuple[str, int]:
     global _queue_waiters, _active_task, _last_latency_ms
     _queue_waiters += 1
+    acquired = False
     try:
         async with _llm_lock:
+            acquired = True
             _queue_waiters = max(0, _queue_waiters - 1)
             _active_task = task_name
             t0 = time.perf_counter()
@@ -116,24 +167,36 @@ async def _chat(
                 "max_tokens": max_tokens,
                 "chat_template_kwargs": {"enable_thinking": enable_thinking},
             }
-            async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                r.raise_for_status()
-                body = r.json()
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                    r.raise_for_status()
+                    body = r.json()
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
+            except ValueError as exc:
+                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
             latency_ms = int((time.perf_counter() - t0) * 1000)
             _last_latency_ms = latency_ms
-            content = body["choices"][0]["message"].get("content", "") or ""
+            try:
+                content = body["choices"][0]["message"].get("content", "") or ""
+            except (KeyError, IndexError, TypeError) as exc:
+                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
             return content.strip(), latency_ms
     finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
         if _active_task == task_name:
             _active_task = None
-        if _queue_waiters > 0 and not _llm_lock.locked():
-            _queue_waiters = 0
 
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
     """Universal VLM router: classify any campus photo into meal, lost_found, or complaint."""
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Classify this campus photo into EXACTLY one route:\n"
@@ -170,7 +233,7 @@ async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, An
 
 
 async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, Any], int]:
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         f"Estimate the queue/crowd size in this photo for '{venue}'. "
@@ -189,7 +252,7 @@ async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, A
 
 
 async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[str, Any], int]:
-    resized = resize_image_bytes(image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Inspect this found campus item photo.\n"
@@ -220,7 +283,7 @@ async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[s
 async def analyze_complaint(image_bytes: bytes | None, note: str, building: str) -> tuple[dict[str, Any], int]:
     user_content: list[dict[str, Any]] = []
     if image_bytes:
-        resized = resize_image_bytes(image_bytes, max_side=768)
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
         user_content.append({"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}})
     user_content.append(
         {
@@ -303,3 +366,242 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
         temperature=0.3,
         max_tokens=450,
     )
+
+
+FINALS_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_courses",
+            "description": "Return the student's active semester courses (code and name) to filter faculty-wide schedules.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_existing_finals",
+            "description": "Return exams already saved in the student's finals calendar to avoid duplicates.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_final_exam",
+            "description": "Add or update one final exam in the student's calendar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "course": {"type": "string", "description": "Course code and/or name, e.g. 'MBM203 Veri Yapıları ve Algoritmalar'"},
+                    "exam_date": {"type": "string", "description": "ISO date YYYY-MM-DD"},
+                    "exam_time": {"type": "string", "description": "24h time HH:MM"},
+                    "location": {"type": "string", "description": "Room/hall if given, else empty string"},
+                    "notes": {"type": "string", "description": "Extra note like section/group/exam duration"},
+                    "difficulty": {"type": "integer", "minimum": 1, "maximum": 5},
+                },
+                "required": ["course", "exam_date", "exam_time"],
+            },
+        },
+    },
+]
+
+
+async def _chat_raw(
+    messages: list[dict[str, Any]],
+    task_name: str,
+    tools: list[dict[str, Any]] | None = None,
+    temperature: float = 0.1,
+    max_tokens: int = 3072,
+) -> tuple[dict[str, Any], int]:
+    global _queue_waiters, _active_task, _last_latency_ms
+    _queue_waiters += 1
+    acquired = False
+    try:
+        async with _llm_lock:
+            acquired = True
+            _queue_waiters = max(0, _queue_waiters - 1)
+            _active_task = task_name
+            t0 = time.perf_counter()
+            payload: dict[str, Any] = {
+                "model": LLM_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                    r.raise_for_status()
+                    body = r.json()
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
+            except ValueError as exc:
+                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            _last_latency_ms = latency_ms
+            try:
+                return body["choices"][0]["message"], latency_ms
+            except (KeyError, IndexError, TypeError) as exc:
+                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
+    finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
+        if _active_task == task_name:
+            _active_task = None
+
+
+async def _stream_chat(
+    messages: list[dict[str, Any]],
+    task_name: str,
+    temperature: float = 0.25,
+    max_tokens: int = 450,
+) -> AsyncIterator[str]:
+    """Stream SSE text deltas directly from llama-server under the single -np 1 lock."""
+    global _queue_waiters, _active_task, _last_latency_ms
+    _queue_waiters += 1
+    acquired = False
+    try:
+        async with _llm_lock:
+            acquired = True
+            _queue_waiters = max(0, _queue_waiters - 1)
+            _active_task = task_name
+            t0 = time.perf_counter()
+            payload: dict[str, Any] = {
+                "model": LLM_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": True,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            try:
+                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
+                    async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
+                        r.raise_for_status()
+                        async for line in r.aiter_lines():
+                            if not line or not line.startswith("data:"):
+                                continue
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data)
+                                delta = chunk["choices"][0].get("delta", {}).get("content")
+                                if delta:
+                                    yield delta
+                            except Exception:
+                                continue
+            except httpx.TimeoutException as exc:
+                raise LLMUnavailableError(f"Local LLM stream timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
+            except httpx.HTTPStatusError as exc:
+                raise LLMUnavailableError(f"Local LLM stream returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
+            except httpx.RequestError as exc:
+                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
+            _last_latency_ms = int((time.perf_counter() - t0) * 1000)
+    finally:
+        if not acquired:
+            _queue_waiters = max(0, _queue_waiters - 1)
+        if _active_task == task_name:
+            _active_task = None
+
+
+async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
+    prompt = (
+        "Answer the student's campus question using ONLY the live campus data below.\n"
+        "Strict privacy rule: never invent or reveal private owner names or ID numbers for sensitive/redacted items—tell the student to use Lost & Found 'Verify Match' instead.\n"
+        "Be concise, practical, and direct (bullet points welcome, max ~120 words).\n\n"
+        f"LIVE CAMPUS DATA:\n{context}\n\n"
+        f"QUESTION: {question}"
+    )
+    async for tok in _stream_chat(
+        [
+            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "user", "content": prompt},
+        ],
+        task_name="rag_stream",
+        temperature=0.2,
+        max_tokens=360,
+    ):
+        yield tok
+
+
+async def stream_study_plan(question: str, context: str) -> AsyncIterator[str]:
+    prompt = (
+        "You are a practical university Study Assistant helping a student plan for upcoming finals.\n"
+        "Use their EXACT exam dates, confidence ratings, weekly study hours, and focus/distraction metrics below.\n"
+        "Give a clear priority order, explain why (urgency vs low confidence vs low hours), and suggest specific next Pomodoro blocks (25m or 50m) plus 1 concrete focus tip if distractions are high.\n"
+        "Keep it crisp and actionable (max ~180 words).\n\n"
+        f"STUDENT STUDY DATA:\n{context}\n\n"
+        f"STUDENT QUESTION: {question}"
+    )
+    async for tok in _stream_chat(
+        [
+            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "user", "content": prompt},
+        ],
+        task_name="study_plan_stream",
+        temperature=0.3,
+        max_tokens=450,
+    ):
+        yield tok
+
+
+async def run_finals_single_shot(
+    tool_executor,
+    extracted_text: str | None = None,
+    image_bytes: bytes | None = None,
+    filter_active_semester: bool = True,
+    active_courses_hint: list[str] | None = None,
+    default_year: int = 2027,
+) -> tuple[str, list[dict[str, Any]], int]:
+    """Single-shot structured extraction (1 LLM call instead of a 3-round tool loop)."""
+    filter_rule = (
+        f"ONLY include exams matching the student's active semester courses: {', '.join(active_courses_hint or [])}. Skip all other courses."
+        if (filter_active_semester and active_courses_hint)
+        else "Include ALL final exams visible in the schedule."
+    )
+    sys_prompt = (
+        "Extract final exams as STRICT valid JSON ONLY (no markdown fences, no commentary).\n"
+        f"- {filter_rule}\n"
+        f"- Convert dates like '12.01.2027', '12 Ocak', or '12/01' to ISO YYYY-MM-DD (default year: {default_year}).\n"
+        "- Convert times to 24h HH:MM (default '09:00' if missing).\n"
+        'Schema: {"finals": [{"course": "CODE Name", "exam_date": "YYYY-MM-DD", "exam_time": "HH:MM", "location": "", "notes": "", "difficulty": 3}]}'
+    )
+
+    user_content: Any
+    if image_bytes:
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=1024, quality=88)
+        user_content = [
+            {"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}},
+            {"type": "text", "text": "Extract all matching final exams from this screenshot as JSON."},
+        ]
+    else:
+        user_content = f"Extract all matching final exams from this table as JSON:\n\n{extracted_text or ''}"
+
+    raw_text, ms = await _chat(
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        task_name="finals_import_fast",
+        temperature=0.05,
+        max_tokens=2048,
+    )
+    data = extract_json(raw_text)
+    exams = data.get("finals") or data.get("exams") or []
+    tool_log: list[dict[str, Any]] = []
+    for ex in exams:
+        if isinstance(ex, dict) and ex.get("course") and ex.get("exam_date"):
+            res = tool_executor("add_final_exam", ex)
+            tool_log.append({"tool": "add_final_exam", "args": ex, "result": res})
+    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot Qwen4 call."
+    return summary, tool_log, ms

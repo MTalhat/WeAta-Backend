@@ -21,7 +21,7 @@ import exam_sample
 import exam_sources as sources
 import llm
 from db import iso_now
-from helpers import fetch_curriculum
+from agent_records import fetch_curriculum
 
 router = APIRouter(prefix="/api/exam-prep", tags=["Exam Prep"])
 
@@ -157,7 +157,11 @@ def api_delete_file(file_id: int):
 
 async def _ask(task: str, system: str, user: str, **options: Any) -> dict[str, Any]:
     text, _ = await llm._chat([{"role": "system", "content": system}, {"role": "user", "content": user}], task, **options)
-    return llm.extract_json(text)
+    try:
+        return llm.extract_json(text)
+    except llm.LLMUnavailableError as err:
+        # A response arrived, but malformed output must be rejected like a bad draft.
+        raise ValueError("Invalid question JSON.") from err
 
 
 def _same_question(a: str, b: str) -> bool:
