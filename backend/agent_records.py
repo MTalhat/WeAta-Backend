@@ -8,6 +8,8 @@ from __future__ import annotations
 import secrets
 from datetime import timedelta
 import sqlite3
+
+import club_records
 from html import escape
 from typing import Any
 
@@ -131,7 +133,7 @@ CREATE TABLE IF NOT EXISTS agent_actions (
 
 def connect() -> sqlite3.Connection:
     conn = get_conn()
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA + club_records.SCHEMA)
     conn.execute("BEGIN IMMEDIATE")
     if not conn.execute("SELECT 1 FROM agent_timetable LIMIT 1").fetchone():
         _seed_demo_exams(conn)
@@ -149,6 +151,11 @@ def table(title: str, columns: list[str], rows: list[list[Any]], note: str = "",
 
 def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
     q = " ".join(text.casefold().split())
+    aliases = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats",
+               "veri yapilari": "Data Structures", "lineer cebir": "Linear Algebra",
+               "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
+               "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
+    q = aliases.get(club_records.fold(q), q).casefold()
     exact = [c for c in courses if q in (c["code"].casefold(), c["name"].casefold(), f"{c['code']} {c['name']}".casefold())]
     found = exact or [c for c in courses if q and q in c["name"].casefold()]
     if len({c["code"] for c in found}) == 1:

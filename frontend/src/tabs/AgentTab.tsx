@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, ExternalLink, Loader2, Send, ShieldCheck, X } from 'lucide-react'
 import { apiJson } from '../api'
+import ClubsTab from './ClubsTab'
 import ExamPrep from './ExamPrep'
 
 interface Action {
@@ -15,6 +16,8 @@ interface Action {
 
 interface ToolResult {
   tool: string
+  page?: string
+  data?: any
   ok: boolean
   error?: string
   title?: string
@@ -34,32 +37,36 @@ interface Msg {
 type RunTool = (label: string, tool: string, args?: object) => void
 
 const LOOK_UP: [string, string, object?][] = [
-  ["Today's classes", 'my_timetable', { day: 'today' }],
-  ['Weekly timetable', 'my_timetable'],
-  ['Grades', 'my_grades'],
-  ['Transcript', 'my_transcript'],
-  ['Attendance', 'my_attendance'],
-  ['Final exams', 'exam_calendar'],
-  ['Study today', 'study_progress'],
+  ["Bugünkü dersler", 'my_timetable', { day: 'today' }],
+  ['Haftalık program', 'my_timetable'],
+  ['Notlar', 'my_grades'],
+  ['Transkript', 'my_transcript'],
+  ['Devamsızlık', 'my_attendance'],
+  ['Finaller', 'exam_calendar'],
+  ['Bugünkü çalışmalar', 'study_progress'],
 ]
 const ERRANDS: [string, string, object?][] = [
-  ['Prepare my study schedule', 'prepare_study_schedule'],
-  ['Plan next semester', 'prepare_registration'],
-  ['Get a student certificate', 'prepare_document', { kind: 'student_certificate' }],
-  ['Get my transcript document', 'prepare_document', { kind: 'transcript' }],
+  ['Çalışma planı hazırla', 'prepare_study_schedule'],
+  ['Gelecek dönemi planla', 'prepare_registration'],
+  ['Öğrenci belgesi al', 'prepare_document', { kind: 'student_certificate' }],
+  ['Transkript belgesi al', 'prepare_document', { kind: 'transcript' }],
 ]
 
-/** FastAPI errors arrive as a JSON string inside Error.message. */
+type Page = 'home' | 'agent' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
 function errorText(e: any): string {
   try {
     const { detail } = JSON.parse(e.message)
     return typeof detail === 'string' ? detail : 'Please check the fields and try again.'
   } catch {
-    return 'Something went wrong. Please try again.'
+    return e instanceof Error ? e.message : 'İşlem başarısız. Tekrar dene.'
   }
 }
 
-export default function AgentTab() {
+export default function AgentTab({ active, onPage }: { active: boolean; onPage: (page: Page) => void }) {
+  const [clubs, setClubs] = useState(false)
+  const [focus, setFocus] = useState('')
+  const [revision, setRevision] = useState(0)
+  const started = useRef(false)
   const [messages, setMessages] = useState<Msg[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -67,19 +74,21 @@ export default function AgentTab() {
   const latest = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (!active || started.current) return
+    started.current = true
     apiJson('/api/agent/actions')
       .then(({ actions }: { actions: Action[] }) => {
         const waiting = actions.filter((a) => a.status === 'pending')
         if (waiting.length) {
-          setMessages((m) => [{ role: 'assistant', text: 'These are still waiting for your approval.', results: waiting.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m])
+          setMessages((m) => [{ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: waiting.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m])
         }
       })
-      .catch(() => {})
-  }, [])
+      .catch(e => add({ role: 'assistant', text: errorText(e) }))
+  }, [active])
 
   useEffect(() => {
-    latest.current?.scrollIntoView({ block: 'start' })
-  }, [messages])
+    if (active && view === 'agent') latest.current?.scrollIntoView({ block: 'nearest' })
+  }, [messages, active, view])
 
   const add = (m: Msg) => setMessages((all) => [...all, m])
 
@@ -88,7 +97,21 @@ export default function AgentTab() {
     add({ role: 'user', text: question })
     setBusy(true)
     try {
-      add(await call())
+      const answer = await call()
+      const results = answer.results || []
+      const cardIds = new Set(results.flatMap(r => r.action ? [r.action.id] : []))
+      // An edit moves the same card to the latest turn, leaving only one approve button.
+      setMessages(all => [...all.map(m => !cardIds.size ? m : ({
+        ...m, results: m.results?.filter(r => !r.action || !cardIds.has(r.action.id)),
+      })), answer])
+      const page = results.find(r => r.page)?.page
+      if (page === 'clubs') {
+        setFocus(results.find(r => r.action)?.action?.payload.club_id || results.find(r => r.data?.[0])?.data[0].id || '')
+        setClubs(true)
+      } else if (page && ['home', 'agent', 'library', 'meal', 'rag', 'lost-found', 'complaints', 'study'].includes(page)) {
+        setClubs(false)
+        onPage(page as Page)
+      }
     } catch (e) {
       add({ role: 'assistant', text: errorText(e) })
     } finally {
@@ -110,54 +133,57 @@ export default function AgentTab() {
   const run: RunTool = (label, tool, args = {}) =>
     work(label, async () => {
       const res: ToolResult = await apiJson('/api/agent/run', { method: 'POST', body: JSON.stringify({ tool, args }) })
-      const text = !res.ok ? res.error || 'That did not work.' : res.needs_approval ? 'It is ready. Check it and approve.' : ''
+      const text = !res.ok ? res.error || 'That did not work.' : res.needs_approval ? 'Kartı kontrol edip onaylayabilirsin.' : ''
       return { role: 'assistant', text, results: res.ok ? [res] : [] }
     })
 
   const lastQuestion = messages.map((m) => m.role).lastIndexOf('user')
 
   return (
-    <div className={`${view === 'exam' ? 'max-w-5xl' : 'max-w-3xl'} mx-auto space-y-4`}>
+    <div className={`${clubs ? 'max-w-6xl' : view === 'exam' ? 'max-w-5xl' : 'max-w-3xl'} mx-auto space-y-4`}>
       <div className="flex gap-1 w-fit p-1 rounded-xl bg-slate-900 border border-slate-800">
-        {([['agent', 'Agent'], ['exam', 'Exam prep']] as const).map(([id, label]) => (
+        {([['agent', 'Sohbet'], ['exam', 'Sınav hazırlığı']] as const).map(([id, label]) => (
           <button key={id} aria-pressed={view === id} onClick={() => setView(id)} className={`px-4 py-2 rounded-lg text-sm font-medium ${view === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>
             {label}
           </button>
         ))}
+        <button aria-pressed={view === 'agent' && clubs} onClick={() => { setView('agent'); setClubs(view !== 'agent' || !clubs) }}
+          className="px-3 py-2 rounded-lg text-sm text-teal-300 aria-pressed:bg-teal-400/10">Kulüpler</button>
       </div>
 
       {view === 'exam' && (
         <ExamPrep onSchedule={() => { setView('agent'); run('Prepare my study schedule with the topics I got wrong', 'prepare_study_schedule') }} />
       )}
 
-      <div className={view === 'agent' ? 'space-y-4' : 'hidden'}>
+      <div className={view === 'agent' ? (clubs ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start' : '') : 'hidden'}>
+      <div className="min-w-0 space-y-4">
       <div>
-        <h1 className="text-xl font-bold text-white">Campus Agent</h1>
+        <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
         <p className="text-sm text-slate-400 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> It does the work. You approve the last step.
+          <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. Demo verileri kullanılır.
         </p>
       </div>
 
-      <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Conversation">
+      <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Sohbet">
         {!messages.length && (
           <div className="grid sm:grid-cols-2 gap-5">
-            <Shortcuts title="Do it for me" items={ERRANDS} run={run} busy={busy} />
-            <Shortcuts title="Look it up" items={LOOK_UP} run={run} busy={busy} />
+            <Shortcuts title="İşlem hazırla" items={ERRANDS} run={run} busy={busy} />
+            <Shortcuts title="Bilgilerime bak" items={LOOK_UP} run={run} busy={busy} />
           </div>
         )}
         {messages.map((m, i) => (
           <div key={i} ref={i === lastQuestion ? latest : undefined} className={`scroll-mt-20 md:scroll-mt-0 ${m.role === 'user' ? 'flex justify-end' : 'space-y-3'}`}>
             {m.text && (
-              <div className={`max-w-[88%] w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
+              <div className={`max-w-[92%] break-words w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
                 {m.text}
               </div>
             )}
-            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} /> : <ResultTable key={j} result={r} run={run} busy={busy} />))}
+            {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} locked={busy} onDecision={() => setRevision(n => n + 1)} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
         ))}
         {busy && (
           <div className="flex items-center gap-2 text-sm text-teal-300" role="status">
-            <Loader2 className="w-4 h-4 animate-spin" /> Working on it…
+            <Loader2 className="w-4 h-4 animate-spin" /> Kontrol ediyorum…
           </div>
         )}
       </div>
@@ -177,14 +203,16 @@ export default function AgentTab() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           maxLength={2000}
-          aria-label="Message to the agent"
-          placeholder="Write to my advisor about course selection"
+          aria-label="Asistana yaz"
+          placeholder="Bir soru sor veya işlem iste…"
           className="flex-1 min-w-0 rounded-2xl bg-slate-900 border border-slate-700 px-4 py-3 text-sm focus:outline-none focus:border-teal-400"
         />
         <button type="submit" disabled={busy || !input.trim()} className="px-5 rounded-2xl bg-teal-400 hover:bg-teal-300 disabled:opacity-40 text-slate-950 font-semibold flex items-center gap-1.5">
-          <Send className="w-4 h-4" /> Send
+          <Send className="w-4 h-4" /> Gönder
         </button>
       </form>
+      </div>
+      {clubs && <ClubsTab busy={busy} run={run} revision={revision} focus={focus} close={() => setClubs(false)} />}
       </div>
     </div>
   )
@@ -209,8 +237,8 @@ function ResultTable({ result, run, busy }: { result: ToolResult; run: RunTool; 
   if (!result.columns) return null
   // Rows of these two tables lead to the obvious next errand for that course.
   const next: Record<string, [string, (row: (string | number)[]) => void]> = {
-    my_transcript: ['Get document', (row) => run(`Course result: ${row[1]}`, 'prepare_document', { kind: 'course_result', course: String(row[1]) })],
-    my_grades: ['Final needed?', (row) => run(`Final needed: ${row[0]}`, 'final_needed', { course: String(row[0]) })],
+    my_transcript: ['Belge al', (row) => run(`Course result: ${row[1]}`, 'prepare_document', { kind: 'course_result', course: String(row[1]) })],
+    my_grades: ['Finalde kaç lazım?', (row) => run(`Final needed: ${row[0]}`, 'final_needed', { course: String(row[0]) })],
   }
   const follow = next[result.tool]
   return (
@@ -245,7 +273,7 @@ function ResultTable({ result, run, busy }: { result: ToolResult; run: RunTool; 
   )
 }
 
-function ApprovalCard({ initial }: { initial: Action }) {
+function ApprovalCard({ initial, locked, onDecision }: { initial: Action; locked: boolean; onDecision: () => void }) {
   const [action, setAction] = useState(initial)
   const [draft, setDraft] = useState(initial.payload)
   const [busy, setBusy] = useState(false)
@@ -262,6 +290,7 @@ function ApprovalCard({ initial }: { initial: Action }) {
         await apiJson(`/api/agent/actions/${action.id}/message`, { method: 'PUT', body: JSON.stringify(draft) })
       }
       setAction(await apiJson(`/api/agent/actions/${action.id}/${what}`, { method: 'POST' }))
+      onDecision()
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -274,18 +303,18 @@ function ApprovalCard({ initial }: { initial: Action }) {
     <section className={`rounded-2xl border p-4 space-y-3 ${waiting ? 'border-amber-400/50 bg-amber-400/5' : 'border-slate-800 bg-slate-950/50'}`}>
       <div className="flex items-start justify-between gap-3">
         <h3 className="font-semibold text-white">{action.title}</h3>
-        <span className={`text-xs whitespace-nowrap pt-1 ${waiting ? 'text-amber-300' : 'text-slate-400'}`}>{waiting ? 'Waiting for you' : action.status === 'done' ? 'Approved' : 'Cancelled'}</span>
+        <span className={`text-xs whitespace-nowrap pt-1 ${waiting ? 'text-amber-300' : 'text-slate-400'}`}>{waiting ? 'Onay bekliyor' : action.status === 'done' ? 'Onaylandı' : 'İptal edildi'}</span>
       </div>
 
       {isMessage && waiting ? (
         <div className="grid gap-2 text-xs text-slate-400">
-          <label>To<input className={field} value={draft.recipient} maxLength={120} onChange={(e) => setDraft({ ...draft, recipient: e.target.value })} /></label>
-          <label>Subject<input className={field} value={draft.subject} maxLength={150} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} /></label>
-          <label>Message<textarea className={field} rows={6} value={draft.body} maxLength={3000} onChange={(e) => setDraft({ ...draft, body: e.target.value })} /></label>
+          <label>Kime<input className={field} value={draft.recipient} maxLength={120} onChange={(e) => setDraft({ ...draft, recipient: e.target.value })} /></label>
+          <label>Konu<input className={field} value={draft.subject} maxLength={150} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} /></label>
+          <label>Mesaj<textarea className={field} rows={3} value={draft.body} maxLength={3000} onChange={(e) => setDraft({ ...draft, body: e.target.value })} /></label>
         </div>
       ) : (
         <dl className="grid gap-2 text-sm">
-          {Object.entries(action.details).map(([name, value]) => (
+          {Object.entries(action.details).filter(([name]) => name !== 'operation').map(([name, value]) => (
             <div key={name}>
               <dt className="text-xs text-slate-400">{name}</dt>
               <dd className="text-slate-200 whitespace-pre-wrap break-words">
@@ -298,11 +327,11 @@ function ApprovalCard({ initial }: { initial: Action }) {
 
       {waiting && (
         <div className="flex gap-2">
-          <button disabled={busy} onClick={() => decide('approve')} className="px-4 py-2.5 rounded-xl bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 font-semibold text-sm flex items-center gap-1.5">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Approve
+          <button disabled={busy || locked} onClick={() => decide('approve')} className="px-4 py-2.5 rounded-xl bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 font-semibold text-sm flex items-center gap-1.5">
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Onayla
           </button>
-          <button disabled={busy} onClick={() => decide('cancel')} className="px-4 py-2.5 rounded-xl border border-slate-600 hover:border-slate-400 disabled:opacity-50 text-slate-200 text-sm flex items-center gap-1.5">
-            <X className="w-4 h-4" /> Cancel
+          <button disabled={busy || locked} onClick={() => decide('cancel')} className="px-4 py-2.5 rounded-xl border border-slate-600 hover:border-slate-400 disabled:opacity-50 text-slate-200 text-sm flex items-center gap-1.5">
+            <X className="w-4 h-4" /> Vazgeç
           </button>
         </div>
       )}
@@ -312,7 +341,7 @@ function ApprovalCard({ initial }: { initial: Action }) {
       </div>
       {action.result?.url && (
         <a href={action.result.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm text-teal-300 underline underline-offset-4">
-          <ExternalLink className="w-4 h-4" /> Open document
+          <ExternalLink className="w-4 h-4" /> Belgeyi aç
         </a>
       )}
     </section>

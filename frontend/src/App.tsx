@@ -288,7 +288,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
-        {tab === 'agent' && <AgentTab />}
+        <div hidden={tab !== 'agent'}><AgentTab active={tab === 'agent'} onPage={goTab} /></div>
         {tab === 'meal' && <MealTab />}
         {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}
