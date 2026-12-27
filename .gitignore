@@ -16,4 +16,6 @@ frontend/dist/
 # Environment & OS
 .env
 .env.*
+!.env.example
+!backend/.env.example
 .DS_Store
