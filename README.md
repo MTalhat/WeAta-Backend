@@ -46,6 +46,21 @@ Or run backend + built mockup UI together from the root:
 
 > `/api/agent/chat` uses tool calls, so start llama-server with `--jinja`. The other agent endpoints work without the LLM.
 
+### Agent checks
+
+Run from `backend/` with the virtual environment active.
+
+```bash
+python -m unittest discover -s tests
+python tests/eval_agent.py --output runs.jsonl
+```
+
+The unit tests use scripted responses. The second command runs 15 scenarios three times against a loopback model. Each run starts with a new temporary database. The evaluator checks the chat reply, tools, pending cards, and database before and after a simulated student click. Suggestions never register courses. Study progress changes require approval. Approved messages stay in the demo outbox.
+
+Use `--case mesaj --runs 1` for a single example. Choose a new output filename each time. The JSONL contains synthetic conversations and tool names. A failed check exits nonzero.
+
+For an explicitly authorized paid evaluation only, set `OPENROUTER_API_KEY` in the evaluator process and add `--openrouter --budget <remaining-USD>` (maximum 0.10 per invocation). This sends the agent instructions, tool schemas, synthetic turns and tool responses to Qwen 4 35B A3B via OpenRouter. The app's local model settings stay unchanged.
+
 ## Teammate Git Workflow
 ```bash
 git pull origin main

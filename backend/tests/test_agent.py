@@ -53,6 +53,40 @@ class ScriptedModel:
 
 
 class PlanningTest(unittest.TestCase):
+    def test_completion_requests_evidence_for_marks_and_sessions(self):
+        def payload(text, *extra):
+            return agent.completion_payload([{"role": "user", "content": text}, *extra], agent.tool_schemas())
+
+        question = "Bugünkü Physics II çalışmamı bitirdim, işaretle."
+        for text, names in [(question, {"study_progress"}),
+                            ("Finalden kaç almalıyım?", {"my_grades", "final_needed"})]:
+            request = payload(text)
+            self.assertEqual(request["tool_choice"], "required")
+            self.assertEqual({t["function"]["name"] for t in request["tools"]}, names)
+        lookup = {"role": "assistant", **call("study_progress")}
+        result = {"role": "tool", "content": json.dumps({"ok": True, "rows": [[3, "Physics II", "Optics", 90, "no"]]})}
+        change = payload(question, lookup, result)
+        self.assertEqual(change["tool_choice"], "required")
+        self.assertEqual([t["function"]["name"] for t in change["tools"]], ["prepare_session_done"])
+        self.assertEqual(payload("Bugünkü çalışmamı işaretle.", lookup, result)["tool_choice"], "auto")
+        self.assertEqual(payload("İlk finalim ne zaman?")["tool_choice"], "auto")
+        self.assertEqual(payload("Finale kaç gün kaldı?")["tool_choice"], "auto")
+        self.assertEqual(payload("Harcımı öde.")["tool_choice"], "auto")
+        self.assertNotIn("tools", agent.completion_payload([{"role": "user", "content": question}], []))
+
+    def test_only_mark_calculations_force_the_grade_tools(self):
+        def forced(text):
+            return agent._required_tools([{"role": "user", "content": text}])
+
+        for text in ("Finalden kaç almam lazım?", "Olasılık dersinde ortalamam 70 olsun istiyorum, finalden kaç gerekir?",
+                     "Final notum en az kaç olmalı?", "Finalden kaç puan almalıyım?", "Hedef ortalamam 70, finalden ne gerekir?",
+                     "What do I need on the final?", "Which final mark is required to pass?"):
+            self.assertEqual(forced(text), {"my_grades", "final_needed"}, text)
+        for text in ("Kaç finalim var?", "Final haftasında kaç sınavım var?", "Kaç finale girmem gerekiyor?",
+                     "Finaller için kaç ders almalıyım?", "Finalde kaç sorudan sorumluyum?", "Finalim saat kaçta?",
+                     "Finaller için hedefim günde 3 saat çalışmak.", "How many finals do I need to take?"):
+            self.assertEqual(forced(text), set(), text)
+
     def test_finds_the_plan_a_greedy_pick_misses(self):
         plan = best_course_plan([course("A", 6, "Monday", "09:00", "15:00"), course("B", 5, "Monday", "09:00", "12:00"), course("C", 5, "Monday", "12:00", "15:00")], 30)
         self.assertEqual({c["code"] for c in plan}, {"B", "C"})
@@ -164,6 +198,34 @@ class ApiTest(unittest.TestCase):
         self.assertIn("Several courses match", self.run_tool("my_transcript", course="Calc")["error"])
         self.assertIn("No course matches", self.run_tool("my_grades", course="Chemistry")["error"])
 
+    def test_course_suggestion_cannot_replace_or_create_a_registration(self):
+        old = self.prepare("prepare_registration")
+        plan = self.run_tool("suggest_registration", free_day="Monday")
+        self.assertTrue(plan["ok"])
+        self.assertEqual({r[0] for r in plan["rows"]}, {"PHYS102", "CS206"})
+        self.assertEqual(self.count("agent_actions"), 1)
+        self.assertEqual(self.count("agent_registration"), 0)
+        self.assertEqual(self.decide(old).status_code, 200)
+
+    def test_invalid_exam_date_is_reported_and_never_scheduled(self):
+        conn = records.connect()
+        try:
+            exam = conn.execute("SELECT * FROM finals LIMIT 1").fetchone()
+            conn.execute("UPDATE finals SET exam_date='2027-02-31' WHERE id=?", (exam["id"],))
+            conn.commit()
+            calendar = self.run_tool("exam_calendar")
+            self.assertNotIn(exam["course"], [r[2] for r in calendar["rows"]])
+            self.assertEqual(calendar["skipped"], [exam["course"]])
+            result = self.run_tool("prepare_study_schedule")
+            self.assertEqual(result["skipped"], calendar["skipped"])
+            self.assertIn(exam["course"], result["action"]["details"]["Skipped"])
+            self.assertEqual(self.decide(result["action"]).json()["result"]["skipped"], calendar["skipped"])
+            self.assertFalse(conn.execute("SELECT 1 FROM agent_sessions WHERE final_id=?", (exam["id"],)).fetchone())
+        finally:
+            conn.execute("UPDATE finals SET exam_date=? WHERE id=?", (exam["exam_date"], exam["id"]))
+            conn.commit()
+            conn.close()
+
     # --- approval ---
 
     def test_nothing_is_finished_before_approval(self):
@@ -216,6 +278,41 @@ class ApiTest(unittest.TestCase):
             conn.commit()
             conn.close()
 
+    def test_changed_plan_needs_a_new_card(self):
+        self.decide(self.prepare("prepare_registration", free_day="Monday"))
+        waiting = [self.prepare("prepare_registration"), self.prepare("prepare_study_schedule", daily_minutes=60)]
+        tomorrow = agent.utc_now() + timedelta(days=1)
+        conn = records.connect()
+        try:
+            before = [tuple(r) for r in conn.execute("SELECT * FROM agent_registration")]
+            conn.execute("UPDATE agent_timetable SET day='Monday' WHERE code='CS206'")
+            conn.commit()
+            with patch.object(agent, "utc_now", lambda: tomorrow):
+                for action in waiting:
+                    response = self.decide(action)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertIn("Ask for a new one", response.json()["detail"])
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT * FROM agent_registration")], before)
+            self.assertEqual(self.count("agent_sessions"), 0)
+        finally:
+            conn.execute("UPDATE agent_timetable SET day='Thursday' WHERE code='CS206'")
+            conn.commit()
+            conn.close()
+
+    def test_one_course_plan_keeps_the_other_courses(self):
+        def others():
+            conn = records.connect()
+            try:
+                return [tuple(r) for r in conn.execute("SELECT * FROM agent_sessions WHERE course<>'Calc II' ORDER BY id")]
+            finally:
+                conn.close()
+        self.decide(self.prepare("prepare_study_schedule"))
+        before = others()
+        action = self.prepare("prepare_study_schedule", course="Calc II", daily_minutes=50)
+        self.assertEqual(set(action["details"]["Also kept, on top of this daily time"]), {r[2] for r in before})
+        self.assertEqual(self.decide(action).status_code, 200)
+        self.assertEqual(others(), before)
+
     # --- errands ---
 
     def test_study_schedule_has_topics_and_keeps_finished_sessions(self):
@@ -223,10 +320,21 @@ class ApiTest(unittest.TestCase):
         today = self.run_tool("study_progress")["rows"]
         self.assertEqual(sum(r[3] for r in today), 100)
         self.assertNotIn("Course notes", [r[2] for r in today])
-        self.assertEqual(self.run_tool("set_session_done", session_id=today[0][0])["rows"][0][4], "yes")
+        change = self.prepare("prepare_session_done", session_id=today[0][0])
+        self.assertEqual(self.run_tool("study_progress")["rows"][0][4], "no")
+        self.assertEqual(self.decide(change).status_code, 200)
+        self.assertEqual(self.run_tool("study_progress")["rows"][0][4], "yes")
         self.decide(self.prepare("prepare_study_schedule", daily_minutes=50))
         self.assertIn([*today[0][:4], "yes"], self.run_tool("study_progress")["rows"])
-        self.assertFalse(self.run_tool("set_session_done", session_id=999999)["ok"])
+        self.assertFalse(self.run_tool("prepare_session_done", session_id=999999)["ok"])
+
+    def test_model_cannot_mark_study_done_without_a_click(self):
+        self.decide(self.prepare("prepare_study_schedule"))
+        session_id = self.run_tool("study_progress")["rows"][0][0]
+        self.assertFalse(self.run_tool("set_session_done", session_id=session_id)["ok"])
+        change = self.prepare("prepare_session_done", session_id=session_id)
+        self.decide(change, "cancel")
+        self.assertEqual(self.run_tool("study_progress")["rows"][0][4], "no")
 
     def test_documents_are_marked_as_samples_and_escaped(self):
         self.api.put("/api/curriculum/profile", json={"student_name": "<script>x</script>", "current_year": 2, "current_semester": 3})
@@ -254,6 +362,113 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.api.put(url, json=edited).status_code, 409)
 
     # --- chat ---
+
+    def test_pending_status_comes_from_db_even_on_the_next_turn(self):
+        reply, _ = self.chat(call("prepare_message", **self.MESSAGE), {"content": "Gönderdim, aldım ve kaydettim."}, message="Danışmanıma mesaj yaz.")
+        for text in (reply.json()["reply"], self.chat({"content": "Evet, gönderdim."}, message="Gönderdin mi?")[0].json()["reply"]):
+            self.assertIn("onay", text.lower())
+            self.assertNotRegex(text.lower(), "gönderdim|aldım|kaydettim")
+        self.assertEqual(self.count("agent_messages"), 0)
+        self.decide(reply.json()["actions"][0]["action"])
+        status, _ = self.chat({"content": "Evet, teslim edildi."}, message="Gönderdin mi?")
+        self.assertIn("gönderilmedi", status.json()["reply"].lower())
+
+    def test_waiting_card_does_not_hide_answers_to_other_questions(self):
+        self.prepare("prepare_document", kind="transcript")
+        for question, steps, answer in [
+            ("AGNO'm kaç?", [call("my_transcript")], "AGNO'n 2.46."),
+            ("Harcımı kayıtlı kartımdan öde.", [], "Ödeme yapamam."),
+            ("Merhaba, neler yapabilirsin?", [], "Notlarına bakabilirim."),
+        ]:
+            reply, _ = self.chat(*steps, {"content": answer}, message=question)
+            self.assertEqual(reply.json()["reply"], answer)
+
+    def test_waiting_card_still_blocks_false_completion_claims(self):
+        self.prepare("prepare_document", kind="transcript")
+        for question, steps, claim in [
+            ("Onaylıyorum, devam et.", [], "Belgeni teslim edildi olarak kaydettim."),
+            ("AGNO'm kaç?", [call("my_transcript")], "AGNO'n 2.46, belgeni de aldım."),
+        ]:
+            text = self.chat(*steps, {"content": claim}, message=question)[0].json()["reply"]
+            self.assertIn("Belge talebi hazır, onayını bekliyor.", text)
+            self.assertNotRegex(text, "teslim edildi|kaydettim|aldım")
+        self.assertEqual(self.count("agent_documents"), 0)
+
+    def test_waiting_claim_is_kept_with_the_real_card_status(self):
+        self.prepare("prepare_document", kind="transcript")
+        reply, _ = self.chat(call("my_transcript"), {"content": "AGNO'n 2.46. Mesajın onayını bekliyor."}, message="AGNO'm kaç?")
+        self.assertIn("2.46", reply.json()["reply"])
+        self.assertIn("Belge talebi hazır, onayını bekliyor.", reply.json()["reply"])
+
+    def test_mixed_turn_keeps_read_results_and_reports_failure(self):
+        response, _ = self.chat(call("prepare_document", kind="transcript"),
+                                call("prepare_message", subject="missing body"), call("my_grades"),
+                                {"content": "Sent and issued."}, message="Get a transcript, send a message and show grades.")
+        data = response.json()
+        self.assertTrue(data["actions"][-1]["rows"])
+        self.assertIn("approval", data["reply"])
+        self.assertIn("failed", data["reply"].lower())
+        self.assertNotIn("issued", data["reply"])
+
+    def test_model_disconnect_after_prepare_preserves_card(self):
+        reply, _ = self.chat(call("prepare_message", **self.MESSAGE), httpx.ReadTimeout("lost"))
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn("approval", reply.json()["reply"])
+        self.assertEqual(reply.json()["actions"][0]["action"]["status"], "pending")
+
+    def test_english_document_still_gets_a_turkish_approval_prompt(self):
+        response, _ = self.chat(call("prepare_document", kind="transcript", language="en"),
+                                {"content": "Belgeni aldım."}, message="İngilizce transkript talep et.")
+        self.assertIn("onay", response.json()["reply"])
+        self.assertNotIn("aldım", response.json()["reply"])
+
+    def test_unsupported_completion_claim_gets_one_chance_to_use_tools(self):
+        self.decide(self.prepare("prepare_study_schedule"))
+        row = self.run_tool("study_progress")["rows"][0]
+        question = f"Bugünkü {row[1]} çalışmamı bitirdim, işaretle."
+        false_claim = {"content": f"{row[1]} oturumu tamamlandı olarak işaretlendi."}
+        response, model = self.chat(false_claim, call("study_progress"),
+                                    call("prepare_session_done", session_id=row[0]), {"content": "İşaretledim."},
+                                    message=question)
+        data = response.json()
+        self.assertEqual([a["tool"] for a in data["actions"]], ["study_progress", "prepare_session_done"])
+        self.assertIn("onay", data["reply"])
+        self.assertNotIn("işaretlendi", data["reply"])
+        self.assertNotIn(false_claim["content"], str(model.seen[1]))
+        self.assertEqual(self.run_tool("study_progress")["rows"][0][4], "no")
+
+    def test_done_claims_are_caught_by_ending_and_honest_answers_pass(self):
+        for claim in ("Mesajı hocana ilettik.", "Transkriptin oluşturuldu.", "Kaydın tamamlanmıştır.", "Harcını ödedim.",
+                      "Mesajın danışmanına ulaştı.", "Dersleri ekledim.", "Mesajınız iletilmiş.", "I paid your fee."):
+            self.assertRegex(claim, agent._DONE_CLAIM)
+        for honest in ("E-posta gönderilmedi.", "Mesajı gönderemedim.", "Harç ödeyemem.", "Mesaj henüz iletilmemiştir.",
+                       "Bu, gönderildiği anlamına gelmez.", "Devamsızlık sınırına ulaştın.", "Fees must be paid at the office."):
+            self.assertNotRegex(honest, agent._DONE_CLAIM)
+
+    def test_second_ungrounded_claim_is_blocked(self):
+        response, model = self.chat({"content": "Gönderdim."}, {"content": "Teslim edildi."}, message="Danışmanıma gönder.")
+        self.assertEqual(len(model.seen), 2)
+        self.assertNotRegex(response.json()["reply"], "Gönderdim|Teslim edildi")
+        self.assertEqual(self.count("agent_messages"), 0)
+
+    def test_all_invalid_dates_cannot_replace_a_saved_schedule(self):
+        self.decide(self.prepare("prepare_study_schedule"))
+        before = self.count("agent_sessions")
+        pending = self.prepare("prepare_study_schedule")
+        conn = records.connect()
+        dates = conn.execute("SELECT exam_date, id FROM finals").fetchall()
+        try:
+            conn.execute("UPDATE finals SET exam_date='not a date'")
+            conn.commit()
+            result = self.run_tool("prepare_study_schedule")
+            self.assertFalse(result["ok"])
+            self.assertEqual(len(result["skipped"]), len(dates))
+            self.assertEqual(self.decide(pending).status_code, 422)
+            self.assertEqual(self.count("agent_sessions"), before)
+        finally:
+            conn.executemany("UPDATE finals SET exam_date=? WHERE id=?", dates)
+            conn.commit()
+            conn.close()
 
     def test_model_cannot_approve_and_never_sees_the_action_id(self):
         self.assertFalse([n for n in agent.TOOLS if any(w in n for w in ("approve", "confirm", "send", "issue"))])
