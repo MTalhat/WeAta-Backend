@@ -27,8 +27,6 @@ const _lookUpShortcuts = <(String, String, Json)>[
 const _errandShortcuts = <(String, String, Json)>[
   ('Build study schedule', 'prepare_study_schedule', {}),
   ('Plan next semester', 'prepare_registration', {}),
-  ('Student certificate', 'prepare_document', {'kind': 'student_certificate'}),
-  ('Transcript doc', 'prepare_document', {'kind': 'transcript'}),
 ];
 
 const _quickPrompts = <String>[

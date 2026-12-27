@@ -698,8 +698,6 @@ const _pairs = <(String, String)>[
   ('Today\'s study', 'Bugünkü çalışma'),
   ('Build study schedule', 'Çalışma planı hazırla'),
   ('Plan next semester', 'Gelecek dönemi planla'),
-  ('Student certificate', 'Öğrenci belgesi'),
-  ('Transcript doc', 'Transkript belgesi'),
   ('Final needed?', 'Kaç almalıyım?'),
   ('Issue doc', 'Belge al'),
   ('Final needed', 'Gereken final notu'),
