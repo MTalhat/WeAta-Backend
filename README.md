@@ -11,6 +11,8 @@ backend/
 ├── db.py                # SQLite schema & idempotent seed data
 ├── llm.py               # Shared Qwen4-35B-A3B client + -np 1 asyncio lock
 ├── helpers.py           # Shared sanitization, session & summary helpers
+├── planning.py          # Pure planning maths used by routers/agent.py
+├── tests/               # python -m unittest discover -s tests
 ├── requirements.txt     # Python dependencies
 ├── .env.example         # LLM_BASE_URL / LLM_MODEL config template
 └── routers/
@@ -20,7 +22,8 @@ backend/
     ├── lost_found.py    # /api/lost-found/* (PII firewall + verified P2P claims)
     ├── complaints.py    # /api/complaints/* (dedup + Dean/Ops briefing)
     ├── study.py         # /api/study/*, /api/curriculum/* (4-year classes)
-    └── rag.py           # /api/rag/* (privacy-safe live RAG)
+    ├── rag.py           # /api/rag/* (privacy-safe live RAG)
+    └── agent.py         # /api/agent/* (course plan, study schedule, message drafts, tool chat)
 ```
 
 ## Fresh Clone Setup
@@ -39,6 +42,8 @@ Or run backend + built mockup UI together from the root:
 ## API Docs
 * **Interactive Swagger UI:** `http://localhost:8000/docs`
 * **OpenAPI JSON (for mobile codegen):** `http://localhost:8000/openapi.json`
+
+> `/api/agent/chat` uses tool calls, so start llama-server with `--jinja`. The other agent endpoints work without the LLM.
 
 ## Teammate Git Workflow
 ```bash

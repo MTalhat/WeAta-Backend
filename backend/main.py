@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from db import UPLOADS_DIR, init_db
-from routers import complaints, library, lost_found, meal, overview, rag, study
+from routers import agent, complaints, library, lost_found, meal, overview, rag, study
 
 app = FastAPI(title="WeAta Backend API", version="1.0.0")
 
@@ -36,6 +36,7 @@ app.include_router(lost_found.router)
 app.include_router(complaints.router)
 app.include_router(study.router)
 app.include_router(rag.router)
+app.include_router(agent.router)
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 
