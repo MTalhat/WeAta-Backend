@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, ChevronRight, Search, Users, X } from 'lucide-react'
-import { apiJson } from '../api'
+import { myJson as apiJson } from '../api'
 
 type Club = { id: string; name: string; category: string; member: boolean }
 type EventItem = { id: string; name: string; club: string; starts: string; location: string; registered: boolean; needs_member: boolean }

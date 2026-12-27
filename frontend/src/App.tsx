@@ -53,6 +53,20 @@ export default function App() {
     setCustomName('')
   }
 
+  // The name can also change in another browser tab. Every screen listens to the same event.
+  useEffect(() => {
+    const sync = () => setUser(getActiveUser())
+    const fromOtherTab = (e: StorageEvent) => {
+      if (e.key === 'weata_user') window.dispatchEvent(new CustomEvent('weata-user-changed', { detail: getActiveUser() || '' }))
+    }
+    window.addEventListener('weata-user-changed', sync)
+    window.addEventListener('storage', fromOtherTab)
+    return () => {
+      window.removeEventListener('weata-user-changed', sync)
+      window.removeEventListener('storage', fromOtherTab)
+    }
+  }, [])
+
   // Support direct QR URL scanning like /t/LIB-01?zone=library
   useEffect(() => {
     const match = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
@@ -291,7 +305,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
-        <div hidden={tab !== 'agent'}><AgentTab active={tab === 'agent'} onPage={goTab} /></div>
+        <div hidden={tab !== 'agent'}><AgentTab key={user || ''} active={tab === 'agent'} onPage={goTab} /></div>
         {tab === 'yogunluk' && <YogunlukTab />}
         {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}

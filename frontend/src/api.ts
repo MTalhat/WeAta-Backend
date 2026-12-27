@@ -17,8 +17,8 @@ async function parseErrorMessage(res: Response): Promise<string> {
 
 export async function apiJson<T = any>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
     ...options,
+    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
   })
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res))
@@ -26,8 +26,8 @@ export async function apiJson<T = any>(url: string, options?: RequestInit): Prom
   return res.json()
 }
 
-export async function apiForm<T = any>(url: string, formData: FormData): Promise<T> {
-  const res = await fetch(url, { method: 'POST', body: formData })
+export async function apiForm<T = any>(url: string, formData: FormData, headers?: Record<string, string>): Promise<T> {
+  const res = await fetch(url, { method: 'POST', body: formData, headers })
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res))
   }
@@ -116,6 +116,17 @@ export function getActiveUser(): string | null {
 export function setActiveUser(name: string): void {
   localStorage.setItem('weata_user', name.trim())
   window.dispatchEvent(new CustomEvent('weata-user-changed', { detail: name.trim() }))
+}
+
+/** Tells the server whose records to use. Headers cannot carry letters such as "ğ", so the name is encoded. */
+export function studentHeaders(): Record<string, string> {
+  const user = getActiveUser()
+  return user ? { 'X-User-Id': encodeURIComponent(user) } : {}
+}
+
+/** apiJson for the signed-in student's own records: agent, clubs and exam prep. */
+export function myJson<T = any>(url: string, options?: RequestInit): Promise<T> {
+  return apiJson<T>(url, { ...options, headers: { ...studentHeaders(), ...(options?.headers || {}) } })
 }
 
 export function getWatcherId(): string {

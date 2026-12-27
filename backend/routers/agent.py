@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -31,9 +31,10 @@ from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
 from helpers import compute_study_summary, fetch_curriculum as fetch_real_curriculum
 from agent_records import fetch_curriculum
-from planning import best_course_plan, build_study_schedule, slots_overlap
+from persona import student, use_student
+from planning import best_course_plan, build_study_schedule, free_time, slots_overlap
 
-router = APIRouter(prefix="/api/agent", tags=["Campus Agent"])
+router = APIRouter(prefix="/api/agent", tags=["Campus Agent"], dependencies=[Depends(use_student)])
 
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 MAX_STEPS = 6
@@ -82,9 +83,9 @@ def prepare_membership(conn, args):
 
 def finish_membership(conn, args):
     if args.operation == "join":
-        conn.execute("INSERT INTO club_memberships VALUES (?,?)", (args.club_id, iso_now()))
+        conn.execute("INSERT INTO club_memberships VALUES (?,?,?)", (args.club_id, iso_now(), student()))
         return {"message": "Kulüp üyeliğin kaydedildi."}
-    conn.execute("DELETE FROM club_memberships WHERE club_id=?", (args.club_id,))
+    conn.execute("DELETE FROM club_memberships WHERE club_id=? AND student=?", (args.club_id, student()))
     return {"message": "Kulüpten ayrıldın."}
 
 
@@ -120,7 +121,7 @@ def prepare_event(conn, args):
 
 
 def finish_event(conn, args):
-    conn.execute("INSERT INTO event_registrations VALUES (?,?)", (args.event_id, iso_now()))
+    conn.execute("INSERT INTO event_registrations VALUES (?,?,?)", (args.event_id, iso_now(), student()))
     return {"message": "Etkinlik kaydın alındı."}
 
 
@@ -186,8 +187,8 @@ def exam_question(conn, args):
     """The model only locates a week. Starting generation and grading require a student click."""
     conn.executescript(exam_records.SCHEMA)
     rows = conn.execute("""SELECT DISTINCT f.course FROM exam_files f JOIN exam_units u ON u.file_id=f.id
-                           WHERE f.week=? AND f.status='used' AND u.left_out=0 AND length(u.text)>=?""",
-                        (args.week, exam_records.MIN_TEXT)).fetchall()
+                           WHERE f.week=? AND f.status='used' AND u.left_out=0 AND length(u.text)>=? AND f.student=?""",
+                        (args.week, exam_records.MIN_TEXT, student())).fetchall()
     codes = [r[0] for r in rows]
     if args.course:
         merged: list[dict[str, Any]] = []
@@ -337,7 +338,7 @@ def final_needed(conn, args: FinalNeededArgs) -> dict[str, Any]:
 
 def study_progress(conn, _: NoArgs | None = None) -> dict[str, Any]:
     today = utc_now().date().isoformat()
-    rows = dict_rows(conn.execute("SELECT * FROM agent_sessions WHERE day>=? OR done=1 ORDER BY day, id", (today,)).fetchall())
+    rows = dict_rows(conn.execute("SELECT * FROM agent_sessions WHERE (day>=? OR done=1) AND student=? ORDER BY day, id", (today, student())).fetchall())
     done, total = sum(r["minutes"] for r in rows if r["done"]), sum(r["minutes"] for r in rows)
     due = [r for r in rows if r["day"] == today]
     return table("Study today", ["Id", "Course", "Topic", "Minutes", "Done"], [[r["id"], r["course"], r["topic"], r["minutes"], "yes" if r["done"] else "no"] for r in due], f"{done} of {total} planned minutes done." if rows else "No study schedule yet.")
@@ -347,17 +348,18 @@ def study_progress(conn, _: NoArgs | None = None) -> dict[str, Any]:
 
 def _pend(conn, kind: str, title: str, details: dict[str, Any], args: BaseModel, replaces: bool = False) -> dict[str, Any]:
     if replaces:
-        conn.execute("UPDATE agent_actions SET status='cancelled' WHERE kind=? AND status='pending'", (kind,))
+        conn.execute("UPDATE agent_actions SET status='cancelled' WHERE kind=? AND status='pending' AND student=?", (kind, student()))
     action_id = secrets.token_urlsafe(16)
-    conn.execute("INSERT INTO agent_actions (id, kind, title, details, payload, created_at) VALUES (?,?,?,?,?,?)", (action_id, kind, title, json.dumps(details, ensure_ascii=False), args.model_dump_json(), iso_now()))
+    conn.execute("INSERT INTO agent_actions (id, kind, title, details, payload, created_at, student) VALUES (?,?,?,?,?,?,?)", (action_id, kind, title, json.dumps(details, ensure_ascii=False), args.model_dump_json(), iso_now(), student()))
     conn.commit()
     return {"needs_approval": True, "action": _action(conn, action_id)}
 
 
 def _action(conn, action_id: str) -> dict[str, Any]:
-    row = dict_row(conn.execute("SELECT * FROM agent_actions WHERE id=?", (action_id,)).fetchone())
+    row = dict_row(conn.execute("SELECT * FROM agent_actions WHERE id=? AND student=?", (action_id, student())).fetchone())
     if not row:
         raise HTTPException(404, "Action not found")
+    del row["student"]
     return {**row, **{k: json.loads(row[k]) if row[k] else None for k in ("details", "payload", "result")}}
 
 
@@ -411,9 +413,31 @@ def prepare_registration(conn, args: RegistrationArgs) -> dict[str, Any]:
 
 def finish_registration(conn, args: RegistrationArgs) -> dict[str, Any]:
     semester, plan, _ = _course_plan(conn, args)
-    conn.execute("DELETE FROM agent_registration")
-    conn.executemany("INSERT INTO agent_registration VALUES (?,?,?)", [(c["code"], semester, iso_now()) for c in plan])
+    conn.execute("DELETE FROM agent_registration WHERE student=?", (student(),))
+    conn.executemany("INSERT INTO agent_registration VALUES (?,?,?,?)", [(c["code"], semester, iso_now(), student()) for c in plan])
     return {"message": f"Registered for {', '.join(c['code'] for c in plan)}."}
+
+
+def _without_final(conn, finals: list[dict[str, Any]], weak: list) -> list[tuple[str, list[str]]]:
+    """Current courses with wrong practice answers that no exam in the calendar covers."""
+    current = {c["code"] for c in exam_records.practice_courses(conn, "current_courses")}
+    found: dict[str, tuple[str, list[str]]] = {}
+    for c, topics in weak:
+        if c["code"] in current and not any(records.is_course(f["course"], c) for f in finals):
+            name, known = found.setdefault(records.course_key(c["code"]), (f"{c['code']} {c['name']}", []))
+            known += [t for t in topics if t not in known]
+    return list(found.values())
+
+
+def _pick_course(options: list[dict[str, Any]], text: str) -> str:
+    """The calendar may call CS201 "MBM203 Veri Yapıları", so compare courses when the names differ."""
+    try:
+        return records.find_course(options, text)["course"]
+    except ValueError:
+        same = {o["course"] for o in options if records.same_course(o["course"], text)}
+        if len(same) != 1:
+            raise
+        return same.pop()
 
 
 def _study_plan(conn, args: ScheduleArgs) -> tuple[list[dict[str, Any]], list[str]]:
@@ -422,23 +446,51 @@ def _study_plan(conn, args: ScheduleArgs) -> tuple[list[dict[str, Any]], list[st
     logged = {c["course"]: c["minutes"] for c in compute_study_summary(conn)["by_course"]}
     exams = [{**f, "code": f["course"], "name": f["course"], "logged_minutes": logged.get(f["course"], 0)}
              for f in finals if f["exam_day"] > today]
-    if not exams:
+    weak = exam_records.weak_courses(conn)
+    finished = dict_rows(conn.execute("SELECT course, topic, day, minutes FROM agent_sessions WHERE done=1 AND day>=? AND student=?", (today.isoformat(), student())).fetchall())
+    # A wrong topic must not vanish because its course has no exam date. It gets one review session.
+    reviews = []
+    for name, topics in _without_final(conn, finals, weak):
+        studied = ", ".join(f["topic"].removeprefix("Review: ") for f in finished if records.same_course(f["course"], name))
+        if topics := [t for t in topics if f", {t}, " not in f", {studied}, "]:
+            code, title = name.split(" ", 1)
+            reviews.append({"id": -len(reviews) - 1, "course": name, "code": code, "name": title,  # final ids are positive
+                            "topics": topics, "difficulty": 5, "confidence": 1, "notes": ""})
+    if not exams and not reviews:
         return [], skipped
     if args.course:
-        name = records.find_course(exams, args.course)["course"]
-        exams = [e for e in exams if e["course"] == name]
-    plan = build_study_schedule(exams, today, args.daily_minutes)
+        name = _pick_course(exams + reviews, args.course)
+        exams, reviews = ([e for e in group if e["course"] == name] for group in (exams, reviews))
+        finished = [f for f in finished if records.same_course(f["course"], name)]
+    past: dict[str, list[tuple[str, int]]] = {}
+    for f in finished:
+        course = next((e["course"] for e in exams + reviews if records.same_course(e["course"], f["course"])), f["course"])
+        past.setdefault(f["day"], []).append((course, f["minutes"]))
+    # A review goes on the first day with room beside the exams of the next morning, which come first.
+    for review in reviews:
+        day = today
+        while True:
+            slots, _, had = free_time(day, args.daily_minutes, past)
+            if review["course"] not in had and sum(e["exam_day"] == day + timedelta(days=1) and e["course"] not in had for e in exams) < slots:
+                break
+            day += timedelta(days=1)
+        exams.append({**review, "only_day": day, "exam_day": day + timedelta(days=1)})
+    plan = build_study_schedule(exams, today, args.daily_minutes, past)
     # Topics the student got wrong in exam practice come before the exam's own topic list.
-    weak = {e["id"]: exam_records.weak_topics(conn, e["course"]) for e in exams}
-    topics = {e["id"]: list(dict.fromkeys([*weak[e["id"]], *(t.strip() for t in (e["notes"] or "").split(",") if t.strip())])) for e in exams}
+    wrong = {e["id"]: exam_records.topics_of(weak, e["course"]) for e in exams}
+    topics = {e["id"]: list(dict.fromkeys([*wrong[e["id"]], *(t.strip() for t in (e["notes"] or "").split(",") if t.strip())])) for e in exams}
     eve = {e["id"]: (e["exam_day"] - timedelta(days=1)).isoformat() for e in exams}
+    review_topics = {r["id"]: r["topics"] for r in reviews}
     used: dict[int, int] = {}
     for s in plan:
+        if s["final_id"] in review_topics:
+            s["topic"], s["final_id"] = f"Review: {', '.join(review_topics[s['final_id']])}", None
+            continue
         options, n = topics[s["final_id"]], used.get(s["final_id"], 0)
         if s["day"] == eve[s["final_id"]]:
             # A course may get only this one session, so name the wrong topics not covered yet.
-            left = weak[s["final_id"]][n:n + 2]
-            s["topic"] = f"Full review, start with {' and '.join(left)}" if left else "Full review"
+            left = wrong[s["final_id"]][n:]
+            s["topic"] = f"Full review, start with {', '.join(left)}" if left else "Full review"
         else:
             s["topic"] = options[n % len(options)] if options else "Course notes"
         used[s["final_id"]] = n + 1
@@ -446,19 +498,28 @@ def _study_plan(conn, args: ScheduleArgs) -> tuple[list[dict[str, Any]], list[st
 
 
 def _schedule_card(conn, args: ScheduleArgs, plan: list[dict[str, Any]], skipped: list[str]) -> dict[str, Any]:
+    today = utc_now().date()
+    finals, weak = _exams(conn)[0], exam_records.weak_courses(conn)
     totals: dict[str, int] = {}
     for s in plan:
         totals[s["course"]] = totals.get(s["course"], 0) + s["minutes"]
     first = [f"{s['day']}: {s['course']}, {s['topic']}, {s['minutes']} min" for s in plan[:6]]
     details = {"Daily": f"{args.daily_minutes} minutes", "Total per course": [f"{c}: {m} min" for c, m in totals.items()], "First sessions": first}
-    wrong = [f"{course}: {topic}" for course in totals for topic in exam_records.weak_topics(conn, course)]
+    wrong = [f"{course}: {topic}" for course in totals for topic in exam_records.topics_of(weak, course)]
     if wrong:
         details["Topics you got wrong"] = wrong
+    if no_final := [name for name, _ in _without_final(conn, finals, weak) if name in totals]:
+        details["No final in the calendar"] = no_final
+    sessions = dict_rows(conn.execute("SELECT course, done FROM agent_sessions WHERE day>=? AND student=?", (today.isoformat(), student())).fetchall())
     if args.course:
-        today = utc_now().date().isoformat()
-        others = {r["course"] for r in conn.execute("SELECT course FROM agent_sessions WHERE done=0 AND day>=?", (today,))} - set(totals)
+        others = {s["course"] for s in sessions if not s["done"] and not any(records.same_course(s["course"], c) for c in totals)}
         if others:
             details["Also kept, on top of this daily time"] = sorted(others)
+    else:
+        covered = [*totals, *(s["course"] for s in sessions if s["done"])]
+        no_time = [f["course"] for f in finals if f["exam_day"] > today and not any(records.same_course(f["course"], c) for c in covered)]
+        if no_time:
+            details["No time left for"] = no_time
     if skipped:
         details["Skipped"] = skipped
     return details
@@ -476,17 +537,16 @@ def finish_study_schedule(conn, args: ScheduleArgs) -> dict[str, Any]:
     if not plan:
         raise ValueError("There is no upcoming final to plan for.")
     # Finished sessions stay; only open ones are replaced. A one-course plan leaves the other courses alone.
-    done = {(r["final_id"], r["day"]) for r in conn.execute("SELECT final_id, day FROM agent_sessions WHERE done=1")}
-    if args.course:
-        conn.executemany("DELETE FROM agent_sessions WHERE done=0 AND final_id=?", [(i,) for i in {s["final_id"] for s in plan}])
-    else:
-        conn.execute("DELETE FROM agent_sessions WHERE done=0")
-    conn.executemany("INSERT INTO agent_sessions (final_id, course, topic, day, minutes) VALUES (?,?,?,?,?)", [(s["final_id"], s["course"], s["topic"], s["day"], s["minutes"]) for s in plan if (s["final_id"], s["day"]) not in done])
+    opened = conn.execute("SELECT id, course FROM agent_sessions WHERE done=0 AND student=?", (student(),)).fetchall()
+    planned = {records.course_key(s["course"]) for s in plan}
+    conn.executemany("DELETE FROM agent_sessions WHERE id=?", [
+        (r["id"],) for r in opened if not args.course or records.course_key(r["course"]) in planned])
+    conn.executemany("INSERT INTO agent_sessions (final_id, course, topic, day, minutes, student) VALUES (?,?,?,?,?,?)", [(s["final_id"], s["course"], s["topic"], s["day"], s["minutes"], student()) for s in plan])
     return {"message": f"Study schedule saved: {len({s['day'] for s in plan})} days, {len(plan)} sessions.", "skipped": skipped}
 
 
 def prepare_session_done(conn, args: SessionDoneArgs) -> dict[str, Any]:
-    session = conn.execute("SELECT * FROM agent_sessions WHERE id=?", (args.session_id,)).fetchone()
+    session = conn.execute("SELECT * FROM agent_sessions WHERE id=? AND student=?", (args.session_id, student())).fetchone()
     if not session:
         raise ValueError(f"No study session with id {args.session_id}.")
     title = "Mark session complete" if args.done else "Reopen study session"
@@ -494,7 +554,7 @@ def prepare_session_done(conn, args: SessionDoneArgs) -> dict[str, Any]:
 
 
 def finish_session_done(conn, args: SessionDoneArgs) -> dict[str, Any]:
-    if not conn.execute("UPDATE agent_sessions SET done=? WHERE id=?", (int(args.done), args.session_id)).rowcount:
+    if not conn.execute("UPDATE agent_sessions SET done=? WHERE id=? AND student=?", (int(args.done), args.session_id, student())).rowcount:
         raise ValueError("That session is no longer in the study schedule.")
     return {"message": "Session marked complete." if args.done else "Session reopened."}
 
@@ -530,7 +590,7 @@ def prepare_message(conn, args: MessageArgs) -> dict[str, Any]:
 
 def finish_message(conn, args: MessageArgs) -> dict[str, Any]:
     _check_message(args)
-    conn.execute("INSERT INTO agent_messages (recipient, subject, body, approved_at) VALUES (?,?,?,?)", (args.recipient, args.subject, args.body, iso_now()))
+    conn.execute("INSERT INTO agent_messages (recipient, subject, body, approved_at, student) VALUES (?,?,?,?,?)", (args.recipient, args.subject, args.body, iso_now(), student()))
     return {"message": "Message approved and saved to the outbox. No mail gateway is connected yet, so it was not delivered.", "delivered": False}
 
 
@@ -568,10 +628,13 @@ def _run(work: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
 
 
 @router.get("/actions")
-def api_actions():
-    """Everything the agent prepared, newest first."""
+def api_actions(ids: str = ""):
+    """What the agent prepared for this student, newest first: every waiting card, the last 50, and
+    the cards named in `ids`, so a screen can check each card it still shows."""
+    named = ids.split(",")[:200]
     return _run(lambda conn: {"provider": "OpenRouter · Qwen 4" if llm.LLM_MODEL == "qwen/qwen4-35b-a3b" else None,
-                              "actions": [_action(conn, r["id"]) for r in conn.execute("SELECT id FROM agent_actions ORDER BY rowid DESC LIMIT 50").fetchall()]})
+                              "actions": [_action(conn, r["id"]) for r in conn.execute("""SELECT id FROM agent_actions WHERE student=? AND (status='pending' OR rowid IN
+                                          (SELECT rowid FROM agent_actions WHERE student=? ORDER BY rowid DESC LIMIT 50) OR id IN (""" + ",".join("?" * len(named)) + ")) ORDER BY rowid DESC", (student(), student(), *named)).fetchall()]})
 
 
 @router.put("/actions/{action_id}/message")
@@ -580,8 +643,8 @@ def api_edit_message(action_id: str, body: MessageArgs):
     def edit(conn) -> dict[str, Any]:
         _check_message(body)
         changed = conn.execute(
-            "UPDATE agent_actions SET title=?, details=?, payload=? WHERE id=? AND kind='message' AND status='pending'",
-            (f"Send message to {body.recipient}", json.dumps(_message_details(body), ensure_ascii=False), body.model_dump_json(), action_id),
+            "UPDATE agent_actions SET title=?, details=?, payload=? WHERE id=? AND kind='message' AND status='pending' AND student=?",
+            (f"Send message to {body.recipient}", json.dumps(_message_details(body), ensure_ascii=False), body.model_dump_json(), action_id, student()),
         ).rowcount
         if not changed:
             raise HTTPException(409, "Only a message waiting for approval can be edited.")
@@ -983,7 +1046,7 @@ def _status_reply(conn, question: str, actions: list[dict[str, Any]], answer: st
     must_replace = prepared or _ASKS_DELIVERY.search(question) or _DONE_CLAIM.search(answer) or not answer
     if not must_replace and not _WAITING_CLAIM.search(answer):
         return ""
-    pending = conn.execute("SELECT kind, payload FROM agent_actions WHERE status='pending' ORDER BY rowid").fetchall()
+    pending = conn.execute("SELECT kind, payload FROM agent_actions WHERE status='pending' AND student=? ORDER BY rowid", (student(),)).fetchall()
     # Preserve every attempt in actions for auditing. Only suppress superseded draft errors in the UI.
     last_draft = max((i for i, a in enumerate(actions) if a["tool"] == "prepare_message" and a["ok"]), default=-1)
     failed = [a for i, a in enumerate(actions) if not a["ok"]
@@ -1004,7 +1067,7 @@ def _status_reply(conn, question: str, actions: list[dict[str, Any]], answer: st
         if must_replace and any(a.get("rows") is not None and not a.get("page") for a in actions):
             lines.append("Sorgu sonuçları aşağıdaki tabloda." if tr else "See the lookup results below.")
     elif not actions and _ASKS_DELIVERY.search(question):
-        last = conn.execute("SELECT status FROM agent_actions WHERE kind='message' ORDER BY rowid DESC LIMIT 1").fetchone()
+        last = conn.execute("SELECT status FROM agent_actions WHERE kind='message' AND student=? ORDER BY rowid DESC LIMIT 1", (student(),)).fetchone()
         if last and last["status"] == "done":
             return ("Son mesaj onaylandı ve demo giden kutusunda. E-posta gönderilmedi." if tr
                     else "The last message was approved for the demo outbox. No email was delivered.")
@@ -1033,7 +1096,7 @@ def _draft_to_edit(body):
     if not body.history or not re.search(r"duzelt|degistir|guncelle|revize|yerine|(?:\d|onu|saati\w*)\W*(?:yap|olsun)|edit|change", q):
         return None
     with closing(records.connect()) as conn:
-        pending = conn.execute("SELECT id FROM agent_actions WHERE status='pending' AND kind='message'").fetchall()
+        pending = conn.execute("SELECT id FROM agent_actions WHERE status='pending' AND kind='message' AND student=?", (student(),)).fetchall()
         return _action(conn, pending[0][0]) if len(pending) == 1 else None
 
 

@@ -5,8 +5,10 @@ the agent module, so db.py stays untouched.
 """
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import timedelta
+from functools import lru_cache
 import sqlite3
 
 import club_records
@@ -115,26 +117,55 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_timetable (code TEXT PRIMARY KEY, day TEXT NOT NULL, starts TEXT NOT NULL, ends TEXT NOT NULL, room TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_results (code TEXT PRIMARY KEY, grade TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_progress (code TEXT PRIMARY KEY, midterm INTEGER NOT NULL, absent_hours INTEGER NOT NULL, absence_limit INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_registration (code TEXT PRIMARY KEY, semester INTEGER NOT NULL, registered_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_registration (
+    code TEXT NOT NULL, semester INTEGER NOT NULL, registered_at TEXT NOT NULL,
+    student TEXT NOT NULL DEFAULT '', PRIMARY KEY (student, code)
+);
 CREATE TABLE IF NOT EXISTS agent_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    final_id INTEGER NOT NULL REFERENCES finals(id) ON DELETE CASCADE,
-    course TEXT NOT NULL, topic TEXT NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0
+    final_id INTEGER REFERENCES finals(id) ON DELETE CASCADE, -- empty for a review of a course with no final yet
+    course TEXT NOT NULL, topic TEXT NOT NULL, day TEXT NOT NULL, minutes INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+    student TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS agent_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, approved_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, approved_at TEXT NOT NULL, student TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_documents (token TEXT PRIMARY KEY, title TEXT NOT NULL, html TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_actions (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, details TEXT NOT NULL, payload TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'cancelled')),
-    result TEXT, created_at TEXT NOT NULL
+    result TEXT, created_at TEXT NOT NULL, student TEXT NOT NULL DEFAULT ''
 );
 """
+
+
+def split_by_student(conn) -> None:
+    """Bring tables written before records belonged to a student up to date. Old rows go to the "" student."""
+    columns = lambda name: [r["name"] for r in conn.execute(f"PRAGMA table_info({name})")]  # noqa: E731
+    for statement in (SCHEMA + club_records.SCHEMA).split(";"):
+        name = re.search(r"EXISTS (\w+)", statement)
+        if not name or "student TEXT" not in statement:
+            continue
+        name = name[1]
+        old = columns(name)
+        if old and "student" not in old:
+            last_id = conn.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (name,)).fetchone()
+            conn.execute(f"ALTER TABLE {name} RENAME TO {name}_old")
+            conn.execute(statement)
+            conn.execute(f"INSERT INTO {name} ({', '.join(old)}) SELECT {', '.join(old)} FROM {name}_old ORDER BY rowid")
+            conn.execute(f"DROP TABLE {name}_old")
+            if last_id:  # a waiting card may name a deleted row, so its number must not be used again
+                conn.execute("DELETE FROM sqlite_sequence WHERE name=?", (name,))
+                conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?,?)", (name, last_id[0]))
+    # Other exam_ tables refer to this one, so it only gets the column.
+    files = columns("exam_files")
+    if files and "student" not in files:
+        conn.execute("ALTER TABLE exam_files ADD COLUMN student TEXT NOT NULL DEFAULT ''")
 
 
 def connect() -> sqlite3.Connection:
     conn = get_conn()
     conn.executescript(SCHEMA + club_records.SCHEMA)
     conn.execute("BEGIN IMMEDIATE")
+    split_by_student(conn)
     if not conn.execute("SELECT 1 FROM agent_timetable LIMIT 1").fetchone():
         _seed_demo_exams(conn)
         conn.executemany("INSERT OR IGNORE INTO agent_timetable VALUES (?,?,?,?,?)", [(c, DAYS[d], f"{h:02d}:00", f"{h + 3:02d}:00", f"Room {101 + i}") for i, (c, (d, h)) in enumerate(_TIMETABLE.items())])
@@ -149,13 +180,42 @@ def table(title: str, columns: list[str], rows: list[list[Any]], note: str = "",
     return {"title": title, "columns": columns, "rows": rows, "note": note, **extra}
 
 
+ALIASES = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats",
+           "veri yapilari": "Data Structures", "veri yapilari ve algoritmalar": "Data Structures",
+           "olasilik ve istatistik": "Probability & Stats", "lineer cebir": "Linear Algebra",
+           "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
+           "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
+
+
+# The department's codes for courses the sample student also has.
+SAME_CODE = {"mbm203": "cs201", "fmt162": "math201", "fst102": "stat201", "ffz121": "phys101", "ffz122": "phys102"}
+
+
+@lru_cache(maxsize=512)
+def course_key(text: str) -> str:
+    """One key per course. Exams are typed or imported, so "CS201", "Data Structures", "Veri Yapıları"
+    and "MBM203 Veri Yapıları ve Algoritmalar" are the same course. Similar titles are not."""
+    title = " ".join(club_records.fold(text).split())
+    code = re.search(r"\b([^\W\d_]{2,6}) ?(\d{3})\b", title)
+    if code:
+        found = code[1] + code[2]
+        return SAME_CODE.get(found, found)
+    names = {club_records.fold(name): code.lower() for code, name, *_ in _CATALOG}
+    english = ALIASES.get(title)
+    return names.get(club_records.fold(english) if english else title, title)
+
+
+def same_course(a: str, b: str) -> bool:
+    return course_key(a) == course_key(b)
+
+
+def is_course(text: str, course: dict[str, Any]) -> bool:
+    return course_key(text) == course_key(course["code"])
+
+
 def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
     raw_q = " ".join(text.casefold().split())
     raw_fold = club_records.fold(raw_q)
-    aliases = {"olasilik": "Probability & Stats", "istatistik": "Probability & Stats",
-               "veri yapilari": "Data Structures", "lineer cebir": "Linear Algebra",
-               "dogrusal cebir": "Linear Algebra", "sayisal mantik": "Digital Logic",
-               "fizik ii": "Physics II", "fizik 2": "Physics II", "fizik i": "Physics I"}
 
     def _match(q: str, folded: str | None = None) -> list[dict[str, Any]]:
         exact = [c for c in courses if q in (c["code"].casefold(), c["name"].casefold(), f"{c['code']} {c['name']}".casefold())]
@@ -167,8 +227,8 @@ def find_course(courses: list[dict[str, Any]], text: str) -> dict[str, Any]:
         return [c for c in courses if folded and (folded in club_records.fold(c["name"]) or folded in club_records.fold(c["code"]))]
 
     found = _match(raw_q, raw_fold)
-    if not found and raw_fold in aliases:
-        alias_q = aliases[raw_fold].casefold()
+    if not found and raw_fold in ALIASES:
+        alias_q = ALIASES[raw_fold].casefold()
         found = _match(alias_q, club_records.fold(alias_q))
     if len({c["code"] for c in found}) == 1:
         return found[0]
