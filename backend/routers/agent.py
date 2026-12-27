@@ -29,7 +29,7 @@ import exam_records
 import llm
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
-from helpers import compute_study_summary, fetch_curriculum as fetch_real_curriculum
+from helpers import compute_study_summary
 from agent_records import fetch_curriculum
 from persona import student, use_student
 from planning import best_course_plan, build_study_schedule, free_time, slots_overlap
@@ -345,18 +345,9 @@ def my_timetable(conn, args: TimetableArgs) -> dict[str, Any]:
 
 
 def my_courses(conn, _: NoArgs) -> dict[str, Any]:
-    curr = fetch_real_curriculum(conn)
-    prof = curr["profile"]
-    rows = [
-        [c["code"], c["name"], c["credits"], c.get("instructor") or "-"]
-        for c in curr["current_courses"]
-    ]
-    note = (
-        f"{curr['active_faculty']} · {prof['current_semester']}. Yarıyıl ({len(rows)} courses)."
-        if rows
-        else f"No courses loaded for {curr['active_faculty']} semester {prof['current_semester']}."
-    )
-    return table("Current semester courses", ["Code", "Course", "Credits", "Instructor"], rows, note)
+    """The same record as the timetable, grades and attendance. The Study tab keeps its own department catalogue."""
+    rows = [[c["code"], c["name"], c["credits"]] for c in records.current_courses(conn)]
+    return table("Current semester courses", ["Code", "Course", "Credits"], rows, "" if rows else "No courses this semester.")
 
 
 def my_grades(conn, args: OptionalCourseArgs) -> dict[str, Any]:
@@ -373,7 +364,8 @@ def my_transcript(conn, args: OptionalCourseArgs) -> dict[str, Any]:
     note = "" if args.course else f"GPA {records.gpa(every) or 'not available yet'}. To retake: {', '.join(failed) or 'none'}."
     return table("Transcript", ["Semester", "Course", "Credits", "Grade"],
                  [[r["semester"], f"{r['code']} {r['name']}", r["credits"], r["grade"]] for r in rows],
-                 note, gpa=records.gpa(every) if not args.course else None)
+                 note, gpa=records.gpa(every) if not args.course else None,
+                 raising=[f"{r['code']} {r['name']}" for _, r in _raising(conn, _exams(conn)[0]) if r in rows])
 
 
 def my_attendance(conn, _: NoArgs) -> dict[str, Any]:
@@ -397,6 +389,12 @@ def _exams(conn) -> tuple[list[dict[str, Any]], list[str]]:
     return valid, skipped
 
 
+def _raising(conn, finals: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """A passed course can still have an exam: the student sits it again to raise the grade."""
+    passed = [r for r in records.results(conn) if r["grade"] != "FF"]
+    return [(f, r) for f in finals for r in passed if records.is_course(f["course"], r)]
+
+
 class CalendarArgs(Strict):
     window: Literal["all", "today", "tomorrow", "this_week", "next_week", "next_seven_days"] = Field(
         "all", description="Soruya göre takvim aralığı. Takvim haftası pazartesi başlar. Tarih belirtilmemişse all.")
@@ -413,9 +411,12 @@ def exam_calendar(conn, args: CalendarArgs) -> dict[str, Any]:
     note = "" if finals else "No upcoming finals."
     if skipped:
         note = f"{note} Skipped invalid exam dates: {', '.join(skipped)}.".strip()
+    raising = {f["course"]: r["grade"] for f, r in _raising(conn, finals)}
+    if raising:
+        note = f"{note} Grade improvement: {', '.join(f'{c} ({g})' for c, g in raising.items())}.".strip()
     rows = [[f["exam_date"], f["exam_time"], f["course"], f["location"] or "-", f["days_left"]] for f in finals]
     return table("Final exams", ["Date", "Time", "Course", "Place", "Days left"], rows, note,
-                 skipped=skipped, window=args.window, offsets=list(range(start, stop)))
+                 skipped=skipped, raising=list(raising), window=args.window, offsets=list(range(start, stop)))
 
 
 def final_needed(conn, args: FinalNeededArgs) -> dict[str, Any]:
@@ -809,7 +810,7 @@ TOOLS: dict[str, tuple[str, type[BaseModel], Callable[..., dict[str, Any]]]] = {
     "open_page": ("Open the requested app section immediately. Desk reservations always require the library QR screen.", PageArgs, open_page),
     "search_clubs": ("Kulüp, ilgi ve üyelik rehberi. Üyeliklerim ve genel sorular için query gönderme. Özel ilgi için yalnız kök ad kullan. Sonuç boşsa filtresiz bak, sadece uygun olanları söyle.", SearchArgs, search_clubs),
     "my_timetable": ("Bu dönemin haftalık ders programı. Sonraki dönem için suggest_registration.", TimetableArgs, my_timetable),
-    "my_courses": ("Real enrolled courses for the student's active faculty and semester.", NoArgs, my_courses),
+    "my_courses": ("Courses the student takes this semester, with credits.", NoArgs, my_courses),
     "my_grades": ("Bu dönem alınan dersler ve yalnız bu dönemin vize puanları. Geçmiş, geçti/kaldı bilgisi için my_transcript kullan.", OptionalCourseArgs, my_grades),
     "my_transcript": ("Harf notları ve harf eşiği karşılaştırması, AGNO, geçilen, kalınan ve tekrar edilecek dersler.", OptionalCourseArgs, my_transcript),
     "my_attendance": ("Her dersin devamsızlık bilgisi, kalan hak ve sınırı, haftalık gün ve saat ile birlikte.", NoArgs, my_attendance),
@@ -962,6 +963,8 @@ def _record(name, result):
         if threshold := result.get("below"):
             view["eşiğin altındaki dersler"] = [r for r in view["rows"]
                                                if records.POINTS[r["Harf notu"]] < records.POINTS[threshold]]
+        if result.get("raising"):
+            view["geçilmiş ama not yükseltmek için yeniden finali olan dersler"] = result["raising"]
         view["dönemler"] = {}
         for semester in sorted({r[0] for r in rows}):
             term = [r for r in rows if r[0] == semester]
