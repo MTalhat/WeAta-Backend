@@ -33,6 +33,7 @@ from helpers import compute_study_summary
 from agent_records import fetch_curriculum
 from persona import student, use_student
 from planning import best_course_plan, build_study_schedule, free_time, slots_overlap
+from routers import yogunluk
 
 router = APIRouter(prefix="/api/agent", tags=["Campus Agent"], dependencies=[Depends(use_student)])
 
@@ -168,10 +169,42 @@ def finish_complaint(conn, args):
 
 
 class CampusArgs(SearchArgs):
-    section: Literal["library", "meal", "lost-found"]
+    section: Literal["library", "meal", "lost-found"] = Field(description=(
+        "library: kütüphane masaları. meal: yemekhane, kafe, kütüphane girişi ve Ring durağı dahil bütün yerlerin "
+        "yoğunluk yüzdesi, kişi sayısı ve bekleme süresi. lost-found: kayıp eşyalar."))
 
 
 _LIBRARY_ACCESS = "Masa kullanmak için yerinde QR kodunu okutmalısın."
+
+
+def _age(created):
+    minutes = max(0, int((utc_now() - datetime.fromisoformat(created)).total_seconds() // 60))
+    if minutes < 1:
+        return "az önce"
+    if minutes < 60:
+        return f"{minutes} dk önce"
+    return f"{minutes // 60} saat önce" if minutes < 1440 else f"{minutes // 1440} gün önce"
+
+
+def crowd_density(conn, query):
+    """The Yoğunluk screen's percentages, calmest place first. That screen keeps expired readings, so they stay with their age."""
+    yogunluk._ensure_density_table(conn)
+    pulses = [yogunluk._enrich_pulse(conn, dict(r)) for r in conn.execute(
+        "SELECT * FROM meal_pulses WHERE id IN (SELECT MAX(id) FROM meal_pulses GROUP BY venue)").fetchall()]
+    items = []
+    for p in sorted(pulses, key=lambda p: p["density_percent"]):
+        old = p["expires_at"] <= iso_now()
+        item = {"Yer": p["venue"], "Yoğunluk (%)": p["density_percent"], "Seviye": p["crowd_label"],
+                "Kişi": p["est_people"], "Bekleme (dk)": p["est_wait_min"],
+                "Ölçüm": _age(p["created_at"]) + (" (eski)" if old else ""), "eski": old}
+        if p["media_type"] == "video":  # one photo cannot show a trend
+            item["Eğilim"] = p["trend_label"]
+        items.append(item)
+    items = [i for i in items if club_records.fold(query or "") in club_records.fold(i["Yer"])]
+    cols = ["Yer", "Yoğunluk (%)", "Seviye", "Kişi", "Bekleme (dk)", "Ölçüm"]
+    note = "Yüzde, kişi ve süre tahminidir." if items else "Yoğunluk ölçümü bulunamadı."
+    return table("Kampüs yoğunluğu", cols, [[i[c] for c in cols] for i in items], note,
+                 data={"section": "meal", "items": items})
 
 
 def campus_info(conn, args):
@@ -185,10 +218,7 @@ def campus_info(conn, args):
         items = conn.execute(sql, (iso_now(),))
         title, note = "Kütüphane", _LIBRARY_ACCESS
     elif args.section == "meal":
-        cols = ["Yer", "Sıradaki kişi", "Bekleme (dk)", "Yoğunluk"]
-        items = conn.execute("""SELECT venue, est_people, est_wait_min, crowd_level FROM meal_pulses
-                                WHERE expires_at > ? ORDER BY id DESC LIMIT 10""", (iso_now(),))
-        title, note = "Yemekhane", "Bekleme süreleri tahminidir."
+        return crowd_density(conn, args.query)
     else:
         cols = ["Tür", "Eşya", "Yer", "Bina"]
         items = conn.execute("""SELECT entry_type, public_title, location_text, building FROM lost_found_items
@@ -804,7 +834,7 @@ TOOLS: dict[str, tuple[str, type[BaseModel], Callable[..., dict[str, Any]]]] = {
     "prepare_membership": ("Üyelik taslağı. Son karardaki kulübün adını dizinde doğrula, tam kodunu aynen al. Değişiklikte yeni kulübü seç.", MembershipArgs, prepare_membership),
     "prepare_event": ("Draft event participation for an exact event ID from search_events.", EventArgs, prepare_event),
     "prepare_complaint": ("Draft a facilities fault report. Preserve the place and problem stated by the student.", ComplaintArgs, prepare_complaint),
-    "campus_info": ("Kütüphane masaları, yemekhane kuyrukları veya herkese açık kayıp eşyalar. Önce tüm listeyi al.", CampusArgs, campus_info),
+    "campus_info": ("Kütüphane masaları, kampüs yoğunluğu (yüzde, kuyruk, en sakin yer) veya herkese açık kayıp eşyalar. Önce tüm listeyi al.", CampusArgs, campus_info),
     "exam_question": ("Locate an uploaded slide week for a practice question inside chat. Ask which week if omitted.", QuestionArgs, exam_question),
     "search_events": ("Upcoming campus events. For this week set this_week=true. Query by event or club name.", EventSearchArgs, search_events),
     "open_page": ("Open the requested app section immediately. Desk reservations always require the library QR screen.", PageArgs, open_page),
@@ -980,9 +1010,11 @@ def _record(name, result):
         view.update(bugün_kalan_dakika=left, bugün_kalan_saat=left / 60, toplam_dakika=result["planned_minutes"],
                     tamamlanan_dakika=result["completed_minutes"])
     if name == "campus_info" and result["data"]["section"] == "meal":
-        view["note"] = "Kişi sayısı ve süre güncel tahminlerdir, ikisi de yaklaşık değer."
+        view["rows"] = result["data"]["items"]
+        view["note"] = ("Değerler yaklaşık tahmindir. Yüzdeyi yalnız kendi yeriyle yaz. eski=true olan ölçüm şu anı göstermez, "
+                        "kullanırsan Ölçüm sütunundaki süreyi söyle. Listede olmayan yer için ölçüm yok.")
         if rows:
-            people, times = zip(*[(r[1], r[2]) for r in rows])
+            people, times = zip(*[(r[3], r[4]) for r in rows])
             view.update(kişi_farkı=max(people)-min(people), dakika_farkı=max(times)-min(times))
     if name == "search_events":
         for row, event in zip(view["rows"], result["data"]):
@@ -1097,6 +1129,24 @@ _TOOL_TEXT = re.compile(
     r"\b(?:" + "|".join(map(re.escape, TOOLS)) + r"|tool_calls?|function_call|prepare_\w+)\b"
     r"|<\s*/?\s*(?:tool|function|parameter)\b|[\"'](?:arguments|tool_call_id)[\"']\s*:", re.I)
 _UNVERIFIED = "Öğrenci kaydındaki bilgiyi doğrulayamadım."
+_PERCENT = re.compile(r"(?:%|\byuzde)\s*(\d+)|\b(\d+)\s*%")
+_CROWD_CLAIM = re.compile(
+    r"\b(?:yemekhane|kafe|cafe|bistro|dining|kutuphane|ring|durak|duragi|kampus|library|campus)\w*[^.!?\n]*"
+    r"(?:(?:%|\byuzde)\s*\d|\d\s*%|\b(?:su an\w*|simdi|right now|currently)\b[^.!?\n]*\b(?:yogun|sakin|kalabalik|bos|dolu|busy|quiet|crowded|empty|full)\w*)")
+_PAST_READING = re.compile(r"\b(?:once\w*|eski\w*|son olcum\w*|guncel degil|ago|old|last measure\w*)\b")
+
+
+def _crowd_supported(q, places):
+    """A percentage belongs to one place, and an expired reading is not the current state."""
+    for clause in re.split(r"[.!?\n;,]", q):
+        named = [p for p in places if club_records.fold(p["Yer"]) in clause]
+        shares = {int(a or b) for a, b in _PERCENT.findall(clause)}
+        if len(named) == 1 and shares - {named[0]["Yoğunluk (%)"]}:
+            return False
+    # "Yemekhane %46" names no measured place, so its percentage tells which reading was used.
+    shares = {int(a or b) for a, b in _PERCENT.findall(q)}
+    used = [p for p in places if club_records.fold(p["Yer"]) in q or p["Yoğunluk (%)"] in shares]
+    return not any(p["eski"] for p in used) or bool(_PAST_READING.search(q))
 
 
 
@@ -1234,7 +1284,7 @@ def _supported(answer, actions, issues=None):
     q = club_records.fold(answer.replace("*", ""))
     reads = [a for a in actions if a["ok"] and not a.get("action") and a["tool"] != "open_page"]
     if not reads:
-        return not (_PERSONAL_RECORD.search(q) or re.search(
+        return not (_PERSONAL_RECORD.search(q) or _CROWD_CLAIM.search(q) or re.search(
             r"\b(?:hakkin\w*|uyeligin\w*|uye(?:si)?sin\w*|uye degilsin|kaydin\w*|kullandin|"
             r"devamsizligin|notlarin|dersin|sinavin|vizen|agno|gpa)\b|\d+\s*(?:saat|puan|kredi)\b"
             r"|\b\d{1,2}[:.]\d\d\b|\b(?:final|vize|puan|notu|gecmek|programi|sinav)\w*.*\d"
@@ -1276,6 +1326,11 @@ def _supported(answer, actions, issues=None):
                 for hours in re.findall(r"\b(\d+)\s*saat\s*(?:daha|hak|kal)", line):
                     if int(hours) != selected[0]["Kalan hak (saat)"]:
                         return False
+    places = [p for a in reads if a["tool"] == "campus_info" and a["data"]["section"] == "meal" for p in a["data"]["items"]]
+    if not _crowd_supported(q, places):
+        if issues is not None:
+            issues.append("Her yüzdeyi kendi yeriyle yaz. Eski ölçümün ne kadar önce yapıldığını söyle.")
+        return False
     clubs = [c for a in reads if a["tool"] == "search_clubs" for c in a["data"]]
     for sentence in re.split(r"[.!?\n]", q):
         named = [c for c in clubs if club_records.fold(c["name"]).split(" kulubu")[0] in sentence]
