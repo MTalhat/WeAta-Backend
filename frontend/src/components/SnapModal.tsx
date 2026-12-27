@@ -64,7 +64,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-lg font-semibold text-white">Universal Campus Snap</h2>
-            <p className="text-xs text-slate-400">Local Qwen4-35B-A3B auto-routes to Meal, Lost &amp; Found, or Complaints</p>
+            <p className="text-xs text-slate-400">Local Qwen4-35B-A3B auto-routes to Yoğunluk, Lost &amp; Found, or Complaints</p>
           </div>
           <button onClick={resetAndClose} className="p-2 rounded-full bg-slate-800/80 text-slate-300 hover:text-white">
             <X className="w-4 h-4" />
@@ -136,7 +136,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  const map: Record<string, string> = { meal: 'meal', lost_found: 'lost-found', complaint: 'complaints' }
+                  const map: Record<string, string> = { meal: 'yogunluk', yogunluk: 'yogunluk', lost_found: 'lost-found', complaint: 'complaints' }
                   const target = map[result.route] || 'home'
                   resetAndClose()
                   onRouted(target)

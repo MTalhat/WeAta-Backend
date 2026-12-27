@@ -5,10 +5,10 @@ import 'screens/complaints.dart';
 import 'screens/desk.dart';
 import 'screens/library.dart';
 import 'screens/lost_found.dart';
-import 'screens/meal.dart';
 import 'screens/rag.dart';
 import 'screens/snap.dart';
 import 'screens/study.dart';
+import 'screens/yogunluk.dart';
 import 'ui.dart';
 
 void main() => runApp(const WeAtaApp());
@@ -23,7 +23,7 @@ class WeAtaApp extends StatelessWidget {
 enum AppTab {
   home('Board', Icons.home_outlined),
   library('Library', Icons.menu_book_outlined),
-  meal('Meal', Icons.restaurant_outlined),
+  yogunluk('Yoğunluk', Icons.groups_outlined),
   rag('Ask', Icons.auto_awesome_outlined),
   lostFound('L&F', Icons.search),
   complaints('Reports', Icons.report_problem_outlined),
@@ -53,7 +53,7 @@ class _ShellState extends State<Shell> {
   Future<void> snap() async {
     final route = await openSnap(context);
     if (!mounted || route == null) return;
-    go(switch (route) { 'meal' => AppTab.meal, 'lost_found' => AppTab.lostFound, 'complaint' => AppTab.complaints, _ => AppTab.home });
+    go(switch (route) { 'meal' || 'yogunluk' => AppTab.yogunluk, 'lost_found' => AppTab.lostFound, 'complaint' => AppTab.complaints, _ => AppTab.home });
   }
 
   @override
@@ -92,7 +92,7 @@ class _ShellState extends State<Shell> {
                   }),
                 )
               : DeskScreen(key: ValueKey(desk), tableId: desk, qrCode: deskCode, onBack: () => go(AppTab.library)),
-          AppTab.meal => const MealScreen(),
+          AppTab.yogunluk => const YogunlukScreen(),
           AppTab.rag => const RagScreen(),
           AppTab.lostFound => const LostFoundScreen(),
           AppTab.complaints => const ComplaintsScreen(),
@@ -155,9 +155,12 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
     String badge(String Function(Json) text) => d == null ? '…' : text(d);
     final tiles = [
       (AppTab.library, 'Library & Seats', 'Free desks, focus timer and collab', indigo, badge((d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
-      (AppTab.meal, 'Meal', 'Live cafeteria queues', amber, badge((d) => 'Best: ~${d['meal']['best_wait_min']}m (${d['meal']['best_venue'] ?? 'Dining'})')),
+      (AppTab.yogunluk, 'Yoğunluk', 'Videodan canlı yoğunluk analizi', amber, badge((d) {
+        final y = d['yogunluk'] ?? d['meal'];
+        return 'En sakin: ~${y['best_wait_min']} dk (${y['best_venue'] ?? 'Kampüs'})';
+      })),
       (AppTab.rag, 'Ask Campus', 'Questions about live campus data', violet, badge((d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
-      (AppTab.lostFound, 'Lost & Found', 'Items shared openly, IDs kept hidden', emerald, badge((d) => '${d['lost_found']['active']} active · ${d['lost_found']['sensitive_redacted']} redacted')),
+      (AppTab.lostFound, 'Kayıp Eşya', 'Gizli havuz · yalnızca eşleşen kişi görür', emerald, badge((d) => '${d['lost_found']['active']} gizli kayıt')),
       (AppTab.complaints, 'Campus Reports', 'Report a problem and follow it', rose, badge((d) => '${d['complaints']['open']} open · ${d['complaints']['urgent']} urgent')),
       (AppTab.study, 'Study Assistant', 'Weekly log, finals and planner', sky, badge((d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
     ];

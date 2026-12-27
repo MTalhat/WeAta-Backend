@@ -75,11 +75,22 @@ Future<Json> api(String path, {String method = 'GET', Object? body, Map<String, 
   }, usesModel ? _slow : _quick);
 }
 
-Future<Json> apiForm(String path, Map<String, String> fields, {Uint8List? image, Map<String, String>? headers}) {
+Future<Json> apiForm(
+  String path,
+  Map<String, String> fields, {
+  Uint8List? image,
+  Uint8List? fileBytes,
+  String fileField = 'image',
+  String filename = 'photo.jpg',
+  Map<String, String>? headers,
+}) {
   return _guard(() async {
     final request = http.MultipartRequest('POST', _uri(path))..fields.addAll(fields);
     if (headers != null) request.headers.addAll(headers);
-    if (image != null) request.files.add(http.MultipartFile.fromBytes('image', image, filename: 'photo.jpg'));
+    final payload = fileBytes ?? image;
+    if (payload != null) {
+      request.files.add(http.MultipartFile.fromBytes(fileField, payload, filename: filename));
+    }
     return http.Response.fromStream(await httpClient.send(request));
   }, _slow);
 }

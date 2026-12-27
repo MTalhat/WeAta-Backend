@@ -17,7 +17,7 @@ load_backend_env()
 from db import UPLOADS_DIR, get_conn, init_db
 from helpers import expire_stale_sessions
 from realtime import hub
-from routers import complaints, library, lost_found, meal, overview, rag, study
+from routers import complaints, library, lost_found, overview, rag, study, yogunluk
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -91,7 +91,7 @@ app.add_middleware(
 # Feature routers — teammates edit their own router file cleanly.
 app.include_router(overview.router)
 app.include_router(library.router)
-app.include_router(meal.router)
+app.include_router(yogunluk.router)
 app.include_router(lost_found.router)
 app.include_router(complaints.router)
 app.include_router(study.router)

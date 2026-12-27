@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
+  Activity,
   AlertTriangle,
   BookOpen,
   Camera,
@@ -8,26 +9,26 @@ import {
   Search,
   Sparkles,
   User,
-  Utensils,
 } from 'lucide-react'
 import { apiJson, getActiveUser, setActiveUser, useRealtime } from './api'
 import SnapModal from './components/SnapModal'
 import LibraryTab from './tabs/LibraryTab'
 import QrDesk from './tabs/QrDesk'
-import MealTab from './tabs/MealTab'
+import YogunlukTab from './tabs/YogunlukTab'
 import RagTab from './tabs/RagTab'
 import LostFoundTab from './tabs/LostFoundTab'
 import ComplaintsTab from './tabs/ComplaintsTab'
 import StudyTab from './tabs/StudyTab'
 
-type TabId = 'home' | 'library' | 'meal' | 'rag' | 'lost-found' | 'complaints' | 'study'
+type TabId = 'home' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
 
 export default function App() {
   const [tab, setTab] = useState<TabId>(() => {
     const m = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
     if (m) return 'library'
-    const saved = sessionStorage.getItem('weata_last_tab') as TabId | null
-    return saved || 'home'
+    const saved = sessionStorage.getItem('weata_last_tab')
+    if (saved === 'meal') return 'yogunluk'
+    return (saved as TabId | null) || 'home'
   })
   const [deskId, setDeskId] = useState<string | null>(() => {
     const m = window.location.pathname.match(/^\/t\/([A-Za-z0-9-]+)$/i)
@@ -112,13 +113,15 @@ export default function App() {
       badge: overview ? `${overview.library.free_library} lib · ${overview.library.free_campus} campus free` : 'Loading…',
     },
     {
-      id: 'meal' as TabId,
-      title: 'Meal',
-      desc: 'Live cafeteria queue pulse · photos deleted in RAM',
-      icon: Utensils,
+      id: 'yogunluk' as TabId,
+      title: 'Yoğunluk',
+      desc: 'Videodan Qwen4-35B-A3B görüntü işleme ile canlı yoğunluk',
+      icon: Activity,
       accent: 'from-amber-500/25 to-orange-500/10 border-amber-500/30',
       iconColor: 'text-amber-300',
-      badge: overview ? `Best: ~${overview.meal.best_wait_min}m (${overview.meal.best_venue || 'Dining'})` : 'Loading…',
+      badge: overview
+        ? `En sakin: ~${(overview.yogunluk || overview.meal)?.best_wait_min ?? 0} dk (${(overview.yogunluk || overview.meal)?.best_venue || 'Kampüs'})`
+        : 'Loading…',
     },
     {
       id: 'rag' as TabId,
@@ -131,8 +134,8 @@ export default function App() {
     },
     {
       id: 'lost-found' as TabId,
-      title: 'Lost & Found',
-      desc: 'P2P safe items · sensitive IDs auto-redacted',
+      title: 'Kayıp Eşya',
+      desc: 'Gizli eşleştirme havuzu · yalnızca eşleşenler görür',
       icon: Search,
       accent: 'from-emerald-500/25 to-teal-500/10 border-emerald-500/30',
       iconColor: 'text-emerald-300',
@@ -161,7 +164,7 @@ export default function App() {
   const navItems: { id: TabId; label: string; icon: any }[] = [
     { id: 'home', label: 'Board', icon: Home },
     { id: 'library', label: 'Library', icon: BookOpen },
-    { id: 'meal', label: 'Meal', icon: Utensils },
+    { id: 'yogunluk', label: 'Yoğunluk', icon: Activity },
     { id: 'rag', label: 'RAG', icon: Sparkles },
     { id: 'lost-found', label: 'L&F', icon: Search },
     { id: 'complaints', label: 'Ops', icon: AlertTriangle },
@@ -276,7 +279,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
-        {tab === 'meal' && <MealTab />}
+        {tab === 'yogunluk' && <YogunlukTab />}
         {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}
         {tab === 'complaints' && <ComplaintsTab />}
