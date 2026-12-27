@@ -1014,8 +1014,8 @@ def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any
         "chat_template_kwargs": {"enable_thinking": False},
     }
     if tools:
-        first = messages[-1]["role"] == "user"
-        payload |= {"tools": [*tools, _DIALOGUE] if first else tools,
+        include_dialogue = messages[-1]["role"] != "system"
+        payload |= {"tools": [*tools, _DIALOGUE] if include_dialogue else tools,
                     "tool_choice": "auto" if messages[-1]["role"] == "tool" else "required"}
     return payload
 
