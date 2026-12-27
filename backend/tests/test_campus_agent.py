@@ -58,6 +58,69 @@ class CampusTest(unittest.TestCase):
         self.assertEqual(self.approve(revised).status_code, 200)
         self.assertFalse(agent._revise(pending, json.dumps(original), "16.00 yap")["ok"])
 
+    def test_membership_uses_directory_and_rejects_a_different_club(self):
+        request = {"message": "Yapay zekâ kulübüne üye olmak istiyorum."}
+        bad_call = {"tool_calls": [{"id": "m", "function": {
+            "name": "prepare_membership", "arguments": json.dumps(dict(club_id="KULUP-0002", operation="join"))}}]}
+        for answer in (bad_call, {"content": "AI & Robotics Club'a kaydoldun."}):
+            with patch.object(agent, "_complete", return_value=answer):
+                result = self.api.post("/api/agent/chat", json=request).json()
+            self.assertEqual([a["tool"] for a in result["actions"]], ["search_clubs"])
+            self.assertEqual(result["actions"][0]["data"][0]["id"], "KULUP-0001")
+            self.assertNotIn("Robotics", result["reply"])
+        self.assertIsNone(agent._direct_membership("Robotik kulübüne katılma."))
+        self.assertIsNone(agent._direct_membership("Kitap ve Tiyatro kulübüne katıl."))
+        self.assertIsNone(agent._direct_membership("Robotik kulübüne nasıl katılırım?"))
+        self.assertEqual(agent._direct_membership("Müzik Kulübü'nden ayrıl"), ("KULUP-0005", "leave"))
+
+    def test_evidence_selection_and_follow_up(self):
+        for text, tool in (
+            ("AGNO ve kaldığım dersler neler?", "my_transcript"),
+            ("Yarın sınavım var mı?", "exam_calendar"),
+            ("Bana 2. haftadan soru sor.", "exam_question"),
+            ("Hangi kulüplere üyeyim?", "search_clubs"),
+            ("Kayıp eşya sayfasına git.", "open_page"),
+            ("İngilizce öğrenci belgesi çıkar.", "prepare_document"),
+            ("Bugün ne kadar çalıştım?", "study_progress"),
+            ("Bugünkü çalışmamı tamamlandı olarak işaretle", "study_progress"),
+            ("Sayısal Mantık finalinden kaç almalıyım?", "final_needed"),
+        ):
+            body = agent.ChatBody(message=text)
+            self.assertIn(tool, agent._campus_intent(body), text)
+        for text in ("AGNO nasıl hesaplanır?", "Transkript nedir?", "AVL ağacı nedir?"):
+            self.assertFalse(agent._campus_intent(agent.ChatBody(message=text)), text)
+        body = agent.ChatBody(message="Peki Lineer Cebir’de?", history=[
+            {"role": "user", "content": "Olasılık'ta devamsızlığım kaç saat?"}])
+        self.assertEqual(agent._campus_intent(body), {"my_attendance"})
+        self.assertEqual(agent._current_course(body), "MATH201")
+
+    def test_single_grade_result_does_not_repeat_unverified_calculation(self):
+        action = {"tool": "final_needed", **self.tool("final_needed", course="MATH201", target=75)}
+        body = agent.ChatBody(message="Lineer Cebir dersinde hedefim 75. Finalden kaç almalıyım?")
+        needed = action["rows"][0][2]
+        answer = agent._ground_reply(body, [action], f"{needed} ile ortalama 99 olur.")
+        self.assertNotIn("99", answer)
+        self.assertIn(str(needed), answer)
+        self.assertIn("75", answer)
+
+    def test_combined_calendar_and_gpa_reply_uses_both_sources(self):
+        body = agent.ChatBody(message="AGNO'm kaç, ilk finalim ne zaman?")
+        self.assertEqual(agent._campus_intent(body), {"my_transcript", "exam_calendar"})
+        actions = [{"tool": name, **self.tool(name)} for name in ("exam_calendar", "my_transcript")]
+        reply = agent._ground_reply(body, actions, "<tool_call>")
+        self.assertIn("2.46", reply)
+        self.assertIn(actions[0]["rows"][0][1], reply)
+        self.assertNotIn("<tool_call>", reply)
+
+    def test_followup_reads_membership_and_routes_page_without_drafting(self):
+        history = [{"role": "user", "content": "Müzik kulübüne katıl."}]
+        body = agent.ChatBody(history=history, message="Şimdi üye miyim?")
+        self.assertEqual(agent._campus_intent(body), {"search_clubs"})
+        self.assertEqual(agent._campus_intent(agent.ChatBody(message="Arıza bildirim ekranını aç.")), {"open_page"})
+        self.assertEqual(agent._campus_intent(agent.ChatBody(message="Sınav takvimimi getir.")), {"exam_calendar"})
+        self.assertEqual(agent._campus_intent(agent.ChatBody(message="Sonraki sınavım hangisi?")), {"exam_calendar"})
+        self.assertFalse(agent._campus_intent(agent.ChatBody(message="Öğrenci belgesi nasıl alınır?")))
+
     def test_explicit_day_requires_a_lookup(self):
         for text in ("Bugün hangi dersim var?", "Yarın ders programım nasıl?"):
             self.assertEqual(agent._required_tools([{"role": "user", "content": text}]), {"my_timetable"})
