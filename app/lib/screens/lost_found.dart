@@ -18,7 +18,8 @@ class LostFoundScreen extends StatefulWidget {
 
 class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
   List<Json> items = [], claims = [], activeMatches = [], notifications = [];
-  String view = 'feed';
+  Json? stats;
+  String view = 'matches';
   bool busy = false;
   String? message;
   List<Json>? matches;
@@ -34,12 +35,14 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
 
   @override
   Future<void> load() async {
-    final d = await api(_base);
+    final hdrs = await asMe();
+    final d = await api(_base, headers: hdrs);
     update(() {
       items = listOf(d['items']);
       claims = listOf(d['claims']);
       activeMatches = listOf(d['matches']);
       notifications = listOf(d['notifications']);
+      stats = d['stats'] is Json ? d['stats'] as Json : null;
     });
   }
 
@@ -78,7 +81,8 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
   String or(TextEditingController c, String fallback) => c.text.trim().isEmpty ? fallback : c.text.trim();
 
   void sendFound() => run(() async {
-        final res = await apiForm('$_base/found', {'building': building, 'location_text': or(spot, 'Main Lobby'), 'reporter_alias': or(alias, 'Finder'), 'hint': text.text}, image: photo);
+        final hdrs = await asMe();
+        final res = await apiForm('$_base/found', {'building': building, 'location_text': or(spot, 'Main Lobby'), 'reporter_alias': or(alias, 'Finder'), 'hint': text.text}, image: photo, headers: hdrs);
         update(() {
           message = '${res['privacy_action']} (${seconds(res['latency_ms'])}, matches: ${res['auto_matches_created']})';
           photo = null;
@@ -86,11 +90,13 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
       });
 
   void sendLost() => run(() async {
+        final hdrs = await asMe();
         final secret = _private.contains(category);
-        final res = await api('$_base/lost', method: 'POST', body: {
+        final res = await api('$_base/lost', method: 'POST', headers: hdrs, body: {
           'category': category,
           'title': or(title, 'Lost Item'),
           'description': text.text,
+          'free_text': text.text.trim().isNotEmpty ? text.text.trim() : title.text.trim(),
           'owner_name': secret && owner.text.trim().isNotEmpty ? owner.text.trim() : null,
           'id_last4': secret && last4.text.trim().isNotEmpty ? last4.text.trim() : null,
           'building': building,
@@ -98,7 +104,9 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
           'reporter_alias': or(alias, 'Student'),
         });
         update(() {
-          message = res['auto_matches_created'] > 0 ? 'Match found! Check the claims in the public feed.' : 'Lost report saved. Private fields stay hidden.';
+          message = res['auto_matches_created'] > 0
+              ? '🎯 Eşleşme bulundu! Sohbet sekmesinden buluşma planlayabilirsin.'
+              : '🔒 Kayıp ilanın gizli havuza kaydedildi — eşleşen eşya bulununca bildirim gelecek.';
           for (final c in [title, text, owner, last4]) {
             c.clear();
           }
@@ -106,7 +114,8 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
       });
 
   void verify() => run(() async {
-        final res = await api('$_base/check-match', method: 'POST', body: {'owner_name': owner.text, 'id_last4': last4.text, 'claimant_alias': or(alias, or(owner, 'Owner'))});
+        final hdrs = await asMe();
+        final res = await api('$_base/check-match', method: 'POST', headers: hdrs, body: {'owner_name': owner.text, 'id_last4': last4.text, 'claimant_alias': or(alias, or(owner, 'Owner'))});
         update(() => matches = truthy(res['matched']) ? listOf(res['matches']) : []);
       });
 
@@ -151,16 +160,16 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
   Widget build(BuildContext context) {
     final activeCount = activeMatches.where((m) => m['status'] == 'ACTIVE').length;
     return page(
-      title: 'Lost & Found',
-      subtitle: 'Everyday items are shown openly. Names and numbers on IDs and cards stay hidden.',
+      title: 'Kayıp Eşya',
+      subtitle: 'İlanlar herkese açık yayınlanmaz; yalnızca ilanı açan ve eşleşen kişi görür.',
       action: Tabs(
         value: view,
         options: {
-          'feed': 'Public feed',
-          'matches': 'Chat ($activeCount)',
-          'found': 'I found something',
-          'lost': 'Report lost',
-          'verify': 'Verify ID match',
+          'matches': 'Eşleşmeler ($activeCount)',
+          'my': 'İlanlarım (${items.length})',
+          'found': 'Eşya Buldum',
+          'lost': 'Eşyamı Kaybettim',
+          'verify': 'Kimlik Doğrula',
         },
         onChanged: open,
       ),
@@ -169,7 +178,13 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         'found' => [_found()],
         'lost' => [_lost()],
         'verify' => [_verify()],
-        _ => [...items.map(_item), if (claims.isNotEmpty) _claims()],
+        _ => [
+            if (stats != null)
+              Notice('🔒 Gizli Havuz: ${stats!['open_found_count'] ?? 0} bulunan · ${stats!['open_lost_count'] ?? 0} kayıp bekliyor (başkalarının ilanları gizlidir).'),
+            if (items.isEmpty) const Notice('Henüz kayıtlı gizli ilanın yok. Başkalarının ilanları burada listelenmez.', tone: Tone.neutral),
+            ...items.map(_item),
+            if (claims.isNotEmpty) _claims(),
+          ],
       },
     );
   }
@@ -191,13 +206,9 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> {
         ], 4))),
       ]),
       if (i['status'] == 'returned')
-        small('Returned', tone: Tone.success, weight: FontWeight.w600)
-      else if (secret)
-        Btn('Verify match', () => open('verify'), tone: Tone.warning, tonal: true)
-      else if (found)
-        Btn('Claim', () => claim(i), tonal: true, icon: Icons.handshake_outlined)
+        small('Teslim Edildi', tone: Tone.success, weight: FontWeight.w600)
       else
-        small('${i['status']}', tone: Tone.danger),
+        small('🔒 Gizli havuzda eşleşme bekliyor', tone: Tone.warning),
     ]);
   }
 
@@ -388,13 +399,17 @@ class _MatchChatSheetState extends State<_MatchChatSheet> {
 
   Future<void> _fetch({bool quiet = false}) async {
     try {
-      final d = await api('$_base/matches/${widget.matchId}/messages');
+      final hdrs = await asMe();
+      final d = await api('$_base/matches/${widget.matchId}/messages', headers: hdrs);
       if (!mounted) return;
       final msgs = listOf(d['messages']);
       final changed = msgs.length != _messages.length;
       setState(() {
         _messages = msgs;
         _locked = truthy(d['is_locked']);
+        if (d['viewer_role'] == 'finder' || d['viewer_role'] == 'owner') {
+          _role = '${d['viewer_role']}';
+        }
         _loading = false;
         if (!quiet) _error = null;
       });
@@ -416,12 +431,14 @@ class _MatchChatSheetState extends State<_MatchChatSheet> {
       _error = null;
     });
     try {
-      final senderLabel = _role == 'finder' ? 'Finder' : 'Owner';
+      final hdrs = await asMe();
+      final senderLabel = _role == 'finder' ? 'Eşyayı Bulan' : 'Eşyayı Arayan';
       await api(
         '$_base/matches/${widget.matchId}/messages',
         method: 'POST',
+        headers: hdrs,
         body: {
-          'sender_id': _role,
+          'sender_id': hdrs['X-User-Id'] ?? _role,
           'sender_role': _role,
           'sender_alias': senderLabel,
           'content': text,
@@ -439,7 +456,13 @@ class _MatchChatSheetState extends State<_MatchChatSheet> {
   Future<void> _resolve() async {
     setState(() => _error = null);
     try {
-      await api('$_base/matches/${widget.matchId}/resolve', method: 'POST', body: {'resolved_by': _role});
+      final hdrs = await asMe();
+      await api(
+        '$_base/matches/${widget.matchId}/resolve',
+        method: 'POST',
+        headers: hdrs,
+        body: {'resolved_by': hdrs['X-User-Id'] ?? _role},
+      );
       await _fetch(quiet: true);
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.message);

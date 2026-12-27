@@ -21,6 +21,7 @@ import exam_sample
 import exam_sources as sources
 import llm
 from db import iso_now
+from helpers import fetch_curriculum as fetch_real_curriculum
 from agent_records import fetch_curriculum
 
 router = APIRouter(prefix="/api/exam-prep", tags=["Exam Prep"])
@@ -84,8 +85,19 @@ class AnswerBody(BaseModel):
     choice: int = Field(..., ge=0, le=3)
 
 
+def _all_courses(conn) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for c in (*fetch_real_curriculum(conn)["courses"], *fetch_curriculum(conn)["courses"]):
+        key = c["code"].upper()
+        if key not in seen:
+            seen.add(key)
+            merged.append(c)
+    return merged
+
+
 def _course(conn, code: str) -> dict[str, Any]:
-    course = next((c for c in fetch_curriculum(conn)["courses"] if c["code"].casefold() == code.casefold()), None)
+    course = next((c for c in _all_courses(conn) if c["code"].casefold() == code.casefold()), None)
     if not course:
         raise HTTPException(404, "Course not found.")
     return course
@@ -95,7 +107,14 @@ def _course(conn, code: str) -> dict[str, Any]:
 def api_courses():
     conn = records.connect()
     try:
-        return {"courses": [{"code": c["code"], "name": c["name"]} for c in fetch_curriculum(conn)["current_courses"]]}
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for c in (*fetch_real_curriculum(conn)["current_courses"], *fetch_curriculum(conn)["current_courses"]):
+            key = c["code"].upper()
+            if key not in seen:
+                seen.add(key)
+                merged.append({"code": c["code"], "name": c["name"]})
+        return {"courses": merged}
     finally:
         conn.close()
 

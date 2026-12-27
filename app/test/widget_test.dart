@@ -124,9 +124,9 @@ void main() {
       await scrollThrough(t);
       for (final (icon, text) in [
         (Icons.menu_book_outlined, 'Library & Campus Seats'),
-        (Icons.restaurant_outlined, 'Dining Line Pulse'),
+        (Icons.groups_outlined, 'Fotoğraf ile Ölç'),
         (Icons.auto_awesome_outlined, 'Ask Campus'),
-        (Icons.search, 'Lost & Found'),
+        (Icons.search, 'Kayıp Eşya'),
         (Icons.report_problem_outlined, 'Campus Reports'),
         (Icons.school_outlined, 'Study Assistant'),
       ]) {

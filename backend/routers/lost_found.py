@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -1507,6 +1507,98 @@ def _serialize_match(
 
 
 # ---------------------------------------------------------------------------
+# Private Match-Only Visibility & Access Control
+# ---------------------------------------------------------------------------
+
+
+def _norm_uid(value: str | None) -> str | None:
+    if not value:
+        return None
+    s = value.strip()
+    return s if s else None
+
+
+def _resolve_viewer_id(
+    user_id: str | None = None,
+    x_user_id: str | None = None,
+) -> str | None:
+    return _norm_uid(user_id) or _norm_uid(x_user_id)
+
+
+def _uid_key(value: str | None) -> str:
+    return _fold_tr(value).strip()
+
+
+def _item_owner_id(conn, item_id: int, row: dict[str, Any] | None = None) -> str | None:
+    meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (item_id,)).fetchone())
+    if meta and meta.get("user_id"):
+        return str(meta["user_id"]).strip()
+    if row is None:
+        row = dict_row(conn.execute("SELECT reporter_alias FROM lost_found_items WHERE id=?", (item_id,)).fetchone())
+    if row and row.get("reporter_alias"):
+        return str(row["reporter_alias"]).strip()
+    return None
+
+
+def _is_item_owner(conn, item_id: int, viewer_id: str | None, row: dict[str, Any] | None = None) -> bool:
+    v = _uid_key(viewer_id)
+    if not v:
+        return False
+    owner = _item_owner_id(conn, item_id, row)
+    if owner and _uid_key(owner) == v:
+        return True
+    if row is None:
+        row = dict_row(conn.execute("SELECT reporter_alias FROM lost_found_items WHERE id=?", (item_id,)).fetchone())
+    return bool(row and row.get("reporter_alias") and _uid_key(row["reporter_alias"]) == v)
+
+
+def _viewer_role_in_match(conn, match_row: dict[str, Any], viewer_id: str | None) -> str | None:
+    """Return 'owner' (lost reporter), 'finder' (found reporter), or None if unauthorized."""
+    if not _uid_key(viewer_id):
+        return None
+    if _is_item_owner(conn, match_row["lost_item_id"], viewer_id):
+        return "owner"
+    if _is_item_owner(conn, match_row["found_item_id"], viewer_id):
+        return "finder"
+    return None
+
+
+def _can_view_item(conn, item_id: int, viewer_id: str | None, row: dict[str, Any] | None = None) -> bool:
+    if not _uid_key(viewer_id):
+        return False
+    if _is_item_owner(conn, item_id, viewer_id, row):
+        return True
+    match_rows = dict_rows(
+        conn.execute(
+            """
+            SELECT lost_item_id, found_item_id
+            FROM lf_item_matches
+            WHERE status != 'REJECTED' AND (lost_item_id=? OR found_item_id=?)
+            """,
+            (item_id, item_id),
+        ).fetchall()
+    )
+    for m in match_rows:
+        other_id = m["found_item_id"] if m["lost_item_id"] == item_id else m["lost_item_id"]
+        if _is_item_owner(conn, other_id, viewer_id):
+            return True
+    return False
+
+
+def _private_pool_stats(conn) -> dict[str, int]:
+    open_found = conn.execute("SELECT COUNT(*) FROM lost_found_items WHERE entry_type='found' AND status='open'").fetchone()[0]
+    open_lost = conn.execute("SELECT COUNT(*) FROM lost_found_items WHERE entry_type='lost' AND status='open'").fetchone()[0]
+    active_matches = conn.execute("SELECT COUNT(*) FROM lf_item_matches WHERE status='ACTIVE'").fetchone()[0]
+    resolved = conn.execute("SELECT COUNT(*) FROM lost_found_items WHERE status='returned'").fetchone()[0]
+    return {
+        "open_found_count": int(open_found),
+        "open_lost_count": int(open_lost),
+        "active_matches_count": int(active_matches),
+        "resolved_count": int(resolved),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Routes (Static / Nested Paths FIRST so /{item_id} never shadows them)
 # ---------------------------------------------------------------------------
 
@@ -1685,28 +1777,35 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
     <div class="brand-logo">W</div>
     <div>
       <h1>WeATA — Kayıp Eşya</h1>
-      <small>Gemini AI + Eksik Veriye Dayanıklı Eşleştirme + Anonim Sohbet</small>
+      <small>Gizli Havuz: İlanlar herkese açık yayınlanmaz, yalnızca sahibi ve eşleşen kişi görür</small>
     </div>
   </div>
   <div class="header-actions">
-    <div class="user-pill" title="Test ettiğin aktif kullanıcı adı">
+    <div class="user-pill" title="Aktif kullanıcı — yalnızca bu kişinin ilanları ve eşleşmeleri görünür">
       <span>👤</span>
-      <input id="activeUser" value="Elif (Arayan)" />
+      <input id="activeUser" value="Elif (Arayan)" onchange="refreshAll()" onkeydown="if(event.key==='Enter')refreshAll()" />
     </div>
-    <button class="btn btn-teal btn-sm" onclick="seedDemo()">⚡ Demo Verisi Yükle</button>
+    <button class="btn btn-sm" onclick="switchPersona('Elif (Arayan)')">Elif</button>
+    <button class="btn btn-sm" onclick="switchPersona('Mert (Bulan)')">Mert</button>
+    <button class="btn btn-sm" onclick="switchPersona('Ayşe (Bulan)')">Ayşe</button>
+    <button class="btn btn-sm" onclick="switchPersona('Mehmet (3. Kişi)')">Mehmet (3. Kişi)</button>
+    <button class="btn btn-teal btn-sm" onclick="seedDemo()">⚡ Demo Yükle</button>
     <button class="btn btn-sm" onclick="openNotifications()">
-      🔔 Bildirimler <span id="notifBadge" class="notif-dot" style="display:none">0</span>
+      🔔 <span id="notifBadge" class="notif-dot" style="display:none">0</span>
     </button>
     <a class="btn btn-sm" href="/docs" target="_blank" style="text-decoration:none">📄 Swagger</a>
   </div>
 </header>
 
 <main>
+  <div id="privacyBanner" class="dropoff-box" style="margin-top:0; margin-bottom:14px; background:rgba(99,102,241,.13); border-color:rgba(99,102,241,.42); color:#e0e7ff;">
+    🔒 <strong>Gizli Eşleştirme Havuzu:</strong> Bulunan ve kayıp ilanlar veritabanında gizli tutulur; yalnızca ilanı açan kişi kendi ilanını ve eşleşme çıkarsa karşı tarafı görebilir.
+  </div>
   <div class="tabs">
     <button class="tab active" data-tab="lost" onclick="switchTab('lost')">🔍 Eşyamı Kaybettim</button>
     <button class="tab" data-tab="found" onclick="switchTab('found')">📸 Eşya Buldum</button>
-    <button class="tab" data-tab="matches" onclick="switchTab('matches')">🎯 Eşleşmeler (<span id="matchCount">0</span>)</button>
-    <button class="tab" data-tab="feed" onclick="switchTab('feed')">📋 Tüm İlanlar (<span id="feedCount">0</span>)</button>
+    <button class="tab" data-tab="matches" onclick="switchTab('matches')">🎯 Eşleşmelerim (<span id="matchCount">0</span>)</button>
+    <button class="tab" data-tab="feed" onclick="switchTab('feed')">👤 Benim İlanlarım (<span id="feedCount">0</span>)</button>
   </div>
 
   <!-- TAB 1: LOST -->
@@ -1980,7 +2079,10 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
 
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h2>📋 Tüm Açık / Çözülen İlanlar</h2>
+        <div>
+          <h2>👤 Benim İlanlarım (Sadece Sana Görünür)</h2>
+          <p class="sub" style="margin-bottom:0;">Başka kullanıcıların açık ilanları burada asla listelenmez; eşleşme çıkana kadar gizli bekler.</p>
+        </div>
         <button class="btn btn-sm" onclick="refreshAll()">↻ Yenile</button>
       </div>
       <div id="feedList" style="margin-top:12px;"></div>
@@ -2003,13 +2105,7 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
     </div>
     <div id="chatMessages" class="modal-body"></div>
     <div id="chatFoot" class="modal-foot">
-      <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
-        <label style="margin:0;">Mesaj gönderen rolü (demo):</label>
-        <select id="chatRole" style="width:auto; padding:5px 8px;">
-          <option value="owner">Eşyayı Arayan</option>
-          <option value="finder">Eşyayı Bulan</option>
-        </select>
-      </div>
+      <div id="chatRoleHint" class="muted" style="margin-bottom:8px;">Rol otomatik belirlenir (Eşyayı Arayan / Eşyayı Bulan)</div>
       <div style="display:flex; gap:8px;">
         <input type="text" id="chatInput" placeholder="Örn: Saat 14:00'te kütüphane önünde buluşalım" onkeydown="if(event.key==='Enter')sendChatMessage()" />
         <button class="btn btn-primary btn-sm" onclick="sendChatMessage()">Gönder</button>
@@ -2365,20 +2461,42 @@ function renderFeedItem(it) {
     </div>`;
 }
 
+function currentUser() {
+  return document.getElementById('activeUser').value.trim() || 'Öğrenci';
+}
+
+function userHeaders(extra = {}) {
+  return { ...extra, 'X-User-Id': currentUser() };
+}
+
+function switchPersona(name) {
+  document.getElementById('activeUser').value = name;
+  showToast(`👤 Aktif kullanıcı: ${name}`);
+  refreshAll();
+}
+
 async function refreshAll() {
-  const r = await fetch('/api/lost-found');
+  const uid = currentUser();
+  const r = await fetch(`/api/lost-found?user_id=${encodeURIComponent(uid)}`, { headers: userHeaders() });
   const d = await r.json();
   state.items = d.items || [];
   state.matches = d.matches || [];
   document.getElementById('matchCount').textContent = state.matches.length;
   document.getElementById('feedCount').textContent = state.items.length;
 
+  const st = d.stats || {};
+  document.getElementById('privacyBanner').innerHTML =
+    `🔒 <strong>Gizli Havuz (${esc(uid)}):</strong> Veritabanında <strong>${st.open_found_count ?? 0}</strong> gizli bulunan ve <strong>${st.open_lost_count ?? 0}</strong> bekleyen kayıp kaydı var — ancak sen yalnızca kendi <strong>${state.items.length}</strong> ilanını ve <strong>${state.matches.length}</strong> eşleşmeni görebiliyorsun.`;
+
   const ml = document.getElementById('matchesList');
   ml.innerHTML = state.matches.length
     ? state.matches.map(renderMatchCard).join('')
-    : '<div class="muted">Henüz eşleşme yok. Yukarıdan "⚡ Demo Verisi Yükle" butonuna basıp hemen deneyebilirsin!</div>';
+    : `<div class="muted">👤 <strong>${esc(uid)}</strong> için şu an eşleşme yok. İlanların eşleşme çıkana kadar gizli olarak bekler.</div>`;
 
-  document.getElementById('feedList').innerHTML = state.items.map(renderFeedItem).join('');
+  const fl = document.getElementById('feedList');
+  fl.innerHTML = state.items.length
+    ? state.items.map(renderFeedItem).join('')
+    : `<div class="muted">👤 <strong>${esc(uid)}</strong> adına kayıtlı ilan yok. Başka kullanıcıların ilanları gizlilik gereği gösterilmez.</div>`;
 
   const badge = document.getElementById('notifBadge');
   const n = d.unread_notifications || 0;
@@ -2389,7 +2507,7 @@ async function refreshAll() {
 async function seedDemo() {
   const r = await fetch('/api/lost-found/demo-seed', { method: 'POST' });
   const d = await r.json();
-  showToast(d.seeded ? `⚡ ${d.seeded} kampüs örneği ve ${d.matches_created} eşleşme yüklendi!` : 'Demo verileri zaten yüklü.');
+  showToast(d.seeded ? `⚡ ${d.seeded} gizli kampüs örneği ve ${d.matches_created} eşleşme yüklendi!` : 'Demo verileri zaten yüklü.');
   await refreshAll();
 }
 
@@ -2406,10 +2524,13 @@ function closeChat() {
 
 async function loadChatMessages() {
   if (!state.activeMatchId) return;
-  const r = await fetch(`/api/lost-found/matches/${state.activeMatchId}/messages`);
+  const uid = currentUser();
+  const r = await fetch(`/api/lost-found/matches/${state.activeMatchId}/messages?user_id=${encodeURIComponent(uid)}`, { headers: userHeaders() });
   const d = await r.json();
+  if (!r.ok) { showToast(d.detail || 'Bu sohbete erişim yetkin yok.'); closeChat(); return; }
   state.activeMatchLocked = Boolean(d.is_locked);
   document.getElementById('chatTitle').textContent = `Anonim Sohbet — Match #${state.activeMatchId}`;
+  document.getElementById('chatRoleHint').textContent = `Şu an '${uid}' olarak (${d.viewer_alias || 'Katılımcı'}) yazıyorsun — diğer tarafı denemek için üstten kullanıcı değiştir.`;
   document.getElementById('btnResolveChat').style.display = d.is_locked ? 'none' : 'inline-flex';
   document.getElementById('chatFoot').style.display = d.is_locked ? 'none' : 'block';
 
@@ -2432,11 +2553,10 @@ async function sendChatMessage() {
   const inp = document.getElementById('chatInput');
   const content = inp.value.trim();
   if (!content) return;
-  const role = document.getElementById('chatRole').value;
-  const user = document.getElementById('activeUser').value.trim() || role;
+  const user = currentUser();
   const r = await fetch(`/api/lost-found/matches/${state.activeMatchId}/messages`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ sender_id: user, sender_role: role, content }),
+    method: 'POST', headers: userHeaders({'Content-Type': 'application/json'}),
+    body: JSON.stringify({ sender_id: user, content }),
   });
   const d = await r.json();
   if (!r.ok) return showToast(d.detail || 'Gönderilemedi');
@@ -2446,16 +2566,16 @@ async function sendChatMessage() {
 
 async function resolveMatch(matchId) {
   if (!confirm('Eşyayı teslim aldığını onaylıyor musun? İlanlar RESOLVED olarak kapanacak ve sohbet kilitlenecek.')) return;
-  const user = document.getElementById('activeUser').value.trim() || 'owner';
-  const r = await fetch(`/api/lost-found/matches/${matchId}/resolve`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
+  const user = currentUser();
+  const r = await fetch(`/api/lost-found/matches/${matchId}/resolve?user_id=${encodeURIComponent(user)}`, {
+    method: 'POST', headers: userHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({ resolved_by: user }),
   });
-  if (r.ok) {
-    showToast('✅ Konu kapatıldı, ilanlar artık aramalarda görünmeyecek ve sohbet kilitlendi.');
-    await refreshAll();
-    if (state.activeMatchId === matchId) await loadChatMessages();
-  }
+  const d = await r.json();
+  if (!r.ok) return showToast(d.detail || 'Kapatılamadı');
+  showToast('✅ Konu kapatıldı, ilanlar artık aramalarda görünmeyecek ve sohbet kilitlendi.');
+  await refreshAll();
+  if (state.activeMatchId === matchId) await loadChatMessages();
 }
 
 function resolveCurrentMatch() {
@@ -2463,13 +2583,20 @@ function resolveCurrentMatch() {
 }
 
 async function rejectMatch(matchId) {
-  const r = await fetch(`/api/lost-found/matches/${matchId}/reject`, { method: 'POST' });
-  if (r.ok) { showToast('Eşleşme reddedildi, ilan açık kalmaya devam ediyor.'); await refreshAll(); }
+  const user = currentUser();
+  const r = await fetch(`/api/lost-found/matches/${matchId}/reject?user_id=${encodeURIComponent(user)}`, {
+    method: 'POST', headers: userHeaders(),
+  });
+  const d = await r.json();
+  if (!r.ok) return showToast(d.detail || 'Reddedilemedi');
+  showToast('Eşleşme reddedildi, ilanın gizli olarak açık kalmaya devam ediyor.');
+  await refreshAll();
 }
 
 async function openNotifications() {
   document.getElementById('notifModal').classList.add('open');
-  const r = await fetch('/api/lost-found/notifications');
+  const uid = currentUser();
+  const r = await fetch(`/api/lost-found/notifications?user_id=${encodeURIComponent(uid)}`, { headers: userHeaders() });
   const d = await r.json();
   const list = document.getElementById('notifList');
   list.innerHTML = (d.notifications || []).length
@@ -2485,12 +2612,20 @@ async function openNotifications() {
             ${!n.is_read ? `<button class="btn btn-sm" onclick="markNotifRead(${n.id})">Okundu</button>` : ''}
           </div>
         </div>`).join('')
-    : '<div class="muted" style="text-align:center; padding:24px 0;">Henüz bildirim yok.</div>';
+    : `<div class="muted" style="text-align:center; padding:24px 0;">${esc(uid)} için bildirim yok.</div>`;
 }
 
 function closeNotifications() { document.getElementById('notifModal').classList.remove('open'); }
-async function markNotifRead(id) { await fetch(`/api/lost-found/notifications/${id}/read`, { method: 'PATCH' }); await openNotifications(); await refreshAll(); }
-async function markAllRead() { await fetch('/api/lost-found/notifications/read-all', { method: 'POST' }); await openNotifications(); await refreshAll(); }
+async function markNotifRead(id) {
+  const uid = currentUser();
+  await fetch(`/api/lost-found/notifications/${id}/read?user_id=${encodeURIComponent(uid)}`, { method: 'PATCH', headers: userHeaders() });
+  await openNotifications(); await refreshAll();
+}
+async function markAllRead() {
+  const uid = currentUser();
+  await fetch(`/api/lost-found/notifications/read-all?user_id=${encodeURIComponent(uid)}`, { method: 'POST', headers: userHeaders() });
+  await openNotifications(); await refreshAll();
+}
 
 async function verifySensitiveId() {
   const r = await fetch('/api/lost-found/check-match', {
@@ -2526,12 +2661,14 @@ def _create_direct_match(
     owner_alias: str,
     score: float,
     reason: str,
+    owner_uid_override: str | None = None,
 ) -> dict[str, Any]:
     """Ensure a chat-ready lf_item_matches row, notifications for both sides, and welcome message exist."""
     _ensure_lf_tables(conn)
     found = dict(found_row) if not isinstance(found_row, dict) else found_row
     now_iso = iso_now()
     clean_owner = (owner_alias or "").strip() or "Owner"
+    resolved_owner_uid = _norm_uid(owner_uid_override) or clean_owner
     finder_alias = (found.get("reporter_alias") or "").strip() or "Finder"
     safe_title = found.get("public_title") or "Found Item"
 
@@ -2559,11 +2696,11 @@ def _create_direct_match(
             ),
         )
         lost_item_id = cur.lastrowid
-        _upsert_item_meta(conn, lost_item_id, {}, now_iso, None, None, clean_owner)
-        owner_uid = clean_owner
+        _upsert_item_meta(conn, lost_item_id, {}, now_iso, None, None, resolved_owner_uid)
+        owner_uid = resolved_owner_uid
     else:
         lost_meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (lost_item_id,)).fetchone())
-        owner_uid = (lost_meta["user_id"] if lost_meta and lost_meta.get("user_id") else None) or clean_owner
+        owner_uid = (lost_meta["user_id"] if lost_meta and lost_meta.get("user_id") else None) or resolved_owner_uid
 
     existing_match = conn.execute(
         "SELECT id, status FROM lf_item_matches WHERE lost_item_id=? AND found_item_id=?",
@@ -2624,62 +2761,100 @@ def api_lost_found_demo_ui():
 
 
 @router.get("/api/lost-found")
-def api_list_lost_found(user_id: str | None = Query(default=None)):
+def api_list_lost_found(
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    """Private match-only feed: NEVER exposes other users' FOUND or LOST items publicly."""
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
-        rows = dict_rows(conn.execute("SELECT * FROM lost_found_items ORDER BY id DESC LIMIT 50").fetchall())
-        items = [_enrich_public_item(conn, r) for r in rows]
-        claims = dict_rows(
+        stats = _private_pool_stats(conn)
+        if not viewer_id:
+            return {
+                "visibility": "private_match_only",
+                "items": [],
+                "claims": [],
+                "matches": [],
+                "notifications": [],
+                "unread_notifications": 0,
+                "stats": stats,
+            }
+
+        v_key = _uid_key(viewer_id)
+        rows = dict_rows(conn.execute("SELECT * FROM lost_found_items ORDER BY id DESC LIMIT 200").fetchall())
+        items = [_enrich_public_item(conn, r) for r in rows if _is_item_owner(conn, r["id"], viewer_id, r)]
+
+        all_claims = dict_rows(
             conn.execute(
                 """
                 SELECT c.id, c.found_item_id, c.claimant_alias, c.claim_code, c.match_confidence, c.handoff_note, c.status, c.created_at,
                        l.public_title, l.is_sensitive, l.location_text
                 FROM p2p_claims c
                 JOIN lost_found_items l ON l.id = c.found_item_id
-                ORDER BY c.id DESC LIMIT 20
+                ORDER BY c.id DESC LIMIT 50
                 """
             ).fetchall()
         )
-        match_rows = dict_rows(
-            conn.execute("SELECT * FROM lf_item_matches WHERE status != 'REJECTED' ORDER BY score DESC, id DESC LIMIT 30").fetchall()
+        all_match_rows = dict_rows(
+            conn.execute("SELECT * FROM lf_item_matches WHERE status != 'REJECTED' ORDER BY score DESC, id DESC LIMIT 100").fetchall()
         )
-        matches = [_serialize_match(conn, m) for m in match_rows]
+        my_match_rows = [m for m in all_match_rows if _viewer_role_in_match(conn, m, viewer_id) is not None]
+        matches = [_serialize_match(conn, m) for m in my_match_rows]
+
         match_by_found: dict[int, int] = {}
-        for m in match_rows:
+        for m in my_match_rows:
             fid = m["found_item_id"]
             if fid not in match_by_found:
                 match_by_found[fid] = m["id"]
+
         public_claims = []
-        for c in claims:
+        for c in all_claims:
+            if not (_is_item_owner(conn, c["found_item_id"], viewer_id) or _uid_key(c.get("claimant_alias")) == v_key):
+                continue
             pc = _public_claim(c)
             pc["match_id"] = match_by_found.get(c["found_item_id"])
             public_claims.append(pc)
-        if user_id:
-            unread = conn.execute(
-                "SELECT COUNT(*) FROM lf_notifications WHERE user_id=? AND is_read=0",
-                (user_id,),
-            ).fetchone()[0]
-            notif_rows = dict_rows(
-                conn.execute(
-                    "SELECT * FROM lf_notifications WHERE user_id=? ORDER BY id DESC LIMIT 20",
-                    (user_id,),
-                ).fetchall()
-            )
-        else:
-            unread = conn.execute("SELECT COUNT(*) FROM lf_notifications WHERE is_read=0").fetchone()[0]
-            notif_rows = dict_rows(
-                conn.execute("SELECT * FROM lf_notifications ORDER BY id DESC LIMIT 20").fetchall()
-            )
-        for n in notif_rows:
+
+        all_notifs = dict_rows(conn.execute("SELECT * FROM lf_notifications ORDER BY id DESC LIMIT 150").fetchall())
+        notif_rows = []
+        for n in all_notifs:
+            if _uid_key(n.get("user_id")) != v_key:
+                continue
             n["is_read"] = bool(n["is_read"])
+            notif_rows.append(n)
+        unread = sum(1 for n in notif_rows if not n["is_read"])
+
         return {
+            "visibility": "private_match_only",
+            "viewer_id": viewer_id,
             "items": items,
             "claims": public_claims,
             "matches": matches,
-            "notifications": notif_rows,
+            "notifications": notif_rows[:20],
             "unread_notifications": int(unread),
+            "stats": stats,
         }
+    finally:
+        conn.close()
+
+
+@router.get("/api/lost-found/my-items")
+def api_get_my_items(
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    """Return strictly the caller's own LOST & FOUND records."""
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
+    conn = get_conn()
+    try:
+        _ensure_lf_tables(conn)
+        if not viewer_id:
+            return {"visibility": "private_match_only", "items": [], "stats": _private_pool_stats(conn)}
+        rows = dict_rows(conn.execute("SELECT * FROM lost_found_items ORDER BY id DESC LIMIT 200").fetchall())
+        items = [_enrich_public_item(conn, r) for r in rows if _is_item_owner(conn, r["id"], viewer_id, r)]
+        return {"visibility": "private_match_only", "viewer_id": viewer_id, "items": items}
     finally:
         conn.close()
 
@@ -2767,6 +2942,7 @@ async def api_lf_found(
     dropoff_location: str | None = Form(default=None),
     user_id: str | None = Form(default=None),
     use_ai: bool = Form(True),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
     raw = await read_image_upload(image) if image is not None else b""
     if not raw and not (category or hint or description):
@@ -2844,7 +3020,7 @@ async def api_lf_found(
     final_building = building or (location_zone or "Campus")
     now_iso = iso_now()
     final_event_time = event_time or now_iso
-    owner_uid = (user_id or "").strip() or reporter_alias
+    owner_uid = _resolve_viewer_id(user_id, x_user_id) or reporter_alias
 
     conn = get_conn()
     try:
@@ -2898,9 +3074,9 @@ async def api_lf_found(
             "auto_matches_created": max(sens_matches, len(weighted_matches)),
             "matches": weighted_matches,
             "privacy_action": (
-                "ID detected locally — name, digits & photo hidden from public feed."
+                "Hassas kimlik tespit edildi — isim, numara, fotoğraf ve ilan gizli havuzda korunuyor."
                 if is_sens
-                else "Safe item — displayed publicly for P2P claim."
+                else "Eşya gizli havuza kaydedildi — yalnızca sen ve eşleşen sahibi görebilir."
             ),
         }
     finally:
@@ -2911,7 +3087,10 @@ async def api_lf_found(
 
 
 @router.post("/api/lost-found/lost")
-async def api_lf_lost(body: LostReportBody):
+async def api_lf_lost(
+    body: LostReportBody,
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     extracted: dict[str, Any] = {}
     ai_provider = "manual"
     latency_ms = 0
@@ -2961,7 +3140,7 @@ async def api_lf_lost(body: LostReportBody):
     )
     now_iso = iso_now()
     final_event_time = body.event_time or now_iso
-    owner_uid = (body.user_id or "").strip() or body.reporter_alias
+    owner_uid = _resolve_viewer_id(body.user_id, x_user_id) or body.reporter_alias
 
     conn = get_conn()
     try:
@@ -3042,10 +3221,14 @@ def api_list_matches(
     item_id: int | None = Query(default=None),
     status: str | None = Query(default=None),
     min_score: float = Query(default=0.0),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
+        if not viewer_id:
+            return {"visibility": "private_match_only", "matches": []}
         clauses = ["score >= ?"]
         params: list[Any] = [min_score]
         if item_id is not None:
@@ -3059,48 +3242,56 @@ def api_list_matches(
 
         rows = dict_rows(
             conn.execute(
-                f"SELECT * FROM lf_item_matches WHERE {' AND '.join(clauses)} ORDER BY score DESC, id DESC LIMIT 50",
+                f"SELECT * FROM lf_item_matches WHERE {' AND '.join(clauses)} ORDER BY score DESC, id DESC LIMIT 100",
                 params,
             ).fetchall()
         )
-        serialized = [_serialize_match(conn, r) for r in rows]
-        if user_id:
-            uid = user_id.strip()
-            filtered = []
-            for m in serialized:
-                l_meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (m["lost_item_id"],)).fetchone())
-                f_meta = dict_row(conn.execute("SELECT user_id FROM lf_item_meta WHERE item_id=?", (m["found_item_id"],)).fetchone())
-                l_uid = (l_meta["user_id"] if l_meta else None) or (m["lost_item"] or {}).get("reporter_alias")
-                f_uid = (f_meta["user_id"] if f_meta else None) or (m["found_item"] or {}).get("reporter_alias")
-                if uid in (l_uid, f_uid):
-                    filtered.append(m)
-            serialized = filtered
-        return {"matches": serialized}
+        serialized = [
+            _serialize_match(conn, r)
+            for r in rows
+            if _viewer_role_in_match(conn, r, viewer_id) is not None
+        ]
+        return {"visibility": "private_match_only", "viewer_id": viewer_id, "matches": serialized}
     finally:
         conn.close()
 
 
 @router.get("/api/lost-found/matches/{match_id}")
-def api_get_match(match_id: int):
+def api_get_match(
+    match_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
         row = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
         if not row:
             raise HTTPException(404, "Match not found")
+        if _viewer_role_in_match(conn, row, viewer_id) is None:
+            raise HTTPException(403, "Bu eşleşme gizlidir — yalnızca eşleşen iki taraf görüntüleyebilir.")
         return {"match": _serialize_match(conn, row)}
     finally:
         conn.close()
 
 
 @router.get("/api/lost-found/matches/{match_id}/messages")
-def api_get_match_messages(match_id: int):
+def api_get_match_messages(
+    match_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
         match = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
         if not match:
             raise HTTPException(404, "Match not found")
+        role = _viewer_role_in_match(conn, match, viewer_id)
+        if role is None:
+            raise HTTPException(403, "Bu anonim sohbet yalnızca eşleşen iki tarafa açıktır.")
         msgs = dict_rows(
             conn.execute(
                 "SELECT id, match_id, sender_id, sender_alias, content, created_at FROM lf_match_messages WHERE match_id=? ORDER BY id ASC",
@@ -3111,6 +3302,8 @@ def api_get_match_messages(match_id: int):
             "match_id": match_id,
             "match_status": match["status"],
             "is_locked": match["status"] == "RESOLVED",
+            "viewer_role": role,
+            "viewer_alias": "Eşyayı Bulan" if role == "finder" else "Eşyayı Arayan",
             "messages": msgs,
         }
     finally:
@@ -3118,23 +3311,34 @@ def api_get_match_messages(match_id: int):
 
 
 @router.post("/api/lost-found/matches/{match_id}/messages")
-async def api_send_match_message(match_id: int, body: SendMessageBody):
+async def api_send_match_message(
+    match_id: int,
+    body: SendMessageBody,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     content = body.content.strip()
     if not content:
         raise HTTPException(400, "Message content cannot be empty.")
+    sender_candidate = _resolve_viewer_id(
+        user_id or (body.sender_id if body.sender_id and body.sender_id.strip().lower() != "anonymous" else None),
+        x_user_id,
+    )
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
         match = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
         if not match:
             raise HTTPException(404, "Match not found")
+        role = _viewer_role_in_match(conn, match, sender_candidate)
+        if role is None:
+            raise HTTPException(403, "Bu eşleşmeye yalnızca eşleşen iki taraf mesaj gönderebilir.")
         if match["status"] == "RESOLVED":
             raise HTTPException(409, "Bu eşleşme kapatıldığı için sohbet salt-okunur (kilitli).")
         if match["status"] == "REJECTED":
             raise HTTPException(409, "Reddedilen eşleşmeye mesaj gönderilemez.")
 
-        role = _fold_tr(body.sender_role)
-        default_alias = "Eşyayı Bulan" if role in ("finder", "bulan") else "Eşyayı Arayan"
+        default_alias = "Eşyayı Bulan" if role == "finder" else "Eşyayı Arayan"
         alias = (body.sender_alias or "").strip() or default_alias
         now_iso = iso_now()
 
@@ -3143,20 +3347,34 @@ async def api_send_match_message(match_id: int, body: SendMessageBody):
             INSERT INTO lf_match_messages (match_id, sender_id, sender_alias, content, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (match_id, body.sender_id.strip() or "anonymous", alias, content, now_iso),
+            (match_id, sender_candidate or "anonymous", alias, content, now_iso),
         )
         msg_id = cur.lastrowid
         conn.commit()
         msg = dict_row(conn.execute("SELECT * FROM lf_match_messages WHERE id=?", (msg_id,)).fetchone())
+        lost_owner = _item_owner_id(conn, match["lost_item_id"])
+        found_owner = _item_owner_id(conn, match["found_item_id"])
     finally:
         conn.close()
-    await hub.broadcast({"type": "lf_message", "match_id": match_id, "message": msg})
+    await hub.broadcast({
+        "type": "lf_message",
+        "match_id": match_id,
+        "owner_uid": lost_owner,
+        "finder_uid": found_owner,
+        "message": msg,
+    })
     return {"message": msg, "is_locked": False}
 
 
 @router.post("/api/lost-found/matches/{match_id}/resolve")
-async def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None):
+async def api_resolve_match(
+    match_id: int,
+    body: ResolveMatchBody | None = None,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     """'Teslim Aldım / Konuyu Kapat': marks match RESOLVED, items returned, and locks chat."""
+    actor_id = _resolve_viewer_id(user_id or (body.resolved_by if body else None), x_user_id)
     resolved_now = False
     conn = get_conn()
     try:
@@ -3164,17 +3382,17 @@ async def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None)
         match = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
         if not match:
             raise HTTPException(404, "Match not found")
+        if _viewer_role_in_match(conn, match, actor_id) is None:
+            raise HTTPException(403, "Bu eşleşmeyi yalnızca eşleşen taraflar kapatabilir.")
         if match["status"] == "RESOLVED":
             return {"ok": True, "match": _serialize_match(conn, match), "chat_locked": True}
 
         now_iso = iso_now()
         conn.execute("UPDATE lf_item_matches SET status='RESOLVED' WHERE id=?", (match_id,))
-        # Mark both matched LOST and FOUND items as returned (RESOLVED in SQLite CHECK constraint)
         conn.execute(
             "UPDATE lost_found_items SET status='returned' WHERE id IN (?, ?)",
             (match["lost_item_id"], match["found_item_id"]),
         )
-        # Close any other active candidate matches referencing these resolved items
         conn.execute(
             """
             UPDATE lf_item_matches
@@ -3203,13 +3421,20 @@ async def api_resolve_match(match_id: int, body: ResolveMatchBody | None = None)
 
 
 @router.post("/api/lost-found/matches/{match_id}/reject")
-def api_reject_match(match_id: int):
+def api_reject_match(
+    match_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    actor_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
         match = dict_row(conn.execute("SELECT * FROM lf_item_matches WHERE id=?", (match_id,)).fetchone())
         if not match:
             raise HTTPException(404, "Match not found")
+        if _viewer_role_in_match(conn, match, actor_id) is None:
+            raise HTTPException(403, "Bu eşleşmeyi yalnızca eşleşen taraflar reddedebilir.")
         if match["status"] == "RESOLVED":
             raise HTTPException(409, "Resolved match cannot be rejected.")
         conn.execute("UPDATE lf_item_matches SET status='REJECTED' WHERE id=?", (match_id,))
@@ -3223,57 +3448,70 @@ def api_reject_match(match_id: int):
 def api_get_notifications(
     user_id: str | None = Query(default=None),
     unread_only: bool = Query(default=False),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
-        clauses: list[str] = []
-        params: list[Any] = []
-        if user_id:
-            clauses.append("user_id = ?")
-            params.append(user_id.strip())
-        if unread_only:
-            clauses.append("is_read = 0")
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = dict_rows(
-            conn.execute(
-                f"SELECT * FROM lf_notifications {where_sql} ORDER BY id DESC LIMIT 50",
-                params,
-            ).fetchall()
-        )
+        if not viewer_id:
+            return {"visibility": "private_match_only", "notifications": [], "unread_count": 0}
+        v_key = _uid_key(viewer_id)
+        rows = dict_rows(conn.execute("SELECT * FROM lf_notifications ORDER BY id DESC LIMIT 150").fetchall())
+        filtered: list[dict[str, Any]] = []
         for r in rows:
+            if _uid_key(r.get("user_id")) != v_key:
+                continue
             r["is_read"] = bool(r["is_read"])
-        unread_count = sum(1 for r in rows if not r["is_read"]) if not unread_only else len(rows)
-        return {"notifications": rows, "unread_count": unread_count}
+            if unread_only and r["is_read"]:
+                continue
+            filtered.append(r)
+        unread_count = sum(1 for r in filtered if not r["is_read"]) if not unread_only else len(filtered)
+        return {"notifications": filtered[:50], "unread_count": unread_count}
     finally:
         conn.close()
 
 
 @router.patch("/api/lost-found/notifications/{notif_id}/read")
-def api_mark_notification_read(notif_id: int):
+def api_mark_notification_read(
+    notif_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
-        cur = conn.execute("UPDATE lf_notifications SET is_read=1 WHERE id=?", (notif_id,))
-        conn.commit()
-        if cur.rowcount == 0:
+        notif = dict_row(conn.execute("SELECT * FROM lf_notifications WHERE id=?", (notif_id,)).fetchone())
+        if not notif:
             raise HTTPException(404, "Notification not found")
+        if viewer_id and _uid_key(notif.get("user_id")) != _uid_key(viewer_id):
+            raise HTTPException(403, "Başka bir kullanıcının bildirimine erişilemez.")
+        conn.execute("UPDATE lf_notifications SET is_read=1 WHERE id=?", (notif_id,))
+        conn.commit()
         return {"ok": True, "id": notif_id, "is_read": True}
     finally:
         conn.close()
 
 
 @router.post("/api/lost-found/notifications/read-all")
-def api_mark_all_notifications_read(user_id: str | None = Query(default=None)):
+def api_mark_all_notifications_read(
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
+    if not viewer_id:
+        return {"ok": True}
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
-        if user_id:
-            conn.execute("UPDATE lf_notifications SET is_read=1 WHERE user_id=?", (user_id.strip(),))
-        else:
-            conn.execute("UPDATE lf_notifications SET is_read=1")
+        v_key = _uid_key(viewer_id)
+        rows = dict_rows(conn.execute("SELECT id, user_id FROM lf_notifications WHERE is_read=0").fetchall())
+        ids = [r["id"] for r in rows if _uid_key(r.get("user_id")) == v_key]
+        for nid in ids:
+            conn.execute("UPDATE lf_notifications SET is_read=1 WHERE id=?", (nid,))
         conn.commit()
-        return {"ok": True}
+        return {"ok": True, "updated": len(ids)}
     finally:
         conn.close()
 
@@ -3285,9 +3523,9 @@ def api_seed_demo_items():
     try:
         _ensure_lf_tables(conn)
         existing_demo = conn.execute(
-            "SELECT COUNT(*) FROM lf_item_meta WHERE user_id LIKE 'demo-%'"
+            "SELECT COUNT(*) FROM lf_item_meta WHERE user_id IN ('Ayşe (Bulan)', 'Mert (Bulan)', 'Elif (Arayan)', 'demo-finder-1')"
         ).fetchone()[0]
-        if existing_demo >= 5:
+        if existing_demo >= 3:
             return {"ok": True, "seeded": 0, "message": "Demo items already loaded."}
 
         samples = [
@@ -3300,7 +3538,7 @@ def api_seed_demo_items():
                 "location_text": "Kütüphane 2. Kat",
                 "building": "Kütüphane",
                 "reporter_alias": "Ayşe (Bulan)",
-                "user_id": "demo-finder-1",
+                "user_id": "Ayşe (Bulan)",
                 "custody_type": "WITH_FINDER",
                 "dropoff_location": None,
                 "event_time": iso_offset(hours=-2),
@@ -3322,7 +3560,7 @@ def api_seed_demo_items():
                 "location_text": "Mühendislik Kantini",
                 "building": "Mühendislik",
                 "reporter_alias": "Mert (Bulan)",
-                "user_id": "demo-finder-2",
+                "user_id": "Mert (Bulan)",
                 "custody_type": "DROPPED_OFF",
                 "dropoff_location": "Mühendislik B Kapısı Güvenlik",
                 "event_time": iso_offset(hours=-1),
@@ -3344,7 +3582,7 @@ def api_seed_demo_items():
                 "location_text": "Yemekhane Önü",
                 "building": "Yemekhane",
                 "reporter_alias": "Zeynep (Bulan)",
-                "user_id": "demo-finder-3",
+                "user_id": "Zeynep (Bulan)",
                 "custody_type": "WITH_FINDER",
                 "dropoff_location": None,
                 "event_time": iso_offset(hours=-3),
@@ -3366,7 +3604,7 @@ def api_seed_demo_items():
                 "location_text": "Ana Ring Durağı",
                 "building": "Ring Durağı",
                 "reporter_alias": "Kerem (Bulan)",
-                "user_id": "demo-finder-4",
+                "user_id": "Kerem (Bulan)",
                 "custody_type": "DROPPED_OFF",
                 "dropoff_location": "Merkez Kütüphane Danışma",
                 "event_time": iso_offset(hours=-4),
@@ -3388,7 +3626,7 @@ def api_seed_demo_items():
                 "location_text": "Yemekhane Girişi",
                 "building": "Yemekhane",
                 "reporter_alias": "Selin (Bulan)",
-                "user_id": "demo-finder-5",
+                "user_id": "Selin (Bulan)",
                 "custody_type": "WITH_FINDER",
                 "dropoff_location": None,
                 "event_time": iso_offset(hours=-2),
@@ -3410,7 +3648,7 @@ def api_seed_demo_items():
                 "location_text": "Mühendislik Kantini",
                 "building": "Mühendislik",
                 "reporter_alias": "Elif (Arayan)",
-                "user_id": "demo-owner-1",
+                "user_id": "Elif (Arayan)",
                 "custody_type": None,
                 "dropoff_location": None,
                 "event_time": iso_offset(hours=-2),
@@ -3467,7 +3705,10 @@ def api_seed_demo_items():
 
 
 @router.post("/api/lost-found/check-match")
-async def api_lf_check_match(body: CheckMatchBody):
+async def api_lf_check_match(
+    body: CheckMatchBody,
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     q_name = re.sub(r"\s+", " ", _fold_tr(body.owner_name)).strip()
     q_last4 = re.sub(r"\D", "", body.id_last4 or "")[-4:]
     if not q_name and not q_last4:
@@ -3497,7 +3738,15 @@ async def api_lf_check_match(body: CheckMatchBody):
                     (fr["id"], claim_alias, q_last4 or None, code, min(99, score), f"Show code {code} to {fr['reporter_alias'] or 'finder'} near {fr['location_text']}.", iso_now()),
                 )
                 conn.execute("UPDATE lost_found_items SET status='matched' WHERE id=?", (fr["id"],))
-                ev = _create_direct_match(conn, fr, None, claim_alias, float(min(99, score)), "verified_id_match")
+                ev = _create_direct_match(
+                    conn,
+                    fr,
+                    None,
+                    claim_alias,
+                    float(min(99, score)),
+                    "verified_id_match",
+                    owner_uid_override=x_user_id,
+                )
                 created_events.append(ev)
                 matches.append({
                     "claim_id": cur.lastrowid,
@@ -3518,7 +3767,10 @@ async def api_lf_check_match(body: CheckMatchBody):
 
 
 @router.post("/api/lost-found/claims")
-async def api_create_claim(body: CreateClaimBody):
+async def api_create_claim(
+    body: CreateClaimBody,
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     conn = get_conn()
     try:
         item = conn.execute("SELECT * FROM lost_found_items WHERE id=?", (body.found_item_id,)).fetchone()
@@ -3536,7 +3788,7 @@ async def api_create_claim(body: CreateClaimBody):
             (item["id"], claim_alias, code, body.handoff_note.strip(), iso_now()),
         )
         conn.execute("UPDATE lost_found_items SET status='matched' WHERE id=?", (item["id"],))
-        ev = _create_direct_match(conn, item, None, claim_alias, 100.0, "direct_claim")
+        ev = _create_direct_match(conn, item, None, claim_alias, 100.0, "direct_claim", owner_uid_override=x_user_id)
         conn.commit()
         claim = dict_row(conn.execute("SELECT * FROM p2p_claims WHERE id=?", (cur.lastrowid,)).fetchone())
     finally:
@@ -3573,49 +3825,82 @@ def api_verify_claim(claim_id: int, body: VerifyClaimBody):
 
 
 @router.get("/api/lost-found/{item_id}")
-def api_get_lost_found_item(item_id: int):
+def api_get_lost_found_item(
+    item_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
         _ensure_lf_tables(conn)
         row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (item_id,)).fetchone())
         if not row:
             raise HTTPException(404, "Item not found")
+        if not _can_view_item(conn, item_id, viewer_id, row):
+            raise HTTPException(403, "Bu ilan gizlidir — yalnızca ilan sahibi ve eşleşen kişi görüntüleyebilir.")
         match_rows = dict_rows(
             conn.execute(
                 "SELECT * FROM lf_item_matches WHERE (lost_item_id=? OR found_item_id=?) AND status != 'REJECTED' ORDER BY score DESC",
                 (item_id, item_id),
             ).fetchall()
         )
+        visible_matches = [
+            _serialize_match(conn, m)
+            for m in match_rows
+            if _viewer_role_in_match(conn, m, viewer_id) is not None
+        ]
         return {
             "item": _enrich_public_item(conn, row),
-            "matches": [_serialize_match(conn, m) for m in match_rows],
+            "matches": visible_matches,
         }
     finally:
         conn.close()
 
 
 @router.delete("/api/lost-found/{item_id}")
-def api_delete_lost_found_item(item_id: int):
+def api_delete_lost_found_item(
+    item_id: int,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
-        cur = conn.execute("DELETE FROM lost_found_items WHERE id=?", (item_id,))
-        conn.commit()
-        if cur.rowcount == 0:
+        _ensure_lf_tables(conn)
+        row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (item_id,)).fetchone())
+        if not row:
             raise HTTPException(404, "Item not found")
+        if not _is_item_owner(conn, item_id, viewer_id, row):
+            raise HTTPException(403, "Yalnızca kendi ilanını silebilirsin.")
+        conn.execute("DELETE FROM lost_found_items WHERE id=?", (item_id,))
+        conn.commit()
         return {"ok": True}
     finally:
         conn.close()
 
 
 @router.patch("/api/lost-found/{item_id}/status")
-def api_lf_status(item_id: int, body: StatusBody):
+def api_lf_status(
+    item_id: int,
+    body: StatusBody,
+    user_id: str | None = Query(default=None),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
+):
     mapped = {"open": "open", "matched": "matched", "returned": "returned", "resolved": "returned"}.get(
         (body.status or "").strip().lower()
     )
     if not mapped:
         raise HTTPException(400, "Invalid status")
+    viewer_id = _resolve_viewer_id(user_id, x_user_id)
     conn = get_conn()
     try:
+        _ensure_lf_tables(conn)
+        row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (item_id,)).fetchone())
+        if not row:
+            raise HTTPException(404, "Item not found")
+        if not _can_view_item(conn, item_id, viewer_id, row):
+            raise HTTPException(403, "Bu ilanın durumunu yalnızca ilan sahibi veya eşleşen kişi güncelleyebilir.")
         conn.execute("UPDATE lost_found_items SET status=? WHERE id=?", (mapped, item_id))
         conn.commit()
         return {"ok": True, "status": mapped}

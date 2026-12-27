@@ -3,6 +3,7 @@ import { Check, ExternalLink, Loader2, Send, ShieldCheck, X } from 'lucide-react
 import { apiJson } from '../api'
 import ClubsTab from './ClubsTab'
 import ExamPrep from './ExamPrep'
+import MarkdownText from '../components/MarkdownText'
 
 interface Action {
   id: string
@@ -72,95 +73,6 @@ function loadSavedMessages(): Msg[] {
   } catch {
     return []
   }
-}
-
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const nodes: React.ReactNode[] = []
-  const re = /(\*\*(.+?)\*\*|`([^`]+)`|\*([^*\n]+)\*)/g
-  let last = 0
-  let match: RegExpExecArray | null
-  let key = 0
-  while ((match = re.exec(text)) !== null) {
-    if (match.index > last) nodes.push(text.slice(last, match.index))
-    if (match[2] !== undefined) {
-      nodes.push(<strong key={key++} className="font-semibold text-white">{match[2]}</strong>)
-    } else if (match[3] !== undefined) {
-      nodes.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-700 text-cyan-300 font-mono text-[12px]">{match[3]}</code>)
-    } else if (match[4] !== undefined) {
-      nodes.push(<em key={key++} className="italic">{match[4]}</em>)
-    }
-    last = re.lastIndex
-  }
-  if (last < text.length) nodes.push(text.slice(last))
-  return nodes
-}
-
-function MarkdownText({ text }: { text: string }) {
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const blocks: React.ReactNode[] = []
-  let inCode = false
-  let codeLines: string[] = []
-  let key = 0
-
-  const flushCode = () => {
-    if (!codeLines.length) return
-    blocks.push(
-      <pre key={key++} className="overflow-x-auto rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-cyan-300 leading-relaxed my-1.5">
-        <code>{codeLines.join('\n')}</code>
-      </pre>,
-    )
-    codeLines = []
-  }
-
-  for (const raw of lines) {
-    if (raw.trim().startsWith('```')) {
-      if (inCode) {
-        flushCode()
-        inCode = false
-      } else {
-        inCode = true
-      }
-      continue
-    }
-    if (inCode) {
-      codeLines.push(raw)
-      continue
-    }
-    const line = raw.trimEnd()
-    if (!line.trim()) {
-      blocks.push(<div key={key++} className="h-2" />)
-      continue
-    }
-    const h = line.match(/^(#{1,3})\s+(.+)$/)
-    if (h) {
-      const cls = h[1].length === 1 ? 'text-base font-bold text-white' : h[1].length === 2 ? 'text-[15px] font-bold text-white' : 'text-sm font-semibold text-white'
-      blocks.push(<div key={key++} className={`${cls} pt-1`}>{renderInlineMarkdown(h[2])}</div>)
-      continue
-    }
-    const b = line.trimStart().match(/^[-*•]\s+(.+)$/)
-    if (b) {
-      blocks.push(
-        <div key={key++} className="flex items-start gap-2 pl-1">
-          <span className="text-teal-300 font-bold leading-relaxed">•</span>
-          <span className="flex-1 min-w-0">{renderInlineMarkdown(b[1])}</span>
-        </div>,
-      )
-      continue
-    }
-    const n = line.trimStart().match(/^(\d+\.)\s+(.+)$/)
-    if (n) {
-      blocks.push(
-        <div key={key++} className="flex items-start gap-2 pl-1">
-          <span className="text-cyan-300 font-semibold leading-relaxed shrink-0">{n[1]}</span>
-          <span className="flex-1 min-w-0">{renderInlineMarkdown(n[2])}</span>
-        </div>,
-      )
-      continue
-    }
-    blocks.push(<p key={key++}>{renderInlineMarkdown(line)}</p>)
-  }
-  if (inCode) flushCode()
-  return <div className="space-y-1 break-words">{blocks}</div>
 }
 
 export default function AgentTab({ active, onPage }: { active: boolean; onPage: (page: Page) => void }) {

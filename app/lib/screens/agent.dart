@@ -13,6 +13,31 @@ class AgentScreen extends StatefulWidget {
 
 final List<({String role, String text, List<Json> results})> _savedAgentMessages = [];
 
+const _lookUpShortcuts = <(String, String, Json)>[
+  ('Finals', 'exam_calendar', {}),
+  ("Today's classes", 'my_timetable', {'day': 'today'}),
+  ('Weekly schedule', 'my_timetable', {}),
+  ('My courses', 'my_courses', {}),
+  ('My grades', 'my_grades', {}),
+  ('Transcript', 'my_transcript', {}),
+  ('Attendance', 'my_attendance', {}),
+  ("Today's study", 'study_progress', {}),
+];
+
+const _errandShortcuts = <(String, String, Json)>[
+  ('Build study schedule', 'prepare_study_schedule', {}),
+  ('Plan next semester', 'prepare_registration', {}),
+  ('Student certificate', 'prepare_document', {'kind': 'student_certificate'}),
+  ('Transcript doc', 'prepare_document', {'kind': 'transcript'}),
+];
+
+const _quickPrompts = <String>[
+  'Bugün hangi derslerim var?',
+  'Yaklaşan sınavlarım neler?',
+  "AGNO'm kaç?",
+  'Bu hafta ne var?',
+];
+
 class _AgentScreenState extends LoaderState<AgentScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
@@ -191,7 +216,8 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
     if (truthy(r['needs_approval']) && r['action'] is Json) {
       return _actionCard(r['action'] as Json);
     }
-    final title = '${r['title'] ?? r['tool'] ?? ''}';
+    final tool = '${r['tool'] ?? ''}';
+    final title = '${r['title'] ?? tool}';
     final rows = r['rows'] is List ? (r['rows'] as List) : const [];
     final cols = r['columns'] is List ? (r['columns'] as List).map((e) => '$e').toList() : const <String>[];
     final note = '${r['note'] ?? ''}';
@@ -200,20 +226,54 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
       children: [
         if (title.isNotEmpty) strong(title, size: 13.5),
         if (rows.isNotEmpty)
-          for (final row in rows.take(8))
-            small(
-              row is List
-                  ? [
+          for (final row in rows.take(12)) ...[
+            if (row is List)
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(
+                  child: small(
+                    [
                       for (var i = 0; i < row.length; i++)
                         i < cols.length ? '${cols[i]}: ${row[i]}' : '${row[i]}',
-                    ].join(' · ')
-                  : '$row',
-              tone: Tone.neutral,
-            ),
+                    ].join(' · '),
+                    tone: Tone.neutral,
+                  ),
+                ),
+                if (tool == 'my_grades' && row.isNotEmpty)
+                  TextButton(
+                    onPressed: _sending
+                        ? null
+                        : () => _runQuick(
+                              'Final needed: ${row[0]}',
+                              'final_needed',
+                              {'course': '${row[0]}'},
+                            ),
+                    child: const Text('Final needed?', style: TextStyle(fontSize: 11.5)),
+                  ),
+                if (tool == 'my_transcript' && row.length > 1)
+                  TextButton(
+                    onPressed: _sending
+                        ? null
+                        : () => _runQuick(
+                              'Course result: ${row[1]}',
+                              'prepare_document',
+                              {'kind': 'course_result', 'course': '${row[1]}'},
+                            ),
+                    child: const Text('Issue doc', style: TextStyle(fontSize: 11.5)),
+                  ),
+              ])
+            else
+              small('$row', tone: Tone.neutral),
+          ],
         if (note.isNotEmpty) small(note),
       ],
     );
   }
+
+  Widget _shortcutChip(String label, String tool, Json args, {Tone tone = Tone.neutral}) => ActionChip(
+        label: Text(label, style: const TextStyle(fontSize: 12.5)),
+        onPressed: _sending ? null : () => _runQuick(label, tool, args),
+        side: BorderSide(color: tone == Tone.primary ? context.colors.primary : context.colors.line),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -233,27 +293,47 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       strong('Campus Agent', size: 21, weight: FontWeight.w700),
                       const SizedBox(height: 2),
-                      small('Timetables, clubs, errands & drafts — every write asks your approval first.'),
+                      small('Timetables, exams, clubs & errands — every write asks your approval first.'),
                     ]),
                   ),
                   if (_messages.isNotEmpty)
                     Btn('Clear', _clearChat, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
                 ]),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  Btn("Today's classes", () => _runQuick("Today's classes", 'my_timetable', {'day': 'today'}), tonal: true),
-                  Btn('My grades', () => _runQuick('My grades', 'my_grades'), tonal: true),
-                  if (widget.onNavigate != null)
-                    Btn('Clubs', () => widget.onNavigate!('clubs'), tonal: true, icon: Icons.groups_outlined),
-                  if (widget.onNavigate != null)
+                if (widget.onNavigate != null)
+                  Wrap(spacing: 8, runSpacing: 8, children: [
                     Btn('Exam Prep', () => widget.onNavigate!('exam_prep'), tonal: true, icon: Icons.quiz_outlined),
-                ]),
+                    Btn('Clubs', () => widget.onNavigate!('clubs'), tonal: true, icon: Icons.groups_outlined),
+                  ]),
                 if (error != null) Notice(error!, tone: Tone.danger),
                 if (pending.isNotEmpty) ...[
                   small('Pending approvals (${pending.length})', tone: Tone.warning, weight: FontWeight.w600),
                   for (final a in pending) _actionCard(a),
                 ],
-                if (_messages.isEmpty)
-                  const Notice('Ask anything: "Bugün derslerim neler?", "Kulüp ara", or "Draft a message to my advisor".', tone: Tone.neutral),
+                if (_messages.isEmpty) ...[
+                  Panel(children: [
+                    strong('Ask a quick question', size: 14),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final q in _quickPrompts)
+                        ActionChip(
+                          label: Text(q, style: const TextStyle(fontSize: 12.5)),
+                          onPressed: _sending ? null : () => _send(q),
+                          side: BorderSide(color: context.colors.primary),
+                        ),
+                    ]),
+                  ]),
+                  Panel(children: [
+                    strong('Look up', size: 14),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final s in _lookUpShortcuts) _shortcutChip(s.$1, s.$2, s.$3),
+                    ]),
+                  ]),
+                  Panel(children: [
+                    strong('Actions', size: 14),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final s in _errandShortcuts) _shortcutChip(s.$1, s.$2, s.$3, tone: Tone.primary),
+                    ]),
+                  ]),
+                ],
                 for (final m in _messages) ...[
                   Align(
                     alignment: m.role == 'user' ? Alignment.centerRight : Alignment.centerLeft,
@@ -267,7 +347,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                       ),
                       child: m.role == 'user'
                           ? Text(m.text, style: TextStyle(color: context.colors.onPrimary, fontSize: 13.5, height: 1.4))
-                          : _MarkdownBody(m.text),
+                          : MarkdownBody(m.text),
                     ),
                   ),
                   for (final r in m.results) _resultCard(r),
@@ -282,6 +362,28 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
             ),
           ),
         ),
+        if (_messages.isNotEmpty)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.colors.surface,
+              border: Border(top: BorderSide(color: context.colors.line)),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(children: [
+                for (final s in [..._errandShortcuts, ..._lookUpShortcuts]) ...[
+                  _shortcutChip(
+                    s.$1,
+                    s.$2,
+                    s.$3,
+                    tone: s.$2.startsWith('prepare_') ? Tone.primary : Tone.neutral,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ]),
+            ),
+          ),
         DecoratedBox(
           decoration: BoxDecoration(color: context.colors.surface, border: Border(top: BorderSide(color: context.colors.line))),
           child: Padding(
@@ -299,139 +401,5 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
         ),
       ],
     );
-  }
-}
-
-class _MarkdownBody extends StatelessWidget {
-  const _MarkdownBody(this.text);
-  final String text;
-
-  static final RegExp _inlinePattern = RegExp(r'(\*\*(.+?)\*\*|`([^`]+)`|\*([^*\n]+)\*)');
-  static final RegExp _headingPattern = RegExp(r'^(#{1,3})\s+(.+)$');
-  static final RegExp _bulletPattern = RegExp(r'^[-*•]\s+(.+)$');
-  static final RegExp _numberedPattern = RegExp(r'^(\d+\.)\s+(.+)$');
-
-  List<InlineSpan> _parseInline(String input, TextStyle base, AppColors c) {
-    final spans = <InlineSpan>[];
-    var pos = 0;
-    for (final m in _inlinePattern.allMatches(input)) {
-      if (m.start > pos) {
-        spans.add(TextSpan(text: input.substring(pos, m.start), style: base));
-      }
-      if (m.group(2) != null) {
-        spans.add(TextSpan(text: m.group(2), style: base.copyWith(fontWeight: FontWeight.w700, color: c.text)));
-      } else if (m.group(3) != null) {
-        spans.add(TextSpan(
-          text: m.group(3),
-          style: base.copyWith(fontFamily: 'monospace', fontSize: 12.5, color: c.tone(Tone.primary).text, backgroundColor: c.background),
-        ));
-      } else if (m.group(4) != null) {
-        spans.add(TextSpan(text: m.group(4), style: base.copyWith(fontStyle: FontStyle.italic)));
-      }
-      pos = m.end;
-    }
-    if (pos < input.length) {
-      spans.add(TextSpan(text: input.substring(pos), style: base));
-    }
-    return spans;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors, accent = c.tone(Tone.primary).text;
-    final baseStyle = TextStyle(color: c.text, fontSize: 13.5, height: 1.45);
-    final widgets = <Widget>[];
-    final lines = text.replaceAll('\r\n', '\n').split('\n');
-    var inCode = false;
-    final codeBuf = <String>[];
-
-    void flushCode() {
-      if (codeBuf.isEmpty) return;
-      widgets.add(Container(
-        width: double.infinity,
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: c.background,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: c.line),
-        ),
-        child: Text(
-          codeBuf.join('\n'),
-          style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: accent, height: 1.4),
-        ),
-      ));
-      codeBuf.clear();
-    }
-
-    for (final raw in lines) {
-      if (raw.trim().startsWith('```')) {
-        if (inCode) {
-          flushCode();
-          inCode = false;
-        } else {
-          inCode = true;
-        }
-        continue;
-      }
-      if (inCode) {
-        codeBuf.add(raw);
-        continue;
-      }
-      final trimmed = raw.trimRight();
-      if (trimmed.isEmpty) {
-        widgets.add(const SizedBox(height: 6));
-        continue;
-      }
-      final hMatch = _headingPattern.firstMatch(trimmed);
-      if (hMatch != null) {
-        final level = hMatch.group(1)!.length;
-        final hStyle = baseStyle.copyWith(
-          color: c.text,
-          fontWeight: FontWeight.w700,
-          fontSize: level == 1 ? 16 : (level == 2 ? 15 : 14),
-        );
-        widgets.add(Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 2),
-          child: Text.rich(TextSpan(children: _parseInline(hMatch.group(2)!, hStyle, c))),
-        ));
-        continue;
-      }
-      final bMatch = _bulletPattern.firstMatch(trimmed.trimLeft());
-      if (bMatch != null) {
-        widgets.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1.5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('•  ', style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.45)),
-              Expanded(child: Text.rich(TextSpan(children: _parseInline(bMatch.group(1)!, baseStyle, c)))),
-            ],
-          ),
-        ));
-        continue;
-      }
-      final nMatch = _numberedPattern.firstMatch(trimmed.trimLeft());
-      if (nMatch != null) {
-        widgets.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1.5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${nMatch.group(1)} ', style: TextStyle(color: accent, fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.45)),
-              Expanded(child: Text.rich(TextSpan(children: _parseInline(nMatch.group(2)!, baseStyle, c)))),
-            ],
-          ),
-        ));
-        continue;
-      }
-      widgets.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 1.5),
-        child: Text.rich(TextSpan(children: _parseInline(trimmed, baseStyle, c))),
-      ));
-    }
-    if (inCode) flushCode();
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: widgets);
   }
 }

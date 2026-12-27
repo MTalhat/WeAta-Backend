@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -22,6 +23,10 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   final question = TextEditingController(text: 'I have finals starting soon. Where should I start today?');
   String? plan;
   bool planning = false;
+  bool filterActiveSem = true;
+  bool importing = false;
+  String? importNotice;
+  Tone importTone = Tone.success;
 
   @override
   Future<void> load() async {
@@ -51,6 +56,52 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
       update(() => plan = '${res['plan']}');
     });
     update(() => planning = false);
+  }
+
+  Future<void> importFinals() async {
+    if (importing) return;
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['xlsx', 'xlsm', 'csv', 'pdf', 'txt', 'png', 'jpg', 'jpeg', 'webp'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final f = picked.files.first;
+    final bytes = f.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      update(() {
+        importTone = Tone.danger;
+        importNotice = 'Could not read ${f.name}.';
+      });
+      return;
+    }
+    setState(() {
+      importing = true;
+      importNotice = null;
+    });
+    try {
+      final res = await apiForm(
+        '/api/study/finals/import',
+        {'filter_active_semester': '$filterActiveSem'},
+        fileBytes: bytes,
+        fileField: 'file',
+        filename: f.name,
+      );
+      final added = (res['added_count'] as num?)?.toInt() ?? 0;
+      final updated = (res['updated_count'] as num?)?.toInt() ?? 0;
+      await load();
+      update(() {
+        importTone = (added + updated) > 0 ? Tone.success : Tone.warning;
+        importNotice = 'Imported ${f.name}: $added added, $updated updated.';
+      });
+    } on ApiError catch (e) {
+      update(() {
+        importTone = Tone.danger;
+        importNotice = e.message;
+      });
+    } finally {
+      update(() => importing = false);
+    }
   }
 
   /// Opens a form that returns a request body, then sends it.
@@ -103,15 +154,23 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
         section('Where should I start?'),
         Field(question, 'Your question', lines: 2),
         Btn(planning ? 'Planning…' : 'Ask the local model', ask, busy: planning, icon: Icons.auto_awesome_outlined),
-        if (plan != null) SelectableText(plan!, style: const TextStyle(fontSize: 14, height: 1.5)),
+        if (plan != null) MarkdownBody(plan!),
       ]);
 
   Widget _courses(Json c) {
     final all = listOf(c['courses']), now = listOf(c['current_courses']);
     final current = c['profile']['current_semester'] as int;
+    final faculties = (c['faculties'] is List) ? (c['faculties'] as List).map((e) => '$e').toList() : const <String>['Bilgisayar Mühendisliği'];
+    final activeFaculty = '${c['active_faculty'] ?? c['profile']?['major'] ?? faculties.first}';
     return Panel(children: [
       section('Curriculum'),
-      Pick(value: current, options: _semesters, label: 'Active semester', onChanged: (s) => send('/api/curriculum/profile', 'PUT', {'current_year': _yearOf(s), 'current_semester': s})),
+      Pick(
+        value: faculties.contains(activeFaculty) ? activeFaculty : faculties.first,
+        options: {for (final f in faculties) f: f},
+        label: 'Faculty / Major',
+        onChanged: (fac) => send('/api/curriculum/profile', 'PUT', {'major': fac, 'current_year': _yearOf(current), 'current_semester': current}),
+      ),
+      Pick(value: current, options: _semesters, label: 'Active semester', onChanged: (s) => send('/api/curriculum/profile', 'PUT', {'major': activeFaculty, 'current_year': _yearOf(s), 'current_semester': s})),
       Row(children: [
         Expanded(child: Btn('Add class', () => form('Add class', _CourseForm(current), '/api/curriculum/courses'), tonal: true, icon: Icons.add)),
         const SizedBox(width: 8),
@@ -128,6 +187,23 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
 
   Widget _finals(List<Json> finals) => Panel(children: [
         Row(children: [Expanded(child: section('Finals')), Btn('Add exam', () => form('Add exam', const _ExamForm(), '/api/study/finals'), tonal: true, icon: Icons.add)]),
+        CheckboxListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: filterActiveSem,
+          onChanged: importing ? null : (v) => setState(() => filterActiveSem = v ?? true),
+          title: small('Active semester only', tone: Tone.neutral),
+        ),
+        Btn(
+          importing ? 'Importing…' : 'Import .xlsx / PDF / Img',
+          importing ? null : importFinals,
+          tone: Tone.primary,
+          tonal: true,
+          busy: importing,
+          icon: Icons.upload_file_outlined,
+        ),
+        if (importNotice != null) Notice(importNotice!, tone: importTone),
         for (final f in finals) ...[
           const Divider(height: 1),
           Row(key: ValueKey('f${f['id']}'), crossAxisAlignment: CrossAxisAlignment.start, children: [

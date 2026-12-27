@@ -344,6 +344,25 @@ Future<Uint8List?> _pickPhoto(BuildContext context) async {
   return file?.readAsBytes();
 }
 
+/// Asks camera or gallery, then returns a short video clip for local Qwen4 density analysis.
+Future<({Uint8List bytes, String filename})?> pickVideo(BuildContext context) async {
+  final source = await showModalBottomSheet<ImageSource>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: const Icon(Icons.videocam_outlined), title: const Text('Video çek'), onTap: () => Navigator.pop(context, ImageSource.camera)),
+        ListTile(leading: const Icon(Icons.video_library_outlined), title: const Text('Galeriden video seç'), onTap: () => Navigator.pop(context, ImageSource.gallery)),
+      ]),
+    ),
+  );
+  if (source == null) return null;
+  final file = await ImagePicker().pickVideo(source: source, maxDuration: const Duration(seconds: 30));
+  if (file == null) return null;
+  final bytes = await file.readAsBytes();
+  final name = file.name.isNotEmpty ? file.name : 'crowd.mp4';
+  return (bytes: bytes, filename: name);
+}
+
 class PhotoBox extends StatelessWidget {
   const PhotoBox({super.key, required this.photo, required this.onChanged, required this.label});
   final Uint8List? photo;
@@ -416,3 +435,233 @@ Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildCon
         ),
       ),
     );
+
+/// Shared Markdown renderer for AI replies (headings, bold/italic, code, lists, pipe tables).
+class MarkdownBody extends StatelessWidget {
+  const MarkdownBody(this.text, {super.key});
+  final String text;
+
+  static final RegExp _inlinePattern = RegExp(
+    r'(\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*([^*\n]+)\*)',
+  );
+  static final RegExp _headingPattern = RegExp(r'^(#{1,3})\s+(.+)$');
+  static final RegExp _bulletPattern = RegExp(r'^[-*•]\s+(.+)$');
+  static final RegExp _numberedPattern = RegExp(r'^(\d+\.)\s+(.+)$');
+  static final RegExp _tableSepPattern = RegExp(r'^\|?[\s:-]+\|[\s|:-]*$');
+
+  static List<String> _splitTableRow(String line) {
+    var s = line.trim();
+    if (s.startsWith('|')) s = s.substring(1);
+    if (s.endsWith('|')) s = s.substring(0, s.length - 1);
+    return s.split('|').map((cell) => cell.trim()).toList();
+  }
+
+  List<InlineSpan> _parseInline(String input, TextStyle base, AppColors c) {
+    final spans = <InlineSpan>[];
+    var pos = 0;
+    for (final m in _inlinePattern.allMatches(input)) {
+      if (m.start > pos) {
+        spans.add(TextSpan(text: input.substring(pos, m.start), style: base));
+      }
+      if (m.group(2) != null) {
+        spans.add(TextSpan(
+          text: m.group(2),
+          style: base.copyWith(fontWeight: FontWeight.w700, fontStyle: FontStyle.italic, color: c.text),
+        ));
+      } else if (m.group(3) != null) {
+        spans.add(TextSpan(text: m.group(3), style: base.copyWith(fontWeight: FontWeight.w700, color: c.text)));
+      } else if (m.group(4) != null) {
+        spans.add(TextSpan(text: m.group(4), style: base.copyWith(fontWeight: FontWeight.w700, color: c.text)));
+      } else if (m.group(5) != null) {
+        spans.add(TextSpan(
+          text: m.group(5),
+          style: base.copyWith(fontFamily: 'monospace', fontSize: 12.5, color: c.tone(Tone.primary).text, backgroundColor: c.background),
+        ));
+      } else if (m.group(6) != null) {
+        spans.add(TextSpan(text: m.group(6), style: base.copyWith(fontStyle: FontStyle.italic)));
+      }
+      pos = m.end;
+    }
+    if (pos < input.length) {
+      spans.add(TextSpan(text: input.substring(pos), style: base));
+    }
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors, accent = c.tone(Tone.primary).text;
+    final baseStyle = TextStyle(color: c.text, fontSize: 13.5, height: 1.45);
+    final widgets = <Widget>[];
+    final lines = text.replaceAll('\r\n', '\n').split('\n');
+    var inCode = false;
+    final codeBuf = <String>[];
+    final tableBuf = <String>[];
+
+    void flushTable() {
+      if (tableBuf.isEmpty) return;
+      if (tableBuf.length >= 2 && _tableSepPattern.hasMatch(tableBuf[1].trim())) {
+        final headerCells = _splitTableRow(tableBuf[0]);
+        final bodyRows = tableBuf.skip(2).map(_splitTableRow).toList();
+        var colCount = headerCells.length;
+        for (final row in bodyRows) {
+          if (row.length > colCount) colCount = row.length;
+        }
+        List<String> pad(List<String> row) => [
+              for (var i = 0; i < colCount; i++) i < row.length ? row[i] : '',
+            ];
+        final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.w700, fontSize: 12.5, color: c.text);
+        final cellStyle = baseStyle.copyWith(fontSize: 12.5);
+        widgets.add(Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: c.background,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: TableBorder.symmetric(inside: BorderSide(color: c.line)),
+              children: [
+                TableRow(
+                  decoration: BoxDecoration(color: c.surface),
+                  children: [
+                    for (final cell in pad(headerCells))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        child: Text.rich(TextSpan(children: _parseInline(cell, headerStyle, c))),
+                      ),
+                  ],
+                ),
+                for (final row in bodyRows)
+                  TableRow(
+                    children: [
+                      for (final cell in pad(row))
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Text.rich(TextSpan(children: _parseInline(cell, cellStyle, c))),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ));
+      } else {
+        for (final line in tableBuf) {
+          widgets.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1.5),
+            child: Text.rich(TextSpan(children: _parseInline(line, baseStyle, c))),
+          ));
+        }
+      }
+      tableBuf.clear();
+    }
+
+    void flushCode() {
+      if (codeBuf.isEmpty) return;
+      widgets.add(Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: c.background,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: c.line),
+        ),
+        child: Text(
+          codeBuf.join('\n'),
+          style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: accent, height: 1.4),
+        ),
+      ));
+      codeBuf.clear();
+    }
+
+    for (var idx = 0; idx < lines.length; idx++) {
+      final raw = lines[idx];
+      if (raw.trim().startsWith('```')) {
+        flushTable();
+        if (inCode) {
+          flushCode();
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.add(raw);
+        continue;
+      }
+      final trimmed = raw.trimRight();
+      final tLeft = trimmed.trimLeft();
+      final isTableLine = tLeft.startsWith('|') ||
+          (tLeft.contains('|') &&
+              (tableBuf.isNotEmpty ||
+                  (idx + 1 < lines.length && _tableSepPattern.hasMatch(lines[idx + 1].trim()))));
+      if (isTableLine) {
+        tableBuf.add(trimmed);
+        continue;
+      }
+      flushTable();
+      if (trimmed.isEmpty) {
+        widgets.add(const SizedBox(height: 6));
+        continue;
+      }
+      final hMatch = _headingPattern.firstMatch(trimmed);
+      if (hMatch != null) {
+        final level = hMatch.group(1)!.length;
+        final hStyle = baseStyle.copyWith(
+          color: c.text,
+          fontWeight: FontWeight.w700,
+          fontSize: level == 1 ? 16 : (level == 2 ? 15 : 14),
+        );
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 2),
+          child: Text.rich(TextSpan(children: _parseInline(hMatch.group(2)!, hStyle, c))),
+        ));
+        continue;
+      }
+      final bMatch = _bulletPattern.firstMatch(trimmed.trimLeft());
+      if (bMatch != null) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('•  ', style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.45)),
+              Expanded(child: Text.rich(TextSpan(children: _parseInline(bMatch.group(1)!, baseStyle, c)))),
+            ],
+          ),
+        ));
+        continue;
+      }
+      final nMatch = _numberedPattern.firstMatch(trimmed.trimLeft());
+      if (nMatch != null) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${nMatch.group(1)} ', style: TextStyle(color: accent, fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.45)),
+              Expanded(child: Text.rich(TextSpan(children: _parseInline(nMatch.group(2)!, baseStyle, c)))),
+            ],
+          ),
+        ));
+        continue;
+      }
+      widgets.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1.5),
+        child: Text.rich(TextSpan(children: _parseInline(trimmed, baseStyle, c))),
+      ));
+    }
+    if (inCode) flushCode();
+    flushTable();
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: widgets);
+  }
+}

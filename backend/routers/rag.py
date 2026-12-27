@@ -55,7 +55,7 @@ def _build_rag_context(conn) -> tuple[str, list[str]]:
         f"Free Campus tables: {', '.join(free_cmp) or 'None right now'}",
         f"Collaborative Campus tables (opt-in active): {', '.join(collab_cmp) or 'None'}",
         "",
-        "=== LIVE DINING WAIT TIMES ===",
+        "=== LIVE CAMPUS DENSITY / YOĞUNLUK ===",
         *[f"- {m['venue']}: ~{m['est_people']} people, ~{m['est_wait_min']} min wait ({m['crowd_level']}). {m.get('note') or ''}" for m in latest_meals.values()],
         "",
         "=== LOST & FOUND (PUBLIC-SAFE PROJECTION ONLY) ===",
@@ -67,7 +67,7 @@ def _build_rag_context(conn) -> tuple[str, list[str]]:
         "=== CAMPUS HOURS & SERVICES ===",
         *[f"- {i['entity']} ({i['location']}): {i['hours']} — {i['notes']}" for i in info],
     ]
-    sources = ["Library/Campus QR Tables", "Live Meal Pulses", "Lost & Found (Privacy-Safe)", "Complaints", "Campus Hours"]
+    sources = ["Library/Campus QR Tables", "Canlı Yoğunluk Ölçümleri", "Lost & Found (Privacy-Safe)", "Complaints", "Campus Hours"]
     return "\n".join(lines), sources
 
 
