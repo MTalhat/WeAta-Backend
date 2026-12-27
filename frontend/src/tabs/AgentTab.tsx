@@ -62,12 +62,113 @@ function errorText(e: any): string {
   }
 }
 
+const AGENT_STORAGE_KEY = 'weata_agent_messages'
+
+function loadSavedMessages(): Msg[] {
+  try {
+    const raw = sessionStorage.getItem(AGENT_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = []
+  const re = /(\*\*(.+?)\*\*|`([^`]+)`|\*([^*\n]+)\*)/g
+  let last = 0
+  let match: RegExpExecArray | null
+  let key = 0
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) nodes.push(text.slice(last, match.index))
+    if (match[2] !== undefined) {
+      nodes.push(<strong key={key++} className="font-semibold text-white">{match[2]}</strong>)
+    } else if (match[3] !== undefined) {
+      nodes.push(<code key={key++} className="px-1.5 py-0.5 rounded bg-slate-950/90 border border-slate-700 text-cyan-300 font-mono text-[12px]">{match[3]}</code>)
+    } else if (match[4] !== undefined) {
+      nodes.push(<em key={key++} className="italic">{match[4]}</em>)
+    }
+    last = re.lastIndex
+  }
+  if (last < text.length) nodes.push(text.slice(last))
+  return nodes
+}
+
+function MarkdownText({ text }: { text: string }) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const blocks: React.ReactNode[] = []
+  let inCode = false
+  let codeLines: string[] = []
+  let key = 0
+
+  const flushCode = () => {
+    if (!codeLines.length) return
+    blocks.push(
+      <pre key={key++} className="overflow-x-auto rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-cyan-300 leading-relaxed my-1.5">
+        <code>{codeLines.join('\n')}</code>
+      </pre>,
+    )
+    codeLines = []
+  }
+
+  for (const raw of lines) {
+    if (raw.trim().startsWith('```')) {
+      if (inCode) {
+        flushCode()
+        inCode = false
+      } else {
+        inCode = true
+      }
+      continue
+    }
+    if (inCode) {
+      codeLines.push(raw)
+      continue
+    }
+    const line = raw.trimEnd()
+    if (!line.trim()) {
+      blocks.push(<div key={key++} className="h-2" />)
+      continue
+    }
+    const h = line.match(/^(#{1,3})\s+(.+)$/)
+    if (h) {
+      const cls = h[1].length === 1 ? 'text-base font-bold text-white' : h[1].length === 2 ? 'text-[15px] font-bold text-white' : 'text-sm font-semibold text-white'
+      blocks.push(<div key={key++} className={`${cls} pt-1`}>{renderInlineMarkdown(h[2])}</div>)
+      continue
+    }
+    const b = line.trimStart().match(/^[-*•]\s+(.+)$/)
+    if (b) {
+      blocks.push(
+        <div key={key++} className="flex items-start gap-2 pl-1">
+          <span className="text-teal-300 font-bold leading-relaxed">•</span>
+          <span className="flex-1 min-w-0">{renderInlineMarkdown(b[1])}</span>
+        </div>,
+      )
+      continue
+    }
+    const n = line.trimStart().match(/^(\d+\.)\s+(.+)$/)
+    if (n) {
+      blocks.push(
+        <div key={key++} className="flex items-start gap-2 pl-1">
+          <span className="text-cyan-300 font-semibold leading-relaxed shrink-0">{n[1]}</span>
+          <span className="flex-1 min-w-0">{renderInlineMarkdown(n[2])}</span>
+        </div>,
+      )
+      continue
+    }
+    blocks.push(<p key={key++}>{renderInlineMarkdown(line)}</p>)
+  }
+  if (inCode) flushCode()
+  return <div className="space-y-1 break-words">{blocks}</div>
+}
+
 export default function AgentTab({ active, onPage }: { active: boolean; onPage: (page: Page) => void }) {
   const [clubs, setClubs] = useState(false)
   const [focus, setFocus] = useState('')
   const [revision, setRevision] = useState(0)
   const started = useRef(false)
-  const [messages, setMessages] = useState<Msg[]>([])
+  const [messages, setMessages] = useState<Msg[]>(() => loadSavedMessages())
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'agent' | 'exam'>('agent')
@@ -77,6 +178,14 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   const latest = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    try {
+      sessionStorage.setItem(AGENT_STORAGE_KEY, JSON.stringify(messages))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [messages])
+
+  useEffect(() => {
     if (!active || started.current) return
     started.current = true
     apiJson('/api/agent/actions')
@@ -84,7 +193,12 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         setProvider(provider)
         const waiting = actions.filter((a) => a.status === 'pending')
         if (waiting.length) {
-          setMessages((m) => [{ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: waiting.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m])
+          setMessages((m) => {
+            const existing = new Set(m.flatMap((x) => (x.results || []).flatMap((r) => (r.action ? [r.action.id] : []))))
+            const fresh = waiting.filter((a) => !existing.has(a.id))
+            if (!fresh.length) return m
+            return [{ role: 'assistant', text: 'Onayını bekleyen işlemler var.', results: fresh.map((action) => ({ tool: action.kind, ok: true, needs_approval: true, action })) }, ...m]
+          })
         }
       })
       .catch(e => add({ role: 'assistant', text: errorText(e) }))
@@ -166,11 +280,25 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
 
       <div className={view === 'agent' ? (clubs ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start' : '') : 'hidden'}>
       <div className="min-w-0 space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
-        <p className="text-sm text-slate-400 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {provider ? <strong className="text-amber-200 font-medium">Bulut bağlantısı · {provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
+          <p className="text-sm text-slate-400 flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {provider ? <strong className="text-amber-200 font-medium">Bulut bağlantısı · {provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
+          </p>
+        </div>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setMessages([])
+              try { sessionStorage.removeItem(AGENT_STORAGE_KEY) } catch {}
+            }}
+            className="shrink-0 text-xs px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-300 hover:text-white"
+          >
+            Temizle
+          </button>
+        )}
       </div>
 
       <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Sohbet">
@@ -193,15 +321,15 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         {messages.map((m, i) => (
           <div key={i} ref={i === lastQuestion ? latest : undefined} className={`scroll-mt-20 md:scroll-mt-0 ${m.role === 'user' ? 'flex justify-end' : 'space-y-3'}`}>
             {m.text && (
-              <div className={`max-w-[92%] break-words w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
-                {m.text}
+              <div className={`max-w-[92%] break-words w-fit rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${m.role === 'user' ? 'bg-teal-500/20 border border-teal-400/30 text-white whitespace-pre-wrap' : 'bg-slate-900/90 border border-slate-800 text-slate-200'}`}>
+                {m.role === 'user' ? m.text : <MarkdownText text={m.text} />}
               </div>
             )}
             {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id} initial={r.action} locked={busy} onDecision={() => setRevision(n => n + 1)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
         ))}
         {busy && (partial ? (
-          <p role="status" className="text-sm text-slate-100 whitespace-pre-wrap">{partial}</p>
+          <div role="status" className="text-sm text-slate-100 leading-relaxed"><MarkdownText text={partial} /></div>
         ) : (
           <div className="flex items-center gap-2 text-sm text-teal-300" role="status">
             <Loader2 className="w-4 h-4 animate-spin" /> {status || 'Kontrol ediyorum…'}

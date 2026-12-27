@@ -11,13 +11,22 @@ class AgentScreen extends StatefulWidget {
   State<AgentScreen> createState() => _AgentScreenState();
 }
 
+final List<({String role, String text, List<Json> results})> _savedAgentMessages = [];
+
 class _AgentScreenState extends LoaderState<AgentScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  final List<({String role, String text, List<Json> results})> _messages = [];
+  List<({String role, String text, List<Json> results})> get _messages => _savedAgentMessages;
   List<Json> _actions = [];
   bool _sending = false;
   bool _acting = false;
+
+  void _clearChat() {
+    setState(() {
+      _messages.clear();
+      error = null;
+    });
+  }
 
   @override
   Future<void> load() async {
@@ -221,10 +230,16 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
               children: spaced([
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Campus Agent', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white)),
-                  const SizedBox(height: 2),
-                  small('Timetables, clubs, errands & drafts — every write asks your approval first.'),
+                Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Campus Agent', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white)),
+                      const SizedBox(height: 2),
+                      small('Timetables, clubs, errands & drafts — every write asks your approval first.'),
+                    ]),
+                  ),
+                  if (_messages.isNotEmpty)
+                    Btn('Clear', _clearChat, color: muted, tonal: true, icon: Icons.delete_outline),
                 ]),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   Btn("Today's classes", () => _runQuick("Today's classes", 'my_timetable', {'day': 'today'}), color: cyan, tonal: true),
@@ -252,7 +267,9 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: m.role == 'user' ? emerald.withValues(alpha: .5) : line),
                       ),
-                      child: Text(m.text, style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4)),
+                      child: m.role == 'user'
+                          ? Text(m.text, style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4))
+                          : _MarkdownBody(m.text),
                     ),
                   ),
                   for (final r in m.results) _resultCard(r),
@@ -284,5 +301,138 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
         ),
       ],
     );
+  }
+}
+
+class _MarkdownBody extends StatelessWidget {
+  const _MarkdownBody(this.text);
+  final String text;
+
+  static final RegExp _inlinePattern = RegExp(r'(\*\*(.+?)\*\*|`([^`]+)`|\*([^*\n]+)\*)');
+  static final RegExp _headingPattern = RegExp(r'^(#{1,3})\s+(.+)$');
+  static final RegExp _bulletPattern = RegExp(r'^[-*•]\s+(.+)$');
+  static final RegExp _numberedPattern = RegExp(r'^(\d+\.)\s+(.+)$');
+
+  List<InlineSpan> _parseInline(String input, TextStyle base) {
+    final spans = <InlineSpan>[];
+    var pos = 0;
+    for (final m in _inlinePattern.allMatches(input)) {
+      if (m.start > pos) {
+        spans.add(TextSpan(text: input.substring(pos, m.start), style: base));
+      }
+      if (m.group(2) != null) {
+        spans.add(TextSpan(text: m.group(2), style: base.copyWith(fontWeight: FontWeight.w700, color: Colors.white)));
+      } else if (m.group(3) != null) {
+        spans.add(TextSpan(
+          text: m.group(3),
+          style: base.copyWith(fontFamily: 'monospace', fontSize: 12.5, color: cyan, backgroundColor: fieldColor),
+        ));
+      } else if (m.group(4) != null) {
+        spans.add(TextSpan(text: m.group(4), style: base.copyWith(fontStyle: FontStyle.italic)));
+      }
+      pos = m.end;
+    }
+    if (pos < input.length) {
+      spans.add(TextSpan(text: input.substring(pos), style: base));
+    }
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const baseStyle = TextStyle(color: soft, fontSize: 13.5, height: 1.45);
+    final widgets = <Widget>[];
+    final lines = text.replaceAll('\r\n', '\n').split('\n');
+    var inCode = false;
+    final codeBuf = <String>[];
+
+    void flushCode() {
+      if (codeBuf.isEmpty) return;
+      widgets.add(Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: fieldColor,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: line),
+        ),
+        child: Text(
+          codeBuf.join('\n'),
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: cyan, height: 1.4),
+        ),
+      ));
+      codeBuf.clear();
+    }
+
+    for (final raw in lines) {
+      if (raw.trim().startsWith('```')) {
+        if (inCode) {
+          flushCode();
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.add(raw);
+        continue;
+      }
+      final trimmed = raw.trimRight();
+      if (trimmed.isEmpty) {
+        widgets.add(const SizedBox(height: 6));
+        continue;
+      }
+      final hMatch = _headingPattern.firstMatch(trimmed);
+      if (hMatch != null) {
+        final level = hMatch.group(1)!.length;
+        final hStyle = baseStyle.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+          fontSize: level == 1 ? 16 : (level == 2 ? 15 : 14),
+        );
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 2),
+          child: Text.rich(TextSpan(children: _parseInline(hMatch.group(2)!, hStyle))),
+        ));
+        continue;
+      }
+      final bMatch = _bulletPattern.firstMatch(trimmed.trimLeft());
+      if (bMatch != null) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('•  ', style: TextStyle(color: emerald, fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.45)),
+              Expanded(child: Text.rich(TextSpan(children: _parseInline(bMatch.group(1)!, baseStyle)))),
+            ],
+          ),
+        ));
+        continue;
+      }
+      final nMatch = _numberedPattern.firstMatch(trimmed.trimLeft());
+      if (nMatch != null) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${nMatch.group(1)} ', style: const TextStyle(color: cyan, fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.45)),
+              Expanded(child: Text.rich(TextSpan(children: _parseInline(nMatch.group(2)!, baseStyle)))),
+            ],
+          ),
+        ));
+        continue;
+      }
+      widgets.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1.5),
+        child: Text.rich(TextSpan(children: _parseInline(trimmed, baseStyle))),
+      ));
+    }
+    if (inCode) flushCode();
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: widgets);
   }
 }
