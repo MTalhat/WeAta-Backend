@@ -1,0 +1,262 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:weata/api.dart';
+import 'package:weata/main.dart';
+import 'package:weata/screens/scan.dart';
+
+/// Answers with recorded server replies, plus a tiny in-memory "my reports".
+void main() {
+  late List<Map<String, dynamic>> mine;
+  late List<http.BaseRequest> seen;
+  late StreamController<Json> live;
+  late Map<String, dynamic>? seat; // session at LIB-02
+  late String? seatOwner; // its token
+  late List<Json> alerts;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    mine = [];
+    seen = [];
+    live = StreamController<Json>.broadcast();
+    liveEvents = (_) => live.stream;
+    seat = null;
+    seatOwner = null;
+    alerts = [];
+    httpClient = MockClient((r) async {
+      seen.add(r);
+      http.Response ok(Object body) => http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+      final path = r.url.path.replaceFirst('/api/', '');
+      if (path == 'complaints/snap') {
+        mine = [
+          {'id': 7, 'title': 'Işık yanmıyor', 'summary': 's', 'category': 'facility', 'severity': 3, 'priority': 7, 'priority_level': 'high', 'note': 'karanlık', 'image_path': null, 'building': 'CS Building', 'location_text': '3. kat', 'status': 'resolved', 'created_at': '2026-12-27T10:00:00+00:00'}
+        ];
+        return ok({'latency_ms': 5, 'report': mine.first});
+      }
+      Map<String, dynamic> detail() => {...mine.first, 'history': [for (final s in ['open', 'resolved', if (mine.first['status'] == 'open') 'open']) {'status': s, 'note': s == 'resolved' ? 'Tamir edildi' : null, 'created_at': '2026-12-27T10:00:00+00:00'}]};
+      if (path == 'complaints/mine') return ok({'reports': mine});
+      if (path == 'complaints/mine/7') return ok({'report': detail()});
+      if (path == 'complaints/mine/7/reopen') {
+        mine.first['status'] = 'open';
+        return ok({'report': detail()});
+      }
+      if (path == 'tables/watch-alerts') {
+        final now = alerts;
+        alerts = [];
+        return ok({'alerts': now});
+      }
+      if (path.startsWith('tables/LIB-02')) {
+        final body = r.method == 'POST' ? jsonDecode(r.body) as Json : const <String, dynamic>{};
+        http.Response no(int code, String text) => http.Response(jsonEncode({'detail': text}), code);
+        if (path.endsWith('/checkin') || path.endsWith('/reclaim')) {
+          if (body['qr_code'] != 'good') return no(403, 'Invalid QR code');
+          if (path.endsWith('/checkin') && seat != null) return no(409, 'Table is already occupied.');
+          if (path.endsWith('/reclaim') && body['confirm'] != true) return no(400, 'confirm');
+          seatOwner = 'tok${seen.length}';
+          seat = {'status': 'focus', 'duration_min': body['duration_min'], 'ends_at': DateTime.now().toUtc().add(const Duration(minutes: 25)).toIso8601String(), 'course_tag': body['course_tag'], 'collab_enabled': false};
+          return ok({'session_token': seatOwner});
+        }
+        if (path.endsWith('/action')) {
+          if (body['session_token'] != seatOwner) return no(403, 'Invalid session token');
+          if (body['action'] == 'leave') seat = seatOwner = null;
+          return ok({});
+        }
+        return ok({
+          'table': {'id': 'LIB-02', 'label': 'Desk 2', 'building': 'Central Library', 'floor': 2, 'zone': 'library', 'occupied': seat != null, 'session': seat, 'is_watching': false, 'is_owner': seat != null && r.headers['X-Session-Token'] == seatOwner},
+          'pings': <Json>[],
+        });
+      }
+      final file = File('test/fixtures/${path.replaceAll('/', '_')}.json');
+      return file.existsSync() ? http.Response.bytes(file.readAsBytesSync(), 200) : http.Response('{"detail":"nope"}', 503);
+    });
+  });
+
+  Future<void> start(WidgetTester t, {double textScale = 1, double height = 780}) async {
+    t.view.physicalSize = Size(360, height);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearAllTestValues);
+    await t.pumpWidget(const WeAtaApp());
+    await t.pump(const Duration(milliseconds: 50));
+  }
+
+  Future<void> tab(WidgetTester t, IconData icon) async {
+    await t.tap(find.descendant(of: find.byType(SafeArea), matching: find.byIcon(icon)).last);
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+  }
+
+  Future<void> scrollThrough(WidgetTester t) async {
+    for (var i = 0; i < 12; i++) {
+      await t.drag(find.byType(ListView).first, const Offset(0, -500), warnIfMissed: false);
+      await t.pump(const Duration(milliseconds: 300));
+    }
+  }
+
+  for (final scale in [1.0, 1.4]) {
+    testWidgets('every tab renders without overflow at text scale $scale', (t) async {
+      await start(t, textScale: scale);
+      expect(find.text('Library & Seats'), findsOneWidget);
+      await scrollThrough(t);
+      for (final (icon, text) in [
+        (Icons.menu_book_outlined, 'Library & Campus Seats'),
+        (Icons.restaurant_outlined, 'Dining Line Pulse'),
+        (Icons.auto_awesome_outlined, 'Ask Campus'),
+        (Icons.search, 'Lost & Found'),
+        (Icons.report_problem_outlined, 'Campus Reports'),
+        (Icons.school_outlined, 'Study Assistant'),
+      ]) {
+        await tab(t, icon);
+        expect(find.text(text), findsOneWidget);
+        expect(find.textContaining('could not'), findsNothing);
+        await scrollThrough(t);
+      }
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('send a report, see its history and reopen it', (t) async {
+    await start(t, height: 1600);
+    await tab(t, Icons.report_problem_outlined);
+    expect(find.text('You have not sent a report yet.'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, 'Işık yanmıyor');
+    await t.pump();
+    await t.ensureVisible(find.text('Send Report'));
+    await t.tap(find.text('Send Report'));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.text('Report sent: Işık yanmıyor (priority 7/10)'), findsOneWidget);
+    final ids = seen.where((r) => r.url.path.contains('/complaints')).map((r) => r.headers['X-User-Id'] ?? r.headers['x-user-id']).toSet();
+    expect(find.text('Priority 7/10 · High'), findsOneWidget);
+    expect(ids.length, 1);
+    expect(ids.single, hasLength(32));
+
+    await t.tap(find.text('Işık yanmıyor'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Tamir edildi'), findsOneWidget);
+    await t.tap(find.text('Still a problem'));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.textContaining('Reopened'), findsOneWidget);
+    expect(find.text('Received'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('staff queue is split into priority sections', (t) async {
+    await start(t, height: 2600);
+    await tab(t, Icons.report_problem_outlined);
+    await t.tap(find.text('Dean / Ops'));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    final critical = t.getTopLeft(find.text('Critical (9–10) · 1')).dy, medium = t.getTopLeft(find.text('Medium (4–5) · 2')).dy;
+    expect(critical, lessThan(medium));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  test('desk stickers are read, anything else is ignored', () {
+    expect(parseSeatQr('http://172.16.0.2:8000/t/lib-01?zone=library&code=aB_3-x'), (table: 'LIB-01', code: 'aB_3-x'));
+    for (final bad in ['', 'LIB-01', 'https://example.com', 'http://x/t/LIB-01', 'http://x/t/LIB-01?code=', 'http://x/t/../admin?code=1', 'http://x/t/%20?code=1']) {
+      expect(parseSeatQr(bad), isNull, reason: bad);
+    }
+  });
+
+  testWidgets('scan a desk, take it, finish it', (t) async {
+    scanSeat = (_, {expected}) async => (table: 'LIB-02', code: 'good');
+    await start(t, height: 1400);
+    await tab(t, Icons.menu_book_outlined);
+    await t.tap(find.text('Scan desk QR'));
+    await settle(t);
+    await t.tap(find.text('Start timer & take desk'));
+    await settle(t);
+    expect(find.text('Finish'), findsOneWidget);
+    expect(await seatToken('LIB-02'), seatOwner);
+    await t.tap(find.text('Finish'));
+    await settle(t);
+    expect(find.text('Start timer & take desk'), findsOneWidget);
+    expect(await seatToken('LIB-02'), isNull);
+    await t.tap(find.text('Back to seats'));
+    await settle(t);
+    expect(find.text('Library & Campus Seats'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a taken desk has no controls and is reclaimed only after confirming', (t) async {
+    var code = 'old';
+    scanSeat = (_, {expected}) async => (table: 'LIB-02', code: code);
+    seatOwner = 'other';
+    seat = {'status': 'focus', 'duration_min': 25, 'ends_at': DateTime.now().toUtc().add(const Duration(minutes: 9)).toIso8601String(), 'course_tag': 'X', 'collab_enabled': false};
+    await start(t, height: 1400);
+    await tab(t, Icons.menu_book_outlined);
+    await t.tap(find.text('Scan desk QR'));
+    await settle(t);
+    expect(find.text('Finish'), findsNothing);
+    await t.tap(find.text('Reclaim desk'));
+    await settle(t);
+    await t.tap(find.text('Cancel'));
+    await settle(t);
+    expect(seatOwner, 'other');
+    await t.tap(find.text('Reclaim desk'));
+    await settle(t);
+    await t.tap(find.text('Yes, take it'));
+    await settle(t);
+    expect(find.text('Invalid QR code'), findsOneWidget); // wrong sticker: the next try scans again
+    code = 'good';
+    await t.tap(find.text('Scan QR & reclaim'));
+    await settle(t);
+    await t.tap(find.text('Yes, take it'));
+    await settle(t);
+    expect(find.text('Finish'), findsOneWidget);
+    // Someone else reclaims it: the live event takes the controls away.
+    seatOwner = 'third';
+    live.add({'type': 'table_updated', 'table_id': 'LIB-02'});
+    await settle(t);
+    expect(find.text('Finish'), findsNothing);
+    expect(await seatToken('LIB-02'), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a connection error disappears once the server answers again', (t) async {
+    final working = httpClient;
+    httpClient = MockClient((_) async => throw http.ClientException('closed'));
+    await start(t);
+    await tab(t, Icons.menu_book_outlined);
+    expect(find.textContaining('Could not reach'), findsOneWidget);
+    httpClient = working;
+    live.add({'type': 'table_updated'});
+    await settle(t);
+    expect(find.textContaining('Could not reach'), findsNothing);
+    expect(find.text('LIB-01'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a freed desk shows an alert', (t) async {
+    await start(t);
+    await tab(t, Icons.menu_book_outlined);
+    expect(find.text('All floors'), findsOneWidget); // the sample data has a ground floor (0)
+    alerts = [{'id': 1, 'table_id': 'LIB-02', 'label': 'Desk 2', 'building': 'Central Library'}];
+    live.add({'type': 'seat_opened', 'table_id': 'LIB-02'});
+    await settle(t);
+    expect(find.text('LIB-02 is free now'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pump();
+    expect(find.text('LIB-02 is free now'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+}
