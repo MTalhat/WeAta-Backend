@@ -18,6 +18,7 @@ import 'screens/lost_found.dart';
 import 'screens/settings.dart';
 import 'screens/snap.dart';
 import 'screens/study.dart';
+import 'screens/today_panel.dart';
 import 'screens/yogunluk.dart';
 import 'ui.dart';
 
@@ -208,6 +209,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends LoaderState<HomeScreen> {
   Json? data;
   Json? curriculum;
+  int _todayTick = 0;
 
   @override
   Duration get every => const Duration(seconds: 12);
@@ -224,6 +226,7 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
     update(() {
       data = next;
       if (curr != null) curriculum = curr;
+      _todayTick++;
     });
   }
 
@@ -319,6 +322,7 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
         subtitle: 'Ask anything about campus, timetable, crowds & approvals in chat',
         onTap: () => widget.onOpen(AppTab.agent),
       ),
+      TodayPanel(refreshTick: _todayTick, onStudy: () => widget.onOpen(AppTab.study)),
       section('Quick access', size: 15),
       for (var i = 0; i < gridTiles.length; i += 2)
         IntrinsicHeight(
