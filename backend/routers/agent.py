@@ -169,9 +169,11 @@ def finish_complaint(conn, args):
 
 
 class CampusArgs(SearchArgs):
-    section: Literal["library", "meal", "lost-found"] = Field(description=(
+    section: Literal["library", "meal", "lost-found", "hours", "complaints"] = Field(description=(
         "library: kütüphane masaları. meal: yemekhane, kafe, kütüphane girişi ve Ring durağı dahil bütün yerlerin "
-        "yoğunluk yüzdesi, kişi sayısı ve bekleme süresi. lost-found: kayıp eşyalar."))
+        "yoğunluk yüzdesi, kişi sayısı ve bekleme süresi. lost-found: kayıp eşyalar. "
+        "hours: kütüphane, yemekhane, kafeler, kayıp eşya bürosu ve teknik destek çalışma saatleri, konumları ve kuralları. "
+        "complaints: kampüsteki açık arıza ve şikayet bildirimleri (önem, bina, rapor sayısı, durum)."))
 
 
 _LIBRARY_ACCESS = "Masa kullanmak için yerinde QR kodunu okutmalısın."
@@ -219,6 +221,25 @@ def campus_info(conn, args):
         title, note = "Kütüphane", _LIBRARY_ACCESS
     elif args.section == "meal":
         return crowd_density(conn, args.query)
+    elif args.section == "hours":
+        cols = ["Yer", "Saatler", "Konum", "Not"]
+        raw = conn.execute("SELECT entity, hours, location, notes FROM campus_info ORDER BY entity").fetchall()
+        def _norm_en(s):
+            s = re.sub(r"\b(\d+)h\b", r"\1 saat", str(s))
+            s = re.sub(r"\b(\d+)F\b", r"\1. kat", s)
+            return s
+        items = [tuple(_norm_en(v) for v in r) for r in raw]
+        title, note = "Kampüs çalışma saatleri", "Bina ve birim çalışma saatleri."
+    elif args.section == "complaints":
+        cols = ["Başlık", "Kategori", "Önem", "Bina", "Konum", "Rapor", "Durum"]
+        raw = conn.execute("""SELECT title, category, severity, building, location_text, report_count, status
+                              FROM complaints WHERE status != 'resolved'
+                              ORDER BY severity DESC, report_count DESC LIMIT 20""").fetchall()
+        def _norm_loc(s):
+            s = re.sub(r"\b(\d+)F\b", r"\1. kat", str(s))
+            return re.sub(r"\b(\d+)(?:st|nd|rd|th)\s+Floor\b", r"\1. kat", s, flags=re.I)
+        items = [tuple(_norm_loc(v) if isinstance(v, str) else v for v in r) for r in raw]
+        title, note = "Açık arıza ve şikayetler", "Çözülmemiş kampüs bildirimleri."
     else:
         cols = ["Tür", "Eşya", "Yer", "Bina"]
         items = conn.execute("""SELECT entry_type, public_title, location_text, building FROM lost_found_items
@@ -834,7 +855,7 @@ TOOLS: dict[str, tuple[str, type[BaseModel], Callable[..., dict[str, Any]]]] = {
     "prepare_membership": ("Üyelik taslağı. Son karardaki kulübün adını dizinde doğrula, tam kodunu aynen al. Değişiklikte yeni kulübü seç.", MembershipArgs, prepare_membership),
     "prepare_event": ("Draft event participation for an exact event ID from search_events.", EventArgs, prepare_event),
     "prepare_complaint": ("Draft a facilities fault report. Preserve the place and problem stated by the student.", ComplaintArgs, prepare_complaint),
-    "campus_info": ("Kütüphane masaları, kampüs yoğunluğu (yüzde, kuyruk, en sakin yer) veya herkese açık kayıp eşyalar. Önce tüm listeyi al.", CampusArgs, campus_info),
+    "campus_info": ("Kütüphane masaları, kampüs yoğunluğu (yüzde, kuyruk, en sakin yer), herkese açık kayıp eşyalar, çalışma saatleri/kuralları (hours) veya açık arıza/şikayetler (complaints). Önce tüm listeyi al.", CampusArgs, campus_info),
     "exam_question": ("Locate an uploaded slide week for a practice question inside chat. Ask which week if omitted.", QuestionArgs, exam_question),
     "search_events": ("Upcoming campus events. For this week set this_week=true. Query by event or club name.", EventSearchArgs, search_events),
     "open_page": ("Open the requested app section immediately. Desk reservations always require the library QR screen.", PageArgs, open_page),
@@ -1049,15 +1070,52 @@ def _record(name, result):
 
 
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.15, "max_tokens": 900,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }
     if tools:
+        payload: dict[str, Any] = {
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 400,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
         include_dialogue = messages[-1]["role"] != "system"
         payload |= {"tools": [*tools, _DIALOGUE] if include_dialogue else tools,
-                    "tool_choice": "auto" if messages[-1]["role"] == "tool" else "required"}
+                    "tool_choice": "required" if messages[-1]["role"] == "system" else "auto"}
+    else:
+        payload = {
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 400,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
     return payload
+
+
+def _dedupe_reply(text: str) -> str:
+    """Stop consecutive duplicate paragraphs/lines (and truncated repeat tails) from reaching the UI."""
+    norm = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
+    kept: list[str] = []
+    seen: list[str] = []
+    for block in re.split(r"\n{2,}", text.strip()):
+        lines_out: list[str] = []
+        seen_lines: list[str] = []
+        truncated_repeat = False
+        for line in block.splitlines():
+            n = norm(line)
+            if not n:
+                lines_out.append(line)
+                continue
+            if seen_lines and (n == seen_lines[-1] or (len(n) >= 12 and seen_lines[-1].startswith(n))):
+                truncated_repeat = True
+                break
+            lines_out.append(line)
+            seen_lines.append(n)
+        cleaned = "\n".join(lines_out).strip()
+        nb = norm(cleaned)
+        if not nb:
+            continue
+        if seen and (nb == seen[-1] or (len(nb) >= 16 and seen[-1].startswith(nb))):
+            break
+        kept.append(cleaned)
+        seen.append(nb)
+        if truncated_repeat:
+            break
+    return "\n\n".join(kept) if kept else text.strip()
 
 
 async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1207,7 +1265,7 @@ def _context(history, cards):
     question = next((t.content for t in reversed(history) if t.role == "user"), "")
     reply = next((t.content for t in reversed(history) if t.role == "assistant"), "")
     courses = [code for code, name, *_ in records._CATALOG if code in reply or name in reply]
-    return {"bugün": f"{utc_now():%A %Y-%m-%d %H:%M}", "son konu": question, "son dersler": courses,
+    return {"bugün": f"{utc_now():%A %Y-%m-%d}", "son konu": question, "son dersler": courses,
             "bekleyen kartlar": [{c["kind"]: c["payload"]} for c in cards]}
 
 
@@ -1430,7 +1488,7 @@ async def api_agent_chat(body: ChatBody):
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(_record(name, result), ensure_ascii=False)})
                 continue
-            answer = (message.get("content") or "").strip()
+            answer = _dedupe_reply((message.get("content") or "").strip())
             if any(a.get("action") for a in actions):
                 return response(_card_status(actions, english))
             if actions and not any(a["ok"] for a in actions) and not answer.endswith("?"):
@@ -1449,8 +1507,6 @@ async def api_agent_chat(body: ChatBody):
             if retry:
                 break
             retry = True
-            if any(a.get("rows") is not None for a in actions):
-                tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
                              + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
     except (httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:

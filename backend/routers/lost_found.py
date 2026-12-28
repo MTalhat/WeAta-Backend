@@ -887,7 +887,7 @@ def _extract_from_text_fallback(text: str, category_hint: str | None = None) -> 
     }
 
 
-async def _validate_and_resize_image(raw_bytes: bytes, max_side: int = 768) -> bytes:
+async def _validate_and_resize_image(raw_bytes: bytes, max_side: int = 512) -> bytes:
     """Decode and resize an uploaded image off the event loop; return HTTP 400 if corrupt."""
     try:
         return await asyncio.to_thread(resize_image_bytes, raw_bytes, max_side=max_side)
@@ -907,7 +907,7 @@ async def _analyze_found_image_structured(
         return fallback, 0, "manual"
 
     if jpeg_bytes is None:
-        jpeg_bytes = await _validate_and_resize_image(raw_bytes, max_side=768)
+        jpeg_bytes = await _validate_and_resize_image(raw_bytes, max_side=512)
 
     system_prompt = (
         "You are a privacy-first campus Lost & Found vision extractor for the WeATA campus app. "
@@ -2892,7 +2892,7 @@ async def api_lf_extract_image(
 ):
     """Preview AI attribute extraction from a photo without saving to disk or DB."""
     raw = await read_image_upload(image)
-    jpeg_bytes = await _validate_and_resize_image(raw, max_side=768)
+    jpeg_bytes = await _validate_and_resize_image(raw, max_side=512)
     parsed, ms, provider = await _analyze_found_image_structured(
         raw, hint, use_ai=use_ai, jpeg_bytes=jpeg_bytes
     )
@@ -2990,7 +2990,7 @@ async def api_lf_found(
             raise HTTPException(400, f"Invalid attributes_json: {exc}") from exc
 
     if raw:
-        jpeg_bytes = await _validate_and_resize_image(raw, max_side=768)
+        jpeg_bytes = await _validate_and_resize_image(raw, max_side=512)
         parsed, ms, provider = await _analyze_found_image_structured(
             raw, hint or description or "", use_ai=use_ai, jpeg_bytes=jpeg_bytes
         )

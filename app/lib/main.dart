@@ -11,7 +11,6 @@ import 'screens/desk.dart';
 import 'screens/exam_prep.dart';
 import 'screens/library.dart';
 import 'screens/lost_found.dart';
-import 'screens/rag.dart';
 import 'screens/settings.dart';
 import 'screens/snap.dart';
 import 'screens/study.dart';
@@ -47,7 +46,6 @@ enum AppTab {
   home('Board', Icons.home_outlined),
   library('Library', Icons.menu_book_outlined),
   yogunluk('Yoğunluk', Icons.groups_outlined),
-  rag('Ask', Icons.auto_awesome_outlined),
   lostFound('Lost & Found', Icons.search),
   complaints('Reports', Icons.report_problem_outlined),
   study('Study', Icons.school_outlined),
@@ -61,7 +59,7 @@ enum AppTab {
   final IconData icon;
 }
 
-/// Features that flow around home in the bottom bar, in order. Ask Campus opens from the home page only.
+/// Features that flow around home in the bottom bar, in order.
 const _flowing = [AppTab.agent, AppTab.library, AppTab.complaints, AppTab.yogunluk, AppTab.study, AppTab.lostFound, AppTab.examPrep, AppTab.clubs, AppTab.settings];
 
 class Shell extends StatefulWidget {
@@ -115,7 +113,6 @@ class _ShellState extends State<Shell> {
                 )
               : DeskScreen(key: ValueKey(desk), tableId: desk, qrCode: deskCode, onBack: () => go(AppTab.library)),
           AppTab.yogunluk => const YogunlukScreen(),
-          AppTab.rag => const RagScreen(),
           AppTab.lostFound => const LostFoundScreen(),
           AppTab.complaints => const ComplaintsScreen(),
           AppTab.study => StudyScreen(onGoLibrary: () => go(AppTab.library)),
@@ -125,7 +122,7 @@ class _ShellState extends State<Shell> {
                 'exam_prep' => AppTab.examPrep,
                 'library' => AppTab.library,
                 'meal' => AppTab.yogunluk, // the server still calls the crowd page this
-                'rag' => AppTab.rag,
+                'rag' => AppTab.agent,
                 'lost-found' => AppTab.lostFound,
                 'complaints' => AppTab.complaints,
                 'study' => AppTab.study,
@@ -176,13 +173,13 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
       (AppTab.study, 'Study Assistant', badge('Haftalık takip', (d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
       (AppTab.examPrep, 'Exam Prep', 'Slide practice'),
       (AppTab.clubs, 'Clubs & Events', 'Directory'),
-      (AppTab.rag, 'Ask Campus', badge('Kampüse sor', (d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
+      (AppTab.settings, 'Settings', badge('Ayarlar & dil', (d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
     ];
     return page(title: 'Your whole campus, one app.', children: [
       _HomeBannerCard(
         icon: AppTab.agent.icon,
         title: 'Campus Agent',
-        subtitle: 'Timetable, errands & approvals in chat',
+        subtitle: 'Ask anything about campus, timetable, crowds & approvals in chat',
         onTap: () => widget.onOpen(AppTab.agent),
       ),
       section('Quick access', size: 15),

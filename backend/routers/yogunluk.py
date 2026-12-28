@@ -266,7 +266,7 @@ def _extract_keyframes_sync(
 
         jpeg_frames: list[bytes] = []
         for fp in frame_paths[:max_frames]:
-            jpeg_frames.append(resize_image_bytes(fp.read_bytes(), max_side=512, quality=80))
+            jpeg_frames.append(resize_image_bytes(fp.read_bytes(), max_side=384, quality=75))
         return jpeg_frames, duration
 
 
@@ -672,7 +672,7 @@ async def api_yogunluk_snap(
 ):
     """Single-frame photo fallback -> compute crowd density with Qwen4-35B-A3B Vision (or Gemini fallback)."""
     raw = await read_image_upload(image)
-    jpeg_frame = await asyncio.to_thread(resize_image_bytes, raw, 768, 82)
+    jpeg_frame = await asyncio.to_thread(resize_image_bytes, raw, 448, 80)
     parsed, ms, model_used = await _analyze_density_qwen([jpeg_frame], venue=venue, media_type="image")
     metrics = _normalize_density_result(parsed)
     pulse = _persist_density_pulse(

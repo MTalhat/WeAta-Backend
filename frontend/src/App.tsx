@@ -8,7 +8,6 @@ import {
   GraduationCap,
   Home,
   Search,
-  Sparkles,
   User,
 } from 'lucide-react'
 import { apiJson, getActiveUser, setActiveUser, useRealtime } from './api'
@@ -16,13 +15,12 @@ import SnapModal from './components/SnapModal'
 import LibraryTab from './tabs/LibraryTab'
 import QrDesk from './tabs/QrDesk'
 import YogunlukTab from './tabs/YogunlukTab'
-import RagTab from './tabs/RagTab'
 import LostFoundTab from './tabs/LostFoundTab'
 import ComplaintsTab from './tabs/ComplaintsTab'
 import StudyTab from './tabs/StudyTab'
 import AgentTab from './tabs/AgentTab'
 
-type TabId = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
+type TabId = 'home' | 'agent' | 'library' | 'yogunluk' | 'lost-found' | 'complaints' | 'study'
 
 export default function App() {
   const [tab, setTab] = useState<TabId>(() => {
@@ -30,6 +28,7 @@ export default function App() {
     if (m) return 'library'
     const saved = sessionStorage.getItem('weata_last_tab')
     if (saved === 'meal') return 'yogunluk'
+    if (saved === 'rag') return 'agent'
     return (saved as TabId | null) || 'home'
   })
   const [deskId, setDeskId] = useState<string | null>(() => {
@@ -122,11 +121,11 @@ export default function App() {
     {
       id: 'agent' as TabId,
       title: 'Campus Agent',
-      desc: 'Documents, courses, study plans & messages done for you',
+      desc: 'Live campus Q&A, hours, crowds, courses, study plans & messages',
       icon: Bot,
       accent: 'from-teal-500/25 to-cyan-500/10 border-teal-500/30',
       iconColor: 'text-teal-300',
-      badge: 'You approve the last step',
+      badge: overview?.ai?.online ? 'Local Qwen4 Ready' : 'AI Offline',
     },
     {
       id: 'library' as TabId,
@@ -147,15 +146,6 @@ export default function App() {
       badge: overview
         ? `En sakin: ~${(overview.yogunluk || overview.meal)?.best_wait_min ?? 0} dk (${(overview.yogunluk || overview.meal)?.best_venue || 'Kampüs'})`
         : 'Loading…',
-    },
-    {
-      id: 'rag' as TabId,
-      title: 'RAG',
-      desc: 'Ask Campus live over all tabs · zero PII leak',
-      icon: Sparkles,
-      accent: 'from-violet-500/25 to-fuchsia-500/10 border-violet-500/30',
-      iconColor: 'text-violet-300',
-      badge: overview?.ai?.online ? 'Local Qwen4 Ready' : 'AI Offline',
     },
     {
       id: 'lost-found' as TabId,
@@ -191,7 +181,6 @@ export default function App() {
     { id: 'agent', label: 'Agent', icon: Bot },
     { id: 'library', label: 'Library', icon: BookOpen },
     { id: 'yogunluk', label: 'Yoğunluk', icon: Activity },
-    { id: 'rag', label: 'RAG', icon: Sparkles },
     { id: 'lost-found', label: 'L&F', icon: Search },
     { id: 'complaints', label: 'Ops', icon: AlertTriangle },
     { id: 'study', label: 'Study', icon: GraduationCap },
@@ -308,7 +297,6 @@ export default function App() {
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
         <div hidden={tab !== 'agent'}><AgentTab key={user || ''} active={tab === 'agent'} onPage={goTab} /></div>
         {tab === 'yogunluk' && <YogunlukTab />}
-        {tab === 'rag' && <RagTab />}
         {tab === 'lost-found' && <LostFoundTab />}
         {tab === 'complaints' && <ComplaintsTab />}
         {tab === 'study' && <StudyTab onGoLibrary={() => goTab('library')} />}
@@ -316,7 +304,7 @@ export default function App() {
 
       {/* Mobile Bottom Nav */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-[#090d16]/95 backdrop-blur-xl px-1 py-1.5">
-        <div className="grid grid-cols-8 gap-0.5">
+        <div className="grid grid-cols-7 gap-0.5">
           {navItems.map((n) => {
             const Icon = n.icon
             const active = tab === n.id

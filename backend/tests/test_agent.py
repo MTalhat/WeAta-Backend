@@ -59,7 +59,7 @@ class PlanningTest(unittest.TestCase):
                          "İlk finalim ne zaman?", "Finale kaç gün kaldı?"):
             messages = [{"role": "user", "content": question}]
             normal = agent.completion_payload(messages, schemas)
-            self.assertEqual(normal["tool_choice"], "required")
+            self.assertEqual(normal["tool_choice"], "auto")
             self.assertEqual({t["function"]["name"] for t in normal["tools"]}, {*agent.TOOLS, "conversation"})
             self.assertNotIn("tools", agent.completion_payload(messages, []))
             retry = agent.completion_payload(messages + [{"role": "system", "content": "Retry"}], schemas)
@@ -491,6 +491,33 @@ class ApiTest(unittest.TestCase):
     def test_existing_routes_still_answer(self):
         for path in ("/api/study/summary", "/api/curriculum", "/api/lost-found", "/openapi.json"):
             self.assertLess(self.api.get(path).status_code, 500, path)
+
+    def test_campus_info_hours_and_complaints(self):
+        hours = self.run_tool("campus_info", section="hours")
+        self.assertTrue(hours["ok"], hours)
+        self.assertEqual(hours["columns"], ["Yer", "Saatler", "Konum", "Not"])
+        self.assertTrue(any("Central Library" in row[0] for row in hours["rows"]), hours["rows"])
+
+        complaints = self.run_tool("campus_info", section="complaints")
+        self.assertTrue(complaints["ok"], complaints)
+        self.assertEqual(complaints["columns"], ["Başlık", "Kategori", "Önem", "Bina", "Konum", "Rapor", "Durum"])
+        self.assertTrue(len(complaints["rows"]) >= 1, complaints["rows"])
+
+    def test_dedupe_reply_collapses_repeated_paragraphs_and_tail(self):
+        looped = (
+            "İyiyim, teşekkür ederim!\n\n"
+            "Bugünlerde neler yapıyorsun, sınav hazırlıklarıyla mı uğraşıyorsun?\n\n"
+            "Bugünlerde neler yapıyorsun, sınav hazırlıklarıyla mı uğraşıyorsun?\n\n"
+            "Bugünlerde neler yapıyorsun, sınav"
+        )
+        self.assertEqual(
+            agent._dedupe_reply(looped),
+            "İyiyim, teşekkür ederim!\n\nBugünlerde neler yapıyorsun, sınav hazırlıklarıyla mı uğraşıyorsun?",
+        )
+        self.assertEqual(
+            agent._dedupe_reply("Satır bir.\nSatır iki.\nSatır iki.\nSatır i"),
+            "Satır bir.\nSatır iki.",
+        )
 
 
 if __name__ == "__main__":

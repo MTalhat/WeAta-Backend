@@ -94,7 +94,7 @@ async def check_llm_health(force: bool = False) -> bool:
     return ok
 
 
-def resize_image_bytes(raw_bytes: bytes, max_side: int = 768, quality: int = 82) -> bytes:
+def resize_image_bytes(raw_bytes: bytes, max_side: int = 512, quality: int = 80) -> bytes:
     """Resize uploaded phone photos to keep CPU mmproj vision encoding fast."""
     img = Image.open(io.BytesIO(raw_bytes))
     img = ImageOps.exif_transpose(img)
@@ -196,7 +196,7 @@ async def _chat(
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
     """Universal VLM router: classify any campus photo into meal, lost_found, or complaint."""
-    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=448)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Classify this campus photo into EXACTLY one route:\n"
@@ -233,7 +233,7 @@ async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, An
 
 
 async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, Any], int]:
-    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=448)
     data_url = bytes_to_data_url(resized)
     prompt = (
         f"Estimate the queue/crowd size in this photo for '{venue}'. "
@@ -252,7 +252,7 @@ async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, A
 
 
 async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[str, Any], int]:
-    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
+    resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=512)
     data_url = bytes_to_data_url(resized)
     prompt = (
         "Inspect this found campus item photo.\n"
@@ -283,7 +283,7 @@ async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[s
 async def analyze_complaint(image_bytes: bytes | None, note: str, building: str) -> tuple[dict[str, Any], int]:
     user_content: list[dict[str, Any]] = []
     if image_bytes:
-        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768)
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=448)
         user_content.append({"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}})
     user_content.append(
         {
@@ -353,7 +353,7 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
         "You are a practical university Study Assistant helping a student plan for upcoming finals.\n"
         "Use their EXACT exam dates, confidence ratings, weekly study hours, and focus/distraction metrics below.\n"
         "Give a clear priority order, explain why (urgency vs low confidence vs low hours), and suggest specific next Pomodoro blocks (25m or 50m) plus 1 concrete focus tip if distractions are high.\n"
-        "Keep it crisp and actionable (max ~180 words).\n\n"
+        "Keep it crisp and actionable (max ~130 words, concise bullets or small table).\n\n"
         f"STUDENT STUDY DATA:\n{context}\n\n"
         f"STUDENT QUESTION: {question}"
     )
@@ -364,7 +364,7 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
         ],
         task_name="study_plan",
         temperature=0.3,
-        max_tokens=450,
+        max_tokens=320,
     )
 
 
@@ -550,7 +550,7 @@ async def stream_study_plan(question: str, context: str) -> AsyncIterator[str]:
         ],
         task_name="study_plan_stream",
         temperature=0.3,
-        max_tokens=450,
+        max_tokens=320,
     ):
         yield tok
 
@@ -579,7 +579,7 @@ async def run_finals_single_shot(
 
     user_content: Any
     if image_bytes:
-        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=1024, quality=88)
+        resized = await asyncio.to_thread(resize_image_bytes, image_bytes, max_side=768, quality=85)
         user_content = [
             {"type": "image_url", "image_url": {"url": bytes_to_data_url(resized)}},
             {"type": "text", "text": "Extract all matching final exams from this screenshot as JSON."},

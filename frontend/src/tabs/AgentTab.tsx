@@ -65,7 +65,7 @@ const MORE_SHORTCUTS: [string, string?, object?][] = [
   ['Bugünkü çalışmalar', 'study_progress'],
 ]
 
-type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'rag' | 'lost-found' | 'complaints' | 'study'
+type Page = 'home' | 'agent' | 'library' | 'yogunluk' | 'lost-found' | 'complaints' | 'study'
 function errorText(e: any): string {
   try {
     const { detail } = JSON.parse(e.message)
@@ -210,7 +210,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         setClubs(true)
       } else if (page && ['home', 'agent', 'library', 'meal', 'rag', 'lost-found', 'complaints', 'study'].includes(page)) {
         setClubs(false)
-        onPage((page === 'meal' ? 'yogunluk' : page) as Page) // the agent still calls the crowd tab "meal"
+        onPage((page === 'meal' ? 'yogunluk' : page === 'rag' ? 'agent' : page) as Page) // the agent still calls the crowd tab "meal"
       }
     } catch (e) {
       if (!mounted.current) return
