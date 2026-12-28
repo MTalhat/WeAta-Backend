@@ -1561,6 +1561,33 @@ def _supported(answer, actions, issues=None, said="", question=""):
     return True
 
 
+def _transcript_recovery(question, actions, english):
+    """Keep requested facts visible when the explanation fails after a full lookup."""
+    if not actions or any(a["tool"] != "my_transcript" or not a["ok"] for a in actions):
+        return None
+    transcript = actions[-1]
+    # A partial transcript has no overall average. Its rows cannot prove that
+    # no other courses need repeating. Never use a model reply or chat history.
+    if transcript.get("gpa") is None:
+        return None
+    fields = []
+    if re.search(r"\b(?:agno\w*|gpa|genel (?:not )?ortalama\w*)\b", question):
+        fields.append(("GPA " if english else "AGNO ") + str(transcript["gpa"]))
+    if re.search(r"\b(?:kaldim|kaldig\w*|kalinan|basarisiz\w*|ff|fail(?:ed)?|retake\w*)\b", question):
+        failed = [course for _, course, _, grade in transcript["rows"] if grade == "FF"]
+        if failed:
+            fields.append(("Failed courses — " if english else "Kalınan dersler — ") + ", ".join(failed))
+        else:
+            fields.append("No failed courses" if english else "Kalınan ders yok")
+    if not fields:
+        return None
+    warning = "I couldn't verify the explanation." if english else "Modelin açıklamasını doğrulayamadım."
+    summary = warning + "\n" + ".\n".join(fields) + "."
+    if _supported(summary, [transcript], question=question):
+        return summary
+    return None
+
+
 def _remember(actions, name, result):
     if len(actions) >= 12:
         raise ValueError("Tool budget reached")
@@ -1732,6 +1759,8 @@ async def _chat_turn(body: ChatBody):
     for action in actions:
         if action.get("requirement"):
             return response("İşlem yapılmadı. " + action["requirement"])
+    if summary := _transcript_recovery(question, actions, english):
+        return response(summary)
     return response(_last_status() if not actions and _DONE_CLAIM.search(answer) else _UNVERIFIED)
 
 

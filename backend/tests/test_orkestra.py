@@ -300,3 +300,41 @@ class OrchestraTest(Base):
                 self.assertNotIn("chat_template_kwargs", payload)
                 self.assertFalse(any(k.startswith("dry_") for k in payload))
                 self.assertEqual(payload["model"], QWEN if fallback == "1" else EMBER)
+
+    def test_failed_explanation_keeps_verified_transcript_fields_in_stream(self):
+        tool = {"tool_calls": [{"id": "read", "function": {"name": "my_transcript", "arguments": "{}"}}]}
+        bad = {"content": "CS101 dersinden kaldın. AGNO 3.97. GİZLİ-KIRIK."}
+        events = self.chat("Başarısız olduğum dersler ve genel not ortalamam nedir?", tool, bad, tool, bad)
+        reply = next(e for e in events if e["type"] == "answer")
+        text = "".join(e["text"] for e in events if e["type"] == "delta")
+        self.assertEqual(text, reply["reply"])
+        self.assertEqual(len(reply["actions"]), 2)
+        self.assertIn("PHYS102", text)
+        self.assertIn("2.46", text)
+        self.assertNotRegex(text, "CS101|3.97|GİZLİ-KIRIK")
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+
+    def test_transcript_recovery_uses_actual_rows_when_completion_disconnects(self):
+        self.tool("Demo", "my_transcript")
+        self.sql("UPDATE agent_results SET grade='AA' WHERE grade='FF'")
+        self.sql("UPDATE agent_results SET grade='FF' WHERE code IN ('CS101','MATH102')")
+        transcript = self.tool("Demo", "my_transcript")
+        self.assertNotEqual(transcript["gpa"], 2.46)
+        call = {"tool_calls": [{"id": "read", "function": {"name": "my_transcript", "arguments": "{}"}}]}
+        events = self.chat("Which courses did I fail? What is my GPA?", call, TimeoutError(), TimeoutError())
+        reply = next(e["reply"] for e in events if e["type"] == "answer")
+        self.assertIn(str(transcript["gpa"]), reply)
+        self.assertIn("CS101", reply)
+        self.assertIn("MATH102", reply)
+        self.assertNotIn("PHYS102", reply)
+
+    def test_transcript_recovery_excludes_unrequested_fields_and_unrelated_lookups(self):
+        call = {"tool_calls": [{"id": "read", "function": {"name": "my_transcript", "arguments": "{}"}}]}
+        for question in ("AGNO kaç?", "Kaldığım dersler hangileri?", "Bugün ne zaman dersim var?"):
+            with self.subTest(question=question):
+                events = self.chat(question, call, TimeoutError(), TimeoutError())
+                reply = next(e["reply"] for e in events if e["type"] == "answer")
+                self.assertEqual("2.46" in reply, "AGNO" in question)
+                self.assertEqual("PHYS102" in reply, "Kaldığım" in question)
+                if "Bugün" in question:
+                    self.assertEqual(reply, agent._UNVERIFIED)
