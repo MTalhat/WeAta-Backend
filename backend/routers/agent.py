@@ -1146,6 +1146,21 @@ def _record(name, result):
     return view
 
 
+def _read_only_registration(question: str) -> bool:
+    """A request for a course selection proposal needs no preliminary credit question.
+
+    Preserve ordinary routing for actual registrations, study schedules and mixed tasks.
+    The read-only tool already understands optional free days and credit limits.
+    """
+    return bool(
+        re.search(r"\bders\w*", question)
+        and re.search(r"\b(?:donem|bahar|guz|kredi|cakisma|kayit|ders secim)\w*", question)
+        and re.search(r"\b(?:oner|tavsiye)\w*", question)
+        and not re.search(r"\b(?:calis|sinav|final|vize|mesaj|belge|kulup|onerm[eiy]|istemiyor)\w*", question)
+        and not re.search(r"\b(?:ekle|kaydet|kaydol|onayla|kayit yap|kayit ol)(?!me|ma)\w*", question)
+    )
+
+
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     model = _chat_model()
     payload: dict[str, Any] = {
@@ -1162,7 +1177,8 @@ def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any
         default = "required" if model in _CLOUD else "auto"
         first = messages[-1]["role"] == "user"
         required = first and os.getenv("LLM_FIRST_TOOL_CHOICE", default) == "required"
-        payload.update(tools=tools if retry else [*tools, _DIALOGUE],
+        suggestion = first and len(tools) == 1 and tools[0]["function"]["name"] == "suggest_registration"
+        payload.update(tools=tools if retry or suggestion else [*tools, _DIALOGUE],
                        tool_choice="required" if retry or required else "auto")
     elif model not in _CLOUD and not any(m["role"] == "tool" for m in messages):
         payload.update(dry_multiplier=0.8, dry_allowed_length=12, dry_penalty_last_n=512)
@@ -1210,8 +1226,11 @@ async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
             calls = reply.get("tool_calls") or []
             if not calls and not (reply.get("content") or "").strip():
                 raise ValueError("Empty completion")
+            offered = {t["function"]["name"] for t in payload.get("tools", [])}
             for call in calls:
                 fn = call["function"]
+                if fn["name"] not in offered:
+                    raise ValueError("Model requested an unavailable tool")
                 if not call["id"] or not fn["name"] or not isinstance(fn.get("arguments", ""), str):
                     raise ValueError("Incomplete tool call")
             return reply
@@ -1683,6 +1702,10 @@ async def _chat_turn(body: ChatBody):
         data = [{"tür": row["kind"], "metin": row["text"]} for row in preferences]
         messages.append({"role": "user", "content": json.dumps({"kişisel tercihler (veri)": data}, ensure_ascii=False)})
     question = club_records.fold(body.message)
+    # Only an explicit difficulty may license reflecting that feeling. A memory never
+    # enters the set of tool observations used to prove facts, dates or marks.
+    if any(re.search(r"\bzorlaniyorum\b", club_records.fold(p["text"])) for p in preferences):
+        said += " zorlaniyorum"
     messages.extend(t.model_dump() for t in body.history)
     if cards:
         # A pending card outlives a memory. The model only needs to know a plan is pending.
@@ -1692,6 +1715,9 @@ async def _chat_turn(body: ChatBody):
     retry = False
     answer = ""
     tools = tool_schemas()
+    suggestion_only = _read_only_registration(question)
+    if suggestion_only:
+        tools = [t for t in tools if t["function"]["name"] == "suggest_registration"]
     try:
         for step in range(MAX_STEPS + 1):
             message = await _complete(messages, tools if step < MAX_STEPS else [])
@@ -1719,6 +1745,8 @@ async def _chat_turn(body: ChatBody):
                         _remember(actions, name, result)
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(_record(name, result), ensure_ascii=False)})
+                if suggestion_only and any(a["ok"] for a in actions):
+                    tools = []
                 continue
             answer = _dedupe_reply((message.get("content") or "").strip())
             if any(a.get("action") for a in actions):

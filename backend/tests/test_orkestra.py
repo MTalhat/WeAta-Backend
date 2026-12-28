@@ -21,7 +21,8 @@ class OrchestraTest(Base):
         self.api = self.enterContext(TestClient(app))
         self.enterContext(patch.dict(os.environ, LLM_ROLE_CHAT=EMBER, LLM_ROLE_FALLBACK=QWEN,
                                     LLM_AGENT_USE_FALLBACK="0"))
-        self.extract = self.enterContext(patch.object(llm, "_chat", return_value=('{"keep":[0,1]}', 1)))
+        self.extract = self.enterContext(patch.object(llm, "_chat", return_value=self.facts(
+            "Sabahları çalışamıyorum", "günde 1 saat ayırabilirim")))
         self.requests = []
         self.replies = []
         client = httpx.AsyncClient
@@ -197,3 +198,54 @@ class OrchestraTest(Base):
             self.call("Demo", "POST", url, json={"turns": [{"role": "user", "content": text}]})
         self.assertEqual(len(self.get(url + "?q=🧭")), 1)
         self.assertEqual(self.get(url + "?q=(*%3F!)"), [])
+
+    @staticmethod
+    def facts(*quotes):
+        rows = [{"kind": "durum", "text": q, "quote": q} for q in quotes]
+        return json.dumps({"records": rows}, ensure_ascii=False), 1
+
+    def test_freeform_memory_can_ground_advice_without_proving_marks(self):
+        math = "Matematikte zorlanıyorum"
+        work = "hafta içi akşamları işte çalışıyorum"
+        self.extract.return_value = self.facts(math, work)
+        events = self.chat(f"{math}, {work}", {"content": "Anladım."})
+        saved = [row for event in events if event["type"] == "memory" for row in event["records"]]
+        self.assertEqual(len(saved), 2)
+        self.extract.return_value = self.facts()
+        advice = "Matematikte zorlanıyorsun. Hafta içi işten önce kısa örneklerle başla."
+        turns = self.chat("Nasıl çalışayım?", {"content": advice + " Vize notun 93."})
+        sent = self.requests[-1]["messages"]
+        self.assertEqual(sent[1]["role"], "user")
+        for phrase in ("matematik", "işte"):
+            self.assertIn(phrase, sent[1]["content"].lower())
+        self.assertEqual(next(e["reply"] for e in turns if e["type"] == "answer"), advice)
+        self.assertNotIn("93", "".join(e["text"] for e in turns if e["type"] == "delta"))
+        self.assertEqual(self.call("Demo", "DELETE", "/api/memory").status_code, 200)
+        self.chat("Nasıl çalışayım?", {"content": "Ne zaman çalışabiliyorsun?"})
+        self.assertEqual(len(self.requests[-1]["messages"]), 2)
+
+    def test_read_only_registration_advice_uses_credits_default_without_extra_question(self):
+        for request in ("Gelecek dönem için çakışmasız ders seçimi öner, kayıt yapma.",
+                        "Baharda ders planı önerebilir misin? Henüz ekleme."):
+            with self.subTest(request=request):
+                planned = {"id": "s", "function": {"name": "suggest_registration", "arguments": "{}"}}
+                answer = self.chat(request, {"tool_calls": [planned]}, {"content": "Ders önerin tabloda."})
+                first = self.requests[-2]
+                self.assertEqual([item["function"]["name"] for item in first["tools"]], ["suggest_registration"])
+                self.assertEqual(first["tool_choice"], "required")
+                self.assertNotIn("tools", self.requests[-1])
+                self.assertTrue(next(e for e in answer if e["type"] == "answer")["actions"][0]["ok"])
+                self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+
+    def test_unoffered_write_never_creates_a_draft_for_an_advice_request(self):
+        bad = {"id": "write", "function": {"name": "prepare_registration", "arguments": "{}"}}
+        self.chat("Güz dönemi için ders önerisi ver, taslağa ekleme.", {"tool_calls": [bad]}, {"content": "Olmadı."})
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+
+    def test_general_advice_and_explicit_registration_keep_normal_routing(self):
+        for prompt in ("Finale çalışmak için bir plan öner.", "Bahar için ders kaydımı hazırla.",
+                       "Bahar için ders planı öner ve taslağıma ekle.", "Ders seçiminde dikkat edilecekler nelerdir?"):
+            self.chat(prompt, {"content": "Sana nasıl bir program uygun?"})
+            names = {t["function"]["name"] for t in self.requests[-1]["tools"]}
+            self.assertIn("conversation", names)
+            self.assertIn("prepare_registration", names)
