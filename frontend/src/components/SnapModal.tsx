@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import UploadNotice from './UploadNotice'
 import { Camera, CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react'
 import { apiForm, BUILDINGS, compressImage, getActiveUser } from '../api'
 
@@ -61,11 +62,11 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm">
-      <div className="card-glass w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl">
+      <div className="card-glass w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-lg font-semibold text-white">Universal Campus Snap</h2>
-            <p className="text-xs text-slate-400">Local Qwen4-35B-A3B auto-routes to Yoğunluk, Lost &amp; Found, or Complaints</p>
+            <p className="text-xs text-slate-400">Fotoğrafın içeriğine göre yoğunluk, kayıp eşya veya şikâyet işlemi başlatılır.</p>
           </div>
           <button onClick={resetAndClose} className="p-2 rounded-full bg-slate-800/80 text-slate-300 hover:text-white">
             <X className="w-4 h-4" />
@@ -74,6 +75,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
 
         {!result ? (
           <div className="space-y-3">
+            <UploadNotice />
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-emerald-500/60 rounded-2xl p-5 cursor-pointer bg-slate-900/50 transition">
               {preview ? (
                 <img src={preview} alt="preview" className="max-h-48 rounded-xl object-contain" />
@@ -81,7 +83,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
                 <>
                   <Camera className="w-9 h-9 text-emerald-400 mb-2" />
                   <span className="text-sm font-medium text-slate-200">Take or choose a campus photo</span>
-                  <span className="text-xs text-slate-500 mt-1">Resized locally ≤ 768px · Zero cloud upload</span>
+                  <span className="text-xs text-slate-500 mt-1">Yüklemeden önce görüntü boyutu küçültülür.</span>
                 </>
               )}
               <input type="file" accept="image/*" capture="environment" className="hidden" onChange={onPick} />
@@ -108,7 +110,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
 
             <div className="flex items-center gap-2 text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Privacy Gate: Dining photos &amp; sensitive student IDs are processed in RAM and never exposed publicly.</span>
+              <span>Yüzleri ve kişisel bilgileri fotoğrafı çekmeden önce kapat.</span>
             </div>
 
             {error && <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">{error}</div>}
@@ -118,7 +120,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
               disabled={!file || loading}
               className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition"
             >
-              {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Analyzing locally…</> : <><Camera className="w-4 h-4" /> Analyze &amp; Route</>}
+              {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> Fotoğraf inceleniyor…</> : <><Camera className="w-4 h-4" /> Analyze &amp; Route</>}
             </button>
           </div>
         ) : (
@@ -128,7 +130,7 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
               <div>
                 <div className="text-sm font-semibold text-white">
                   Routed to <span className="uppercase text-emerald-300">{result.route.replace('_', ' ')}</span>
-                  <span className="text-xs font-normal text-slate-400 ml-2">{(result.latency_ms / 1000).toFixed(1)}s local</span>
+                  <span className="text-xs font-normal text-slate-400 ml-2">{(result.latency_ms / 1000).toFixed(1)} sn</span>
                 </div>
                 {result.privacy_note && <p className="text-xs text-emerald-200/80 mt-1">{result.privacy_note}</p>}
                 {result.deduplicated && <p className="text-xs text-amber-300 mt-1">Merged into an existing nearby complaint cluster!</p>}

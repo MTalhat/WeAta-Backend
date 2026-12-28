@@ -17,6 +17,7 @@ from pydantic import Field
 
 import agent_records as records
 from db import dict_rows, utc_now
+import memory_records
 from persona import student, use_student
 from routers import agent
 
@@ -40,6 +41,12 @@ def _open():
 def _rules(conn) -> list[dict[str, Any]]:
     rows = dict_rows(conn.execute("SELECT id, kind, card, value FROM today_rules WHERE student=? ORDER BY id", (student(),)).fetchall())
     return [{**r, "course": _card_course(conn, r["card"])} for r in rows]
+
+
+def daily_rule(conn) -> int | None:
+    row = conn.execute("SELECT value FROM today_rules WHERE student=? AND kind='daily_minutes'",
+                       (student(),)).fetchone()
+    return row[0] if row else None
 
 
 def _limits(conn) -> dict[str, int]:
@@ -122,13 +129,17 @@ def _attendance_cards(conn, hours: int) -> list[dict[str, Any]]:
 
 def _today(conn, daily: int | None = None) -> dict[str, Any]:
     limits, rules = _limits(conn), _rules(conn)
+    suggested = None
+    if not any(rule["kind"] == "daily_minutes" for rule in rules):
+        suggested = memory_records.daily_minutes(memory_records.recall(conn))
     finals, skipped = agent._exams(conn)
     exams = [{"id": f"exam:{e['id']}", "kind": "exam", **{k: v for k, v in e.items() if k != "id"}}
              for e in _exam_facts(conn, [f for f in finals if f["days_left"] <= 1])]
-    cards = [*exams, _sessions_card(conn), _plan_card(conn, finals, limits["exam_days"], daily or limits["daily_minutes"]),
+    cards = [*exams, _sessions_card(conn), _plan_card(conn, finals, limits["exam_days"], daily or suggested or limits["daily_minutes"]),
              *_attendance_cards(conn, limits["attendance_hours"])]
     hidden = {r["card"] for r in rules if r["kind"] == "hide"}
-    return {"cards": [c for c in cards if c and c["id"] not in hidden], "rules": rules, "limits": limits, "skipped": skipped}
+    return {"cards": [c for c in cards if c and c["id"] not in hidden], "rules": rules, "limits": limits, "skipped": skipped,
+            "suggested_minutes": suggested}
 
 
 @router.get("")

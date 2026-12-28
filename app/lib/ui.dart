@@ -427,7 +427,7 @@ Future<Uint8List?> _pickPhoto(BuildContext context) async {
   return file?.readAsBytes();
 }
 
-/// Asks camera or gallery, then returns a short video clip for local Qwen4 density analysis.
+/// Asks camera or gallery, then returns a short video clip for crowd analysis.
 Future<({Uint8List bytes, String filename})?> pickVideo(BuildContext context) async {
   final source = await showModalBottomSheet<ImageSource>(
     context: context,

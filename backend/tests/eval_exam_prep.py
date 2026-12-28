@@ -1,6 +1,6 @@
 """Opt-in quality check of exam questions. Run from backend/:
 
-    python tests/eval_exam_prep.py --output exam-runs.jsonl [--openrouter --budget 0.50]
+    python tests/eval_exam_prep.py --output exam-runs.jsonl --openrouter --budget 0.50
 
 All slides below are invented. Part 1 writes real questions, which a person must read: a passed
 source check does not prove that a question is good. Part 2 gives the checker questions with a
@@ -18,12 +18,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
 
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import llm
+from eval_openrouter import limit_run
 from routers import exam_prep
 
 SET_A = {
@@ -125,21 +125,16 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--set", choices=SETS, default="b")
-    parser.add_argument("--openrouter", action="store_true", help="Paid Qwen 4 run on the invented slides")
+    parser.add_argument("--openrouter", action="store_true", help="Authorize OpenRouter evaluation on invented slides")
     parser.add_argument("--budget", type=float, default=0.50, help="Stops a runaway loop (USD)")
     args = parser.parse_args()
-    remote = None
-    if args.openrouter:
-        from eval_openrouter import Qwen
-        remote = Qwen(args.budget)
-
-        async def chat(messages, _task, temperature=0.15, max_tokens=450, **_):
-            message = await remote.send({"messages": messages, "temperature": temperature, "max_tokens": max_tokens})
-            return message.get("content") or "", 0
-    elif urlsplit(llm.LLM_BASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}:
-        chat = llm._chat
-    else:
-        parser.error("Without --openrouter only a loopback LLM_BASE_URL is accepted.")
+    if not args.openrouter or args.budget is None:
+        parser.error("Paid run requires --openrouter and an approved --budget.")
+    try:
+        limit_run(args.budget, maximum=0.50)
+    except ValueError as err:
+        parser.error(str(err))
+    chat = llm._chat
     with args.output.open("x", encoding="utf-8") as out:
         try:
             rows = asyncio.run(evaluate(chat, out, args.runs, *SETS[args.set]))
@@ -148,8 +143,7 @@ def main():
     for part in ("write", "guard"):
         mine = [r for r in rows if r["part"] == part]
         print(part, "shown", sum(r["shown"] for r in mine), "of", len(mine), dict(Counter(r.get("reason") for r in mine if not r["shown"])))
-    if remote:
-        print(f"cost {remote.cost:.6f} USD")
+    print(f"cost {llm.usage_snapshot()['cost']:.9f} USD")
 
 
 if __name__ == "__main__":

@@ -31,6 +31,9 @@ interface ToolResult {
   action?: Action
 }
 
+type MemoryHint = { id: number; text: string }
+const memoryChanged = 'weata-memory-changed'
+
 interface Msg {
   id?: string // keeps a half-edited card on screen when a message is added above it
   role: 'user' | 'assistant'
@@ -91,12 +94,71 @@ function loadSavedMessages(key: string): Msg[] {
   }
 }
 
-export default function AgentTab({ active, onPage }: { active: boolean; onPage: (page: Page) => void }) {
+type SavedChat = { id: number; date: string; turns: { role: string; content: string }[] }
+
+function ChatArchive({messages, locked}: {messages: Msg[]; locked: boolean}) {
+  const [items, setItems] = useState<SavedChat[]>([])
+  const [query, setQuery] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(false)
+  const endpoint = '/api/agent/archive'
+  const run = async (action: 'save' | 'search' | 'delete', id?: number) => {
+    setLoading(true)
+    setNotice('')
+    try {
+      if (action === 'save') {
+        const turns = messages.filter(m => !m.failed && m.text).map(m => ({role: m.role, content: m.text}))
+        if (!turns.length || turns.length > 100 || turns.some(t => t.content.length > 4000)) {
+          setNotice('Arşiv için 1–100 metin mesajı gerekir. Her mesaj en fazla 4000 karakter olabilir.')
+          return
+        }
+        await apiJson(endpoint, {method: 'POST', body: JSON.stringify({turns})})
+        setNotice('Sohbet arşivlendi.')
+        setQuery('')
+      }
+      if (action === 'delete') await apiJson(endpoint + '/' + id, {method: 'DELETE'})
+      const found = await apiJson<SavedChat[]>(endpoint + '?q=' + encodeURIComponent(action === 'save' ? '' : query))
+      setItems(found)
+      if (!found.length) setNotice('Kayıt bulunamadı.')
+    } catch {
+      setNotice('Arşiv işlemi yapılamadı.')
+    } finally {
+      setLoading(false)
+    }
+  }
+  const btn = 'rounded-lg border border-slate-700 px-3 py-2 text-teal-200 disabled:opacity-50'
+  return <details className="text-sm text-slate-300" onToggle={e => {
+    if (e.currentTarget.open) run('search')
+  }}>
+    <summary className="cursor-pointer text-slate-300">Sohbet arşivi</summary>
+    <div className="mt-3 space-y-3 rounded-xl border border-slate-700 p-3">
+      <p className="text-xs">Yalnızca seçtiğin sohbetin metni kaydedilir. Arşiv modele gönderilmez. Sohbeti temizlemek arşivi silmez.</p>
+      <form className="flex flex-wrap gap-2" onSubmit={e => {e.preventDefault(); run('search')}}>
+        <input className="min-w-0 flex-1 rounded-lg bg-slate-900 px-3" value={query} maxLength={120} onChange={e => setQuery(e.target.value)} placeholder="Arşivde ara" />
+        <button className={btn} disabled={loading}>Ara</button>
+        <button type="button" className={btn} disabled={locked || loading || !messages.length} onClick={() => run('save')}>Bu sohbeti arşivle</button>
+      </form>
+      {notice && <p role="status">{notice}</p>}
+      {items.map(item => <details key={item.id}>
+        <summary className="cursor-pointer break-words">{new Date(item.date).toLocaleDateString('tr-TR')} · {item.turns[0].content.slice(0, 72)}</summary>
+        <div className="my-2 max-h-64 overflow-y-auto space-y-2">
+          {item.turns.map((turn, i) => <p key={i} className="whitespace-pre-wrap break-words"><strong>{turn.role === 'user' ? 'Sen' : 'Asistan'}</strong> · {turn.content}</p>)}
+        </div>
+        <button type="button" disabled={loading} className="text-rose-300 underline" onClick={() => run('delete', item.id)}>Arşivden sil</button>
+      </details>)}
+    </div>
+  </details>
+}
+
+export default function AgentTab({ active, onPage, aiOnline }: { active: boolean; onPage: (page: Page) => void; aiOnline?: boolean }) {
   const [clubs, setClubs] = useState(false)
   const [focus, setFocus] = useState('')
   const [revision, setRevision] = useState(0)
   const [key] = useState(storageKey)
   const [messages, setMessages] = useState<Msg[]>(() => loadSavedMessages(key))
+  const [hints, setHints] = useState<MemoryHint[]>([])
+  const [undoError, setUndoError] = useState('')
+  const generation = useRef(0)
   const shownMessages = useRef(messages)
   shownMessages.current = messages
   const [syncState, setSyncState] = useState<'waiting' | 'ok' | 'failed'>('waiting')
@@ -226,13 +288,42 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
     }
   }
 
+  const undo = async (id: number) => {
+    setUndoError('')
+    try {
+      await apiJson('/api/memory/' + id, {method: 'DELETE'})
+      setHints(old => old.filter(h => h.id !== id))
+      window.dispatchEvent(new Event(memoryChanged))
+    } catch {
+      setUndoError('Kayıt silinemedi. Bugün ekranından kontrol edebilirsin.')
+    }
+  }
+
+  useEffect(() => {
+    let revision = 0
+    const syncHints = async () => {
+      const current = ++revision
+      try {
+        const data = await apiJson<{enabled: boolean; records: MemoryHint[]}>('/api/memory')
+        if (current === revision) setHints(old => old.filter(h => data.enabled && data.records.some(r => r.id === h.id)))
+      } catch { /* The panel can be reopened to refresh. */ }
+    }
+    window.addEventListener(memoryChanged, syncHints)
+    return () => { revision++; window.removeEventListener(memoryChanged, syncHints) }
+  }, [])
+
   const ask = (text: string, before = messages) => {
     const message = text.trim()
     if (!message) return
     setInput('')
-    const history = before.map((m) => ({ role: m.role, content: historyText(m).slice(0, 4000) })).filter((t) => t.content).slice(-10)
+    const current = generation.current
+    const history = before.filter((m, i) => !m.failed && !before[i + 1]?.failed).map((m) => ({ role: m.role, content: historyText(m).slice(0, 4000) })).filter((t) => t.content).slice(-10)
     work(message, async () => {
-      const res = await streamAnswer(message, history, setPartial, setStatus)
+      const res = await streamAnswer(message, history, setPartial, setStatus, (records) => {
+        if (!mounted.current) return
+        if (generation.current === current) setHints(old => [...old, ...records])
+        window.dispatchEvent(new Event(memoryChanged))
+      })
       return { role: 'assistant', text: res.reply, results: res.actions.filter((a: ToolResult) => a.ok) }
     }, { label: message })
   }
@@ -282,13 +373,17 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         <div>
           <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
           <p className="text-sm text-slate-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {provider ? <strong className="text-amber-200 font-medium">Bulut bağlantısı · {provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
+            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {aiOnline && provider ? <strong className="text-amber-200 font-medium">{provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
           </p>
         </div>
         {messages.length > 0 && (
           <button
             type="button"
             onClick={() => {
+              if (busy) return
+              generation.current++
+              setHints([])
+              setUndoError('')
               setMessages([])
               try { sessionStorage.removeItem(key) } catch {}
               sync(true) // cards that still wait for approval come back
@@ -300,6 +395,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         )}
       </div>
 
+      <ChatArchive messages={messages} locked={busy} />
       <div className="card-glass [color-scheme:dark] rounded-3xl p-4 space-y-4 min-h-[300px] md:max-h-[58vh] md:overflow-y-auto" role="log" aria-label="Sohbet">
         <Today active={active} revision={revision} waiting={waiting} />
         {messages.map((m, i) => (
@@ -315,6 +411,16 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
             {m.results?.map((r, j) => (r.action ? <ApprovalCard key={r.action.id + JSON.stringify(r.action.payload)} action={r.action} locked={busy || syncState !== 'ok'} onDecision={decided} onStale={() => sync(true)} /> : r.tool === 'exam_question' ? <ChatQuestion key={j} data={r.data} upload={() => setView('exam')} /> : r.page === 'clubs' ? null : <ResultTable key={j} result={r} run={run} busy={busy} />))}
           </div>
         ))}
+        {!!hints.length && <aside aria-live="polite" className="space-y-2">
+          {hints.map(hint => (
+            <div key={hint.id} className="flex flex-wrap items-center gap-x-2 rounded-xl border border-teal-400/20 bg-teal-400/5 px-3 py-2 text-sm text-teal-100">
+              <span>Hatırladım: {hint.text}</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" className="font-semibold text-teal-300 underline underline-offset-4" onClick={() => undo(hint.id)}>Geri al</button>
+            </div>
+          ))}
+        </aside>}
+        {undoError && <p role="alert" className="text-sm text-rose-300">{undoError}</p>}
         {busy && (partial ? (
           <div role="status" className="text-sm text-slate-100 leading-relaxed"><MarkdownText text={partial} /></div>
         ) : (
@@ -362,36 +468,51 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
   )
 }
 
-async function streamAnswer(message: string, history: object[], display: (text: string) => void, status: (text: string) => void) {
+async function streamAnswer(message: string, history: object[], display: (text: string) => void,
+                            status: (text: string) => void, remember: (records: MemoryHint[]) => void) {
   const response = await fetch('/api/agent/chat/stream', {
     method: 'POST', headers: {'Content-Type': 'application/json', ...studentHeaders()}, body: JSON.stringify({ message, history }),
   })
   if (!response.ok || !response.body) throw new Error('Sohbet bağlantısı kurulamadı.')
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ''
-  let text = ''
-  try {
-    while (true) {
-      const {done, value} = await reader.read()
-      if (done) break
-      buffer += value
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-      for (const line of lines) {
-        const item = JSON.parse(line)
-        if (item.type === 'error') throw new Error(item.text)
-        if (item.type === 'answer') return item
-        if (item.type === 'status') status(item.text || (item.ok ? 'Kayıtları kontrol ediyorum…' : 'Sonucu doğruluyorum…'))
-        if (item.type === 'delta') {
-          text += item.text
-          display(text)
+  // Resolve on the verified answer. Keep draining optional memory events off the critical path.
+  return new Promise<{reply: string; actions: ToolResult[]}>((resolve, reject) => {
+    const consume = async () => {
+      let buffer = ''
+      let text = ''
+      let answered = false
+      try {
+        while (true) {
+          const {done, value} = await reader.read()
+          if (done) break
+          buffer += value
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+          for (const line of lines) {
+            const item = JSON.parse(line)
+            if (answered) {
+              if (item.type === 'memory') remember(item.records)
+              continue
+            }
+            if (item.type === 'error') throw new Error(item.text)
+            if (item.type === 'answer') {
+              answered = true
+              resolve(item)
+            }
+            if (item.type === 'status') status(item.text || (item.ok ? 'Kayıtları kontrol ediyorum…' : 'Sonucu doğruluyorum…'))
+            if (item.type === 'delta') {
+              text += item.text
+              display(text)
+            }
+          }
         }
+        if (!answered) throw new Error('Yanıt kesildi. Bekleyen kartları kontrol et.')
+      } finally {
+        reader.releaseLock()
       }
     }
-    throw new Error('Yanıt kesildi. Bekleyen kartları kontrol et.')
-  } finally {
-    reader.releaseLock()
-  }
+    consume().catch(reject)
+  })
 }
 
 interface Practice {

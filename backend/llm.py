@@ -4,10 +4,14 @@ import asyncio
 import base64
 import io
 import json
+import math
+import threading
 import os
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +20,18 @@ from PIL import Image, ImageOps
 
 
 class LLMUnavailableError(Exception):
-    """Raised when the local LLM server is offline, timed out, or returned invalid output."""
+    """Public error with a safe description, never a provider response."""
+
+    def __init__(self, message="Yapay zekâ bağlı değil", *, allow_fallback=True):
+        super().__init__(message)
+        self.allow_fallback = allow_fallback
+
+
+class LLMBudgetError(LLMUnavailableError):
+    """The next generation cannot fit within this process's remaining budget."""
+
+    def __init__(self):
+        super().__init__("Yapay zekâ harcama sınırı doldu.", allow_fallback=False)
 
 
 def load_backend_env(env_path: Path | None = None) -> None:
@@ -38,7 +53,8 @@ def load_backend_env(env_path: Path | None = None) -> None:
             val = val.strip()
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                 val = val[1:-1]
-            if key:
+            # Process credentials and spending caps must never come from a file.
+            if key and key.upper() not in {"OPENROUTER_API_KEY", "LLM_BUDGET_USD"}:
                 os.environ.setdefault(key, val)
     except OSError:
         pass
@@ -46,52 +62,187 @@ def load_backend_env(env_path: Path | None = None) -> None:
 
 load_backend_env()
 
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8081/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen4-35B-A3B")
-LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "120"))
+_ENDPOINT = "https://openrouter.ai/api/v1"
+LLM_BASE_URL = _ENDPOINT
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))
+_EMBER = "meta/muse-ember-1.1"
+_GLIMMER = "meta/muse-glimmer-1.5"
+_QWEN = "qwen/qwen4-35b-a3b"
+_DEFAULTS = {"chat": _EMBER, "background": _GLIMMER, "vision": _QWEN, "fallback": _QWEN}
+# Maximum USD per million input/output tokens for routing and in-flight reservations.
+_PRICES = {
+    _EMBER: {"prompt": 0.15, "completion": 0.75},
+    _GLIMMER: {"prompt": 0.60, "completion": 2.40},
+    _QWEN: {"prompt": 0.05, "completion": 0.35},
+}
 
-# Single lock protects llama-server -np 1 slot from concurrent collisions
-_llm_lock = asyncio.Lock()
-_queue_waiters = 0
-_active_task: str | None = None
-_last_latency_ms: int | None = None
 
-# Cache /health probes briefly so frequent UI polls don't stall if the model restarts
-_HEALTH_CACHE_TTL_SEC = 3.0
-_health_cache_ok = False
-_health_cache_ts = 0.0
+def model_for(role: str) -> str:
+    if role not in _DEFAULTS:
+        raise ValueError("Unknown model role")
+    return os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() or _DEFAULTS[role]
+
+
+LLM_MODEL = model_for("chat")
+
+
+def roles_configured() -> bool:
+    """Preserve pre-existing provider preferences when no roles were explicitly configured."""
+    return any(os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() for role in _DEFAULTS)
+
+
+def _api_key() -> str:
+    return os.getenv("OPENROUTER_API_KEY", "").strip()
+
+
+def _limit() -> float:
+    try:
+        value = float(os.getenv("LLM_BUDGET_USD", "1"))
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value >= 0 else 0.0
+
+
+# Only the server launcher may enable this. No request or environment switch.
+DEMO_UNCAPPED_CHAT = False
+_chat_task: ContextVar[asyncio.Task | None] = ContextVar("chat_task", default=None)
+
+
+@contextmanager
+def chat_session() -> Iterator[None]:
+    """Scope the demo exemption to the current task, including nested calls."""
+    if not DEMO_UNCAPPED_CHAT:
+        yield
+        return
+    token = _chat_task.set(asyncio.current_task())
+    try:
+        yield
+    finally:
+        _chat_task.reset(token)
+
+
+class _Meter:
+    """Reserve before dispatch so even concurrent turns share one process budget."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.slots = asyncio.Semaphore(4)
+        self.queued = self.running = 0
+        self.cost = self.reserved = self.rejected_estimate = 0.0
+        self.demo_cost = self.demo_reserved = 0.0
+        self.last_ms = None
+        self.auth_failed = False
+        self.health = False
+        self.checked_at = 0.0
+        self.models = {
+            model: {"calls": 0, "success": 0, "latency_ms": [], "cost": 0.0, "unpriced": 0}
+            for model in _PRICES
+        }
+
+    def _quota_used(self):
+        return round(self.cost - self.demo_cost + self.reserved - self.demo_reserved, 9)
+
+    def budget_exhausted(self):
+        # A positive remainder can still be too small. Recheck when pending calls settle.
+        with self.lock:
+            used = self._quota_used()
+            limit = _limit()
+            return used >= limit or round(used + self.rejected_estimate, 9) > limit
+
+    def check_budget(self, estimate) -> bool:
+        if self.auth_failed:
+            raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+        # ContextVar values propagate to new tasks. The task identity must also match.
+        if DEMO_UNCAPPED_CHAT and _chat_task.get() is not None and _chat_task.get() is asyncio.current_task():
+            return True
+        if round(self._quota_used() + estimate, 9) > _limit():
+            self.rejected_estimate = estimate
+            raise LLMBudgetError()
+        return False
+
+    def reserve(self, model, estimate):
+        with self.lock:
+            demo = self.check_budget(estimate)
+            if demo:
+                self.demo_reserved = round(self.demo_reserved + estimate, 9)
+            else:
+                self.rejected_estimate = 0.0
+            self.reserved = round(self.reserved + estimate, 9)
+            self.models[model]["calls"] += 1
+            return demo
+
+    def finish(self, model, estimate, cost, success, elapsed, *, demo):
+        with self.lock:
+            record = self.models[model]
+            record["success"] += int(success)
+            record["latency_ms"].append(elapsed)
+            self.last_ms = elapsed
+            if cost is None:
+                # No receipt after dispatch, e.g. a timeout. Keep the reservation.
+                record["unpriced"] += 1
+                return
+            if demo:
+                self.demo_reserved = round(self.demo_reserved - estimate, 9)
+                self.demo_cost = round(self.demo_cost + cost, 9)
+            self.reserved = round(self.reserved - estimate, 9)
+            self.cost = round(self.cost + cost, 9)
+            record["cost"] = round(record["cost"] + cost, 9)
+
+
+_meter = _Meter()
+
+
+def usage_snapshot() -> dict[str, Any]:
+    with _meter.lock:
+        return {
+            "calls": sum(row["calls"] for row in _meter.models.values()),
+            "cost": _meter.cost, "reserved": _meter.reserved, "limit": _limit(),
+            "unpriced": sum(row["unpriced"] for row in _meter.models.values()),
+            "models": {name: {**row, "latency_ms": list(row["latency_ms"])}
+                       for name, row in _meter.models.items()},
+        }
 
 
 def get_ai_status() -> dict[str, Any]:
+    model = model_for("chat")
     return {
-        "model": LLM_MODEL,
-        "endpoint": LLM_BASE_URL,
-        "busy": _llm_lock.locked(),
-        "active_task": _active_task,
-        "queued": _queue_waiters,
-        "last_latency_ms": _last_latency_ms,
+        "model": model if model in _PRICES else None,
+        "endpoint": _ENDPOINT,
+        "busy": _meter.running > 0,
+        "active_task": "OpenRouter" if _meter.running else None,
+        "queued": _meter.queued,
+        "last_latency_ms": _meter.last_ms,
+        "usage": usage_snapshot(),
+        "budget_exhausted": not DEMO_UNCAPPED_CHAT and _meter.budget_exhausted(),
     }
 
 
+def _credentials() -> str:
+    key = _api_key()
+    if not key or LLM_BASE_URL != _ENDPOINT or not key.isascii() or not key.isprintable():
+        raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+    return key
+
+
 async def check_llm_health(force: bool = False) -> bool:
-    global _health_cache_ok, _health_cache_ts
-    now = time.monotonic()
-    if not force and _health_cache_ts > 0.0 and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SEC:
-        return _health_cache_ok
-    base = LLM_BASE_URL.rstrip("/")
-    if base.endswith("/v1"):
-        health_url = base[:-3] + "/health"
-    else:
-        health_url = base + "/health"
+    """Validate the server credential without a billable generation."""
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
-            r = await client.get(health_url)
-            ok = r.status_code == 200
-    except Exception:
-        ok = False
-    _health_cache_ok = ok
-    _health_cache_ts = time.monotonic()
-    return ok
+        key = _credentials()
+    except LLMUnavailableError:
+        return False
+    if model_for("chat") not in _PRICES or (not DEMO_UNCAPPED_CHAT and _meter.budget_exhausted()):
+        return False
+    if not force and (_meter.auth_failed or (0 < _meter.checked_at and time.monotonic() - _meter.checked_at < 30)):
+        return _meter.health and not _meter.auth_failed
+    try:
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False, trust_env=False) as client:
+            response = await client.get(f"{_ENDPOINT}/key", headers={"Authorization": f"Bearer {key}"})
+            _meter.auth_failed = response.status_code in (401, 403)
+            _meter.health = response.status_code == 200
+    except (httpx.HTTPError, ValueError, OSError):
+        _meter.health = False
+    _meter.checked_at = time.monotonic()
+    return _meter.health
 
 
 def resize_image_bytes(raw_bytes: bytes, max_side: int = 512, quality: int = 80) -> bytes:
@@ -140,8 +291,122 @@ def extract_json(text: str) -> dict[str, Any]:
                 if isinstance(data, dict):
                     return data
             except Exception as exc:
-                raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}") from exc
-    raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
+                raise LLMUnavailableError("Could not parse JSON from model output.") from exc
+    raise LLMUnavailableError("Could not parse JSON from model output.")
+
+
+def _has_image(messages):
+    return any(
+        isinstance(part, dict) and (part.get("type") in {"image_url", "image", "input_image"} or "image_url" in part)
+        for message in messages
+        if isinstance(message.get("content"), list)
+        for part in message["content"]
+    )
+
+
+def _request(payload, key):
+    model = payload.get("model")
+    messages = payload.get("messages")
+    maximum = payload.get("max_tokens", 2048)
+    if (model not in _PRICES or not messages or type(maximum) is not int or not 1 <= maximum <= 8192
+            or (_has_image(messages) and model != model_for("vision"))):
+        raise LLMUnavailableError("Unsupported model request.", allow_fallback=False)
+    data = {k: payload[k] for k in ("messages", "temperature", "tools", "tool_choice", "response_format")
+            if k in payload}
+    price = _PRICES[model]
+    effort = (payload.get("reasoning") or {}).get("effort")
+    if effort not in ("low", "medium", "high"):
+        effort = "medium" if model == _GLIMMER else "low"
+    data.update(model=model, max_tokens=maximum, provider={"data_collection": "deny", "max_price": price},
+                reasoning={"enabled": False} if model == _QWEN else {"effort": effort})
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(body) > 1024 * 1024 or key.encode() in body:
+        raise LLMUnavailableError("Request rejected.", allow_fallback=False)
+    # Outbound UTF-8 bytes plus role/template overhead bound ordinary prompt tokenization.
+    size = len(body) + 1024 + 32 * (len(messages) + len(payload.get("tools") or ()))
+    estimate = (size * price["prompt"] + maximum * price["completion"]) / 1_000_000
+    return model, body, estimate
+
+
+def _visible_message(result, model, key, tools):
+    if key in json.dumps(result, ensure_ascii=False):
+        raise LLMUnavailableError("Response rejected.", allow_fallback=False)
+    if result.get("error") or str(result.get("model", "")).split(":", 1)[0] != model:
+        raise LLMUnavailableError("Unexpected model response.")
+    choice = result["choices"][0]
+    message = choice["message"]
+    text = message.get("content") or ""
+    calls = message.get("tool_calls") or []
+    if (choice.get("finish_reason") in ("length", "error", "content_filter")
+            or not isinstance(text, str) or not isinstance(calls, list)
+            or (calls and not tools) or (not text.strip() and not calls)):
+        raise LLMUnavailableError("Missing or incomplete output.")
+    return {"role": "assistant", "content": text, "tool_calls": calls}
+
+
+async def _post(client, model, body, key, estimate, tools, can_retry):
+    demo = _meter.reserve(model, estimate)
+    started = time.perf_counter()
+    cost, success = None, False
+    try:
+        response = await client.post(
+            f"{_ENDPOINT}/chat/completions", content=body,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        status = response.status_code
+        if 300 <= status < 500:
+            cost = 0.0
+        if status in (401, 403):
+            _meter.auth_failed = True
+            _meter.health = False
+            raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+        if can_retry and (status == 429 or 500 <= status <= 599):
+            return None
+        if status != 200:
+            raise LLMUnavailableError("OpenRouter request failed.")
+        result = response.json()
+        charge = (result.get("usage") or {}).get("cost")
+        if type(charge) not in (int, float) or not math.isfinite(charge) or charge < 0:
+            raise LLMUnavailableError("Missing price receipt.", allow_fallback=False)
+        cost = charge
+        message = _visible_message(result, model, key, tools)
+        _meter.health = success = True
+        _meter.checked_at = time.monotonic()
+        return message
+    finally:
+        _meter.finish(model, estimate, cost, success, round((time.perf_counter() - started) * 1000), demo=demo)
+
+
+async def completion(payload: dict[str, Any]) -> dict[str, Any]:
+    """One model, one short retry on throttling or server failure. No partial output."""
+    key = _credentials()
+    if _meter.auth_failed:
+        raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+    try:
+        model, body, estimate = _request(payload, key)
+        # Fail before queueing or constructing a client. Reserve atomically again at dispatch.
+        with _meter.lock:
+            _meter.check_budget(estimate)
+        _meter.queued += 1
+        try:
+            await _meter.slots.acquire()
+        finally:
+            _meter.queued -= 1
+        _meter.running += 1
+        try:
+            async with httpx.AsyncClient(timeout=LLM_TIMEOUT, follow_redirects=False, trust_env=False) as client:
+                for can_retry in (True, False):
+                    result = await _post(client, model, body, key, estimate, payload.get("tools"), can_retry)
+                    if result is not None:
+                        return result
+                    await asyncio.sleep(0.25)
+        finally:
+            _meter.running -= 1
+            _meter.slots.release()
+    except (httpx.HTTPError, OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError):
+        # Never propagate provider bodies, URLs, headers or transport exception details.
+        raise LLMUnavailableError("OpenRouter connection or response error.") from None
+    raise LLMUnavailableError("OpenRouter request failed.")
 
 
 async def _chat(
@@ -150,48 +415,11 @@ async def _chat(
     temperature: float = 0.15,
     max_tokens: int = 450,
     enable_thinking: bool = False,
+    role: str = "chat",
 ) -> tuple[str, int]:
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "chat_template_kwargs": {"enable_thinking": enable_thinking},
-            }
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                    r.raise_for_status()
-                    body = r.json()
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            except ValueError as exc:
-                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            _last_latency_ms = latency_ms
-            try:
-                content = body["choices"][0]["message"].get("content", "") or ""
-            except (KeyError, IndexError, TypeError) as exc:
-                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
-            return content.strip(), latency_ms
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    message, ms = await _chat_raw(messages, task_name, temperature=temperature, max_tokens=max_tokens,
+                                  enable_thinking=enable_thinking, role=role)
+    return message["content"].strip(), ms
 
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
@@ -226,7 +454,7 @@ async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, An
             {"role": "system", "content": "You are a campus vision router. Output strict valid JSON only. Never leak personal names or ID numbers inside public title or description."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="universal_snap",
+        task_name="universal_snap", role="vision",
         max_tokens=420,
     )
     return extract_json(text), ms
@@ -245,7 +473,7 @@ async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, A
             {"role": "system", "content": "Return strict valid JSON only. Never describe faces or identify people."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="meal_snap",
+        task_name="meal_snap", role="vision",
         max_tokens=200,
     )
     return extract_json(text), ms
@@ -274,7 +502,7 @@ async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[s
             {"role": "system", "content": "You are a privacy-first campus Lost & Found vision classifier. Output strict valid JSON only."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="lost_found_vlm",
+        task_name="lost_found_vlm", role="vision",
         max_tokens=300,
     )
     return extract_json(text), ms
@@ -305,10 +533,14 @@ async def analyze_complaint(image_bytes: bytes | None, note: str, building: str)
             {"role": "system", "content": "You triage campus maintenance and safety reports into strict valid JSON only."},
             {"role": "user", "content": user_content},
         ],
-        task_name="complaint_vlm",
+        task_name="complaint_vlm", role="vision" if image_bytes else "chat",
         max_tokens=260,
     )
     return extract_json(text), ms
+
+
+_CAMPUS_ROLE = "You are CampusBrain, a fast campus assistant."
+_STUDY_ROLE = "You are a sharp, encouraging academic study planner."
 
 
 async def answer_rag(question: str, context: str) -> tuple[str, int]:
@@ -321,7 +553,7 @@ async def answer_rag(question: str, context: str) -> tuple[str, int]:
     )
     return await _chat(
         [
-            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "system", "content": _CAMPUS_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="rag_ask",
@@ -359,7 +591,7 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
     )
     return await _chat(
         [
-            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "system", "content": _STUDY_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="study_plan",
@@ -413,50 +645,34 @@ async def _chat_raw(
     tools: list[dict[str, Any]] | None = None,
     temperature: float = 0.1,
     max_tokens: int = 3072,
+    *,
+    enable_thinking: bool = False,
+    role: str = "chat",
 ) -> tuple[dict[str, Any], int]:
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            if tools:
-                payload["tools"] = tools
-                payload["tool_choice"] = "auto"
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                    r.raise_for_status()
-                    body = r.json()
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            except ValueError as exc:
-                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            _last_latency_ms = latency_ms
-            try:
-                return body["choices"][0]["message"], latency_ms
-            except (KeyError, IndexError, TypeError) as exc:
-                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    if _has_image(messages):
+        role = "vision"
+    primary = model_for(role)
+    backup = model_for("fallback")
+    models = (primary, backup) if role in ("chat", "background") and primary != backup else (primary,)
+    started = time.perf_counter()
+    for model in models:
+        # Reasoning and visible output share the provider's completion budget.
+        extra = {_EMBER: 2048, _GLIMMER: 4096}.get(model, 0)
+        payload = {"model": model, "messages": messages, "temperature": temperature,
+                   "max_tokens": min(8192, max_tokens + extra)}
+        if tools:
+            payload.update(tools=tools, tool_choice="required")
+        try:
+            async with asyncio.timeout(45 if role == "chat" and model == primary else LLM_TIMEOUT):
+                message = await completion(payload)
+            return message, int((time.perf_counter() - started) * 1000)
+        except LLMUnavailableError as exc:
+            if not exc.allow_fallback or model == models[-1]:
+                raise
+        except TimeoutError:
+            if model == models[-1]:
+                raise LLMUnavailableError("Response timed out.") from None
+    raise LLMUnavailableError("OpenRouter request failed.")
 
 
 async def _stream_chat(
@@ -465,53 +681,9 @@ async def _stream_chat(
     temperature: float = 0.25,
     max_tokens: int = 450,
 ) -> AsyncIterator[str]:
-    """Stream SSE text deltas directly from llama-server under the single -np 1 lock."""
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": True,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
-                        r.raise_for_status()
-                        async for line in r.aiter_lines():
-                            if not line or not line.startswith("data:"):
-                                continue
-                            data = line[5:].strip()
-                            if data == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(data)
-                                delta = chunk["choices"][0].get("delta", {}).get("content")
-                                if delta:
-                                    yield delta
-                            except Exception:
-                                continue
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM stream timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM stream returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            _last_latency_ms = int((time.perf_counter() - t0) * 1000)
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    """Release a single verified reply to the existing streaming routes."""
+    text, _ = await _chat(messages, task_name, temperature=temperature, max_tokens=max_tokens)
+    yield text
 
 
 async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
@@ -524,7 +696,7 @@ async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
     )
     async for tok in _stream_chat(
         [
-            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "system", "content": _CAMPUS_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="rag_stream",
@@ -545,7 +717,7 @@ async def stream_study_plan(question: str, context: str) -> AsyncIterator[str]:
     )
     async for tok in _stream_chat(
         [
-            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "system", "content": _STUDY_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="study_plan_stream",
@@ -592,7 +764,7 @@ async def run_finals_single_shot(
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_content},
         ],
-        task_name="finals_import_fast",
+        task_name="finals_import_fast", role="vision" if image_bytes else "chat",
         temperature=0.05,
         max_tokens=2048,
     )
@@ -603,5 +775,5 @@ async def run_finals_single_shot(
         if isinstance(ex, dict) and ex.get("course") and ex.get("exam_date"):
             res = tool_executor("add_final_exam", ex)
             tool_log.append({"tool": "add_final_exam", "args": ex, "result": res})
-    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot Qwen4 call."
+    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot extraction."
     return summary, tool_log, ms

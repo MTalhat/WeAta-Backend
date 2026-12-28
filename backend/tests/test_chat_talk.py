@@ -102,7 +102,7 @@ class TalkTest(unittest.TestCase):
                                                               {"role": "assistant", "content": "\n\n".join([loop] * 5)}])
         self.assertEqual([t.content.count(loop) for t in body.history], [5, 1])
         ask = [{"role": "user", "content": "naber"}]
-        self.assertIn("dry_multiplier", agent.completion_payload(ask, []))
+        self.assertNotIn("dry_multiplier", agent.completion_payload(ask, []))
         self.assertNotIn("dry_multiplier", agent.completion_payload(ask, agent.tool_schemas()))
         self.assertNotIn("dry_multiplier", agent.completion_payload([*ask, {"role": "tool", "content": "{}"}], []))
 

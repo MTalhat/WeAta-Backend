@@ -275,7 +275,7 @@ export default function QrScannerModal({ open, onClose, onScanned, expectedTable
           {status === 'idle' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center pointer-events-none">
               <QrCode className="w-10 h-10 text-slate-600 mb-2" />
-              <p className="text-xs text-slate-400">Start camera or snap a photo of the table QR sticker</p>
+              <p className="text-xs text-slate-400">QR kodu tarayıcıda okunur. Fotoğraf modele gönderilmez.</p>
             </div>
           )}
           {status === 'decoding' && (

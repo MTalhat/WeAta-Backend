@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import UploadNotice from '../components/UploadNotice'
 import { AlertTriangle, Camera, ChevronDown, Eye, Loader2, RotateCcw, Shield, Sparkles, X } from 'lucide-react'
 import { apiJson, BUILDINGS, compressImage, timeAgo } from '../api'
 
@@ -164,6 +165,7 @@ function StudentView({ setError }: ViewProps) {
   return (
     <>
       <div className="card-glass rounded-2xl p-4 space-y-3">
+        <UploadNotice />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="relative">
             <label className="h-full min-h-28 flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-rose-400/50 rounded-2xl p-4 cursor-pointer bg-slate-900/50">
@@ -194,7 +196,7 @@ function StudentView({ setError }: ViewProps) {
             <button onClick={submit} disabled={sending || !file} className="w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2">
               {sending ? <><Loader2 className="w-4 h-4 animate-spin" /> Sending…</> : 'Send Report'}
             </button>
-            <p className="text-[11px] text-slate-500">Your text and photo are analysed locally by Qwen4-35B-A3B.</p>
+            <p className="text-[11px] text-slate-500">Açıklaman da fotoğrafla birlikte incelenir. Kişisel bilgi yazma.</p>
           </div>
         </div>
         {sent && <div role="status" className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">{sent}</div>}

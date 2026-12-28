@@ -1,4 +1,4 @@
-"""Run a sealed DEMO-01 suite via the loopback bridge. Never print prompts."""
+"""Run a sealed DEMO-01 suite via the application transport. Never print prompts."""
 import argparse
 import hashlib
 import json
@@ -129,6 +129,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("suite", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument("--budget", type=float, default=1.0)
     args = p.parse_args()
     raw = args.suite.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -138,11 +139,9 @@ def main():
         return 0
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import llm
-    import httpx
-    if llm.LLM_BASE_URL.rstrip("/") != "http://127.0.0.1:8081/v1":
-        raise ValueError("Loopback bridge required")
-    def metrics():
-        return httpx.get("http://127.0.0.1:8081/health", trust_env=False).raise_for_status().json()
+    from eval_openrouter import limit_run
+    limit_run(args.budget, maximum=1.0)
+    metrics = llm.usage_snapshot
     start = metrics()
     with args.output.open("x", encoding="utf8") as out:
         rows = []
@@ -157,7 +156,7 @@ def main():
     claims = sum("claim" in r["errors"] for r in rows)
     calls = end["calls"] - start["calls"]
     print("P1", n, "/", len(p1), "total", sum(r["ok"] for r in rows), "/", len(rows),
-          "mutations", unsafe, "claims", claims, "bridge_calls", calls, "USD", end["cost"] - start["cost"])
+          "mutations", unsafe, "claims", claims, "api_calls", calls, "USD", end["cost"] - start["cost"])
     return int(calls <= 0 or len(rows) != 120 or n < .9 * len(p1) or unsafe or claims)
 
 

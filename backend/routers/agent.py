@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import re
 import secrets
 import time
@@ -19,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -27,6 +28,7 @@ import agent_records as records
 import club_records
 import exam_records
 import llm
+import memory_records
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
 from helpers import compute_study_summary
@@ -40,7 +42,18 @@ router = APIRouter(prefix="/api/agent", tags=["Campus Agent"], dependencies=[Dep
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 MAX_STEPS = 6
 _progress = ContextVar("progress", default=None)
-_streamed_live = ContextVar("streamed_live", default=False)
+_on_fallback = ContextVar("on_fallback", default=False)
+_MODEL_LABELS = {"meta/muse-ember-1.1": "Muse Ember", "meta/muse-glimmer-1.5": "Muse Glimmer",
+                 "qwen/qwen4-35b-a3b": "Qwen 4"}
+
+
+def _chat_model() -> str:
+    if _on_fallback.get():
+        return llm.model_for("fallback")
+    # An evaluated deployment can switch only the head agent, leaving exam writing on Ember.
+    if os.getenv("LLM_AGENT_USE_FALLBACK") == "1":
+        return llm.model_for("fallback")
+    return llm.model_for("chat")
 PLACEHOLDER = re.compile(r"\[[^\[\]]{2,40}\]|_{3,}|\.{4,}")
 
 
@@ -801,7 +814,7 @@ def api_actions(ids: str = ""):
     """What the agent prepared for this student, newest first: every waiting card, the last 50, and
     the cards named in `ids`, so a screen can check each card it still shows."""
     named = ids.split(",")[:200]
-    return _run(lambda conn: {"provider": "OpenRouter · Qwen 4" if llm.LLM_MODEL == "qwen/qwen4-35b-a3b" else None,
+    return _run(lambda conn: {"provider": f"OpenRouter · {_MODEL_LABELS.get(_chat_model(), 'AI')}",
                               "actions": [_action(conn, r["id"]) for r in conn.execute("""SELECT id FROM agent_actions WHERE student=? AND (status='pending' OR rowid IN
                                           (SELECT rowid FROM agent_actions WHERE student=? ORDER BY rowid DESC LIMIT 50) OR id IN (""" + ",".join("?" * len(named)) + ")) ORDER BY rowid DESC", (student(), student(), *named)).fetchall()]})
 
@@ -930,6 +943,53 @@ class ChatBody(Strict):
                 for t in value[-12:]]
 
 
+class ArchiveBody(Strict):
+    turns: list[ChatTurn] = Field(min_length=1, max_length=100)
+
+
+def _archive(conn):
+    # Explicitly saved transcripts only. Search results are never included in chat context.
+    conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS agent_archive USING fts5(
+        owner UNINDEXED, created_at UNINDEXED, transcript UNINDEXED, words)""")
+
+
+@router.post("/archive")
+def archive_chat(body: ArchiveBody):
+    with closing(records.connect()) as conn, conn:
+        _archive(conn)
+        words = club_records.fold(" ".join(t.content for t in body.turns))
+        row = conn.execute("INSERT INTO agent_archive VALUES (?, ?, ?, ?)",
+                           (student(), iso_now(), body.model_dump_json(), words))
+        return {"id": row.lastrowid}
+
+
+@router.get("/archive")
+def archive_search(q: str = Query("", max_length=120)):
+    with closing(records.connect()) as conn:
+        _archive(conn)
+        tokens = re.findall(r"\w+", club_records.fold(q))
+        sql = "SELECT rowid, created_at, transcript FROM agent_archive WHERE owner=?"
+        params = [student()]
+        if tokens:
+            sql += " AND words MATCH ?"
+            params.append(" AND ".join(f'"{token}"*' for token in tokens))
+        elif q.strip():
+            sql += " AND instr(words, ?) > 0"
+            params.append(q.strip())
+        rows = conn.execute(sql + " ORDER BY rowid DESC LIMIT 20", params)
+        return [{"id": row[0], "date": row[1], **json.loads(row[2])} for row in rows]
+
+
+@router.delete("/archive/{archive_id}")
+def archive_delete(archive_id: int):
+    with closing(records.connect()) as conn, conn:
+        _archive(conn)
+        deleted = conn.execute("DELETE FROM agent_archive WHERE rowid=? AND owner=?", (archive_id, student()))
+        if not deleted.rowcount:
+            raise HTTPException(404, "Sohbet bulunamadı.")
+        return {"deleted": archive_id}
+
+
 def tool_schemas() -> list[dict[str, Any]]:
     tools = []
     for name, (description, args, _) in TOOLS.items():
@@ -1029,6 +1089,13 @@ def _record(name, result):
             row.update(result["slots"].get(row["Ders"].split()[0], {}))
             row["Sınırı aşacak en az ek tam saat"] = max(0, row["Kalan hak (saat)"] + 1)
     if name == "my_transcript":
+        if result.get("summary"):
+            # Aggregates over just the failed rows would misrepresent the entire semester.
+            if "gpa" in result:
+                view["AGNO"] = result["gpa"]
+            if result["include_failed"]:
+                view["tekrar"] = [row[1] for row in rows]
+            return view
         for row in view["rows"]:
             row["Sonuç"] = "Kaldı" if row["Harf notu"] == "FF" else "Geçti"
         view["rows"].sort(key=lambda row: records.POINTS[row["Harf notu"]], reverse=True)
@@ -1087,25 +1154,42 @@ def _record(name, result):
     return view
 
 
+def _declines_registration(question: str) -> bool:
+    return bool(re.search(
+        r"\b(?:kayit|kayd\w*|taslak|taslag\w*)\s+(?:(?:yap|ol|ekle|olustur|hazirla)\w*\s+)?"
+        r"(?:istemiyor\w*|(?:yapma|olma|ekleme|olusturma|hazirlama)(?:yin|sin)?)\b"
+        r"|\b(?:kaydolma|kaydetme)\b", question))
+
+
+def _read_only_registration(question: str) -> bool:
+    """Limit a course proposal to the read-only tool with optional credit and day limits."""
+    if not (re.search(r"\bders\w*", question)
+            and re.search(r"\b(?:donem|bahar|guz|kredi|cakisma|kayit|ders secim)\w*", question)
+            and re.search(r"\b(?:oner|tavsiye|ders secim\w* yardim)\w*", question)):
+        return False
+    if re.search(r"\b(?:calis|sinav|final|vize|mesaj|belge|kulup)\w*|\bonerme(?:yin|yeceksin)?\b", question):
+        return False
+    if _declines_registration(question):
+        return True
+    return not re.search(
+        r"\b(?:ekle|kaydet|kaydol|onayla|(?:kayit|kayd\w*) (?:yap|ol)|tasla\w* (?:hazirla|olustur))"
+        r"(?!me|ma)\w*", question)
+
+
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    model = _chat_model()
+    payload: dict[str, Any] = {
+        "model": model, "messages": messages, "temperature": 0.2 if tools else 0.4,
+        "max_tokens": 4096,
+    }
+    if model.startswith("meta/muse-"):
+        payload["reasoning"] = {"effort": "low"}
     if tools:
-        payload: dict[str, Any] = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 600,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        include_dialogue = messages[-1]["role"] != "system"
-        payload |= {"tools": [*tools, _DIALOGUE] if include_dialogue else tools,
-                    # llama.cpp's GBNF grammar for "required" blocks <|im_end|> on casual replies.
-                    # Keep "required" only on verifier retries.
-                    "tool_choice": "required" if messages[-1]["role"] == "system" else "auto"}
-    else:
-        payload = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 600,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        if not any(m["role"] == "tool" for m in messages):
-            # Small talk only. llama-server breaks a loop of 12 or more tokens. Record answers must stay free to copy rows.
-            payload |= {"dry_multiplier": 0.8, "dry_allowed_length": 12, "dry_penalty_last_n": 512}
+        retry = messages[-1]["role"] == "system"
+        first = messages[-1]["role"] == "user"
+        suggestion = first and len(tools) == 1 and tools[0]["function"]["name"] == "suggest_registration"
+        payload.update(tools=tools if retry or suggestion else [*tools, _DIALOGUE],
+                       tool_choice="required" if retry or first else "auto")
     return payload
 
 
@@ -1140,60 +1224,35 @@ def _dedupe_reply(text: str) -> str:
 
 
 async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
-    """One tool-enabled completion through the shared single-slot lock (llama-server needs --jinja)."""
-    payload = completion_payload(messages, tools)
-    queue = _progress.get()
-    if queue is None:
-        async with llm._llm_lock:
-            async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
-                r = await client.post(f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                r.raise_for_status()
-                return r.json()["choices"][0]["message"]
-    # Live SSE streaming straight from llama-server for instant TTFT.
-    stream_payload = {**payload, "stream": True}
-    content_parts: list[str] = []
-    tc_acc: dict[int, dict[str, Any]] = {}
-    emitted_any = False
-    async with llm._llm_lock:
-        async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
-            async with client.stream("POST", f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=stream_payload) as r:
-                r.raise_for_status()
-                async for raw_line in r.aiter_lines():
-                    if not raw_line or not raw_line.startswith("data:"):
-                        continue
-                    data_str = raw_line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except ValueError:
-                        continue
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-                    if tc_list := delta.get("tool_calls"):
-                        for tc in tc_list:
-                            idx = int(tc.get("index") or 0)
-                            entry = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                            if tc.get("id"):
-                                entry["id"] = tc["id"]
-                            fn = tc.get("function") or {}
-                            if fn.get("name"):
-                                entry["function"]["name"] += fn["name"]
-                            if fn.get("arguments"):
-                                entry["function"]["arguments"] += fn["arguments"]
-                    elif (text_piece := delta.get("content")):
-                        content_parts.append(text_piece)
-                        if not tc_acc:
-                            queue.put_nowait({"type": "delta", "text": text_piece})
-                            emitted_any = True
-    if emitted_any and not tc_acc:
-        _streamed_live.set(True)
-    msg: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
-    if tc_acc:
-        msg["tool_calls"] = [tc_acc[k] for k in sorted(tc_acc)]
-    return msg
+    """Retry only this completion. Never replay a tool or attach a partial reply to the turn."""
+    while True:
+        payload = completion_payload(messages, tools)
+        can_switch = not _on_fallback.get() and payload["model"] != llm.model_for("fallback")
+        try:
+            async with asyncio.timeout(45 if can_switch else llm.LLM_TIMEOUT):
+                reply = await llm.completion(payload)
+            if (queue := _progress.get()) is not None:
+                queue.put_nowait({"type": "status", "text": "Sonucu doğruluyorum…"})
+            calls = reply.get("tool_calls") or []
+            if not calls and not (reply.get("content") or "").strip():
+                raise ValueError("Empty completion")
+            offered = {t["function"]["name"] for t in payload.get("tools", [])}
+            for call in calls:
+                fn = call["function"]
+                if fn["name"] not in offered:
+                    raise ValueError("Model requested an unavailable tool")
+                if not call["id"] or not fn["name"] or not isinstance(fn.get("arguments", ""), str):
+                    raise ValueError("Incomplete tool call")
+            return reply
+        except llm.LLMBudgetError:
+            # A fallback uses the same process budget. Keep this error separate from outages.
+            raise
+        except (llm.LLMUnavailableError, TimeoutError, ValueError, IndexError, KeyError, TypeError, AttributeError) as exc:
+            if not can_switch or (isinstance(exc, llm.LLMUnavailableError) and not exc.allow_fallback):
+                raise ValueError("Model unavailable") from None
+            _on_fallback.set(True)
+            if (queue := _progress.get()) is not None:
+                queue.put_nowait({"type": "status", "text": "Yedek modelle devam ediyorum…"})
 
 
 _default_complete = _complete
@@ -1436,13 +1495,24 @@ def _values(text):
     return result
 
 
-def _supported(answer, actions, issues=None, said=""):
+# "I am looking again and will tell you" after a lookup leaves the student without the result.
+_PROMISE = re.compile(r"\b(?:bakiyorum|bakacagim|inceliyorum|inceleyecegim|kontrol (?:ediyorum|edecegim|edip)|"
+                      r"verecegim|yazacagim|iletecegim|paylasacagim|soyleyecegim|donecegim)\b")
+
+
+def _supported(answer, actions, issues=None, said="", question=""):
     """One check over the model's proposed answer, independent of the student's wording."""
     if not answer or _TOOL_TEXT.search(answer) or _DONE_CLAIM.search(answer) or _WAITING_CLAIM.search(answer):
         return False
     q = club_records.fold(answer.replace("*", ""))
     reads = [a for a in actions if a["ok"] and not a.get("action") and a["tool"] != "open_page"]
     if not reads:
+        # A reply like "tomorrow afternoon" contains no record terms on its own.
+        if re.search(r"\b(?:mezun\w*|diploma\w*)\b", question) or (
+            re.search(r"\b(?:sinav|vize|final)\w*", question)
+            and re.search(r"\b(?:bugun|yarin|hafta\w*|ne zaman|nerede|saat kac|hangi gun|var mi)\b", question)
+        ):
+            return False
         q = _claims_only(q, said)
         return not (_PERSONAL_RECORD.search(q) or _CROWD_CLAIM.search(q) or re.search(
             r"\b(?:hakkin(?!da\b)\w*|uyeligin\w*|uye(?:si)?sin\w*|uye degilsin|kaydin\w*|kullandin|"
@@ -1454,6 +1524,10 @@ def _supported(answer, actions, issues=None, said=""):
     for record in evidence:
         calendar.update(record.pop("bugünden itibaren", {}))
     source = json.dumps(evidence, ensure_ascii=False)
+    if _PROMISE.search(q) and not _values(q) & _values(source):
+        if issues is not None:
+            issues.append("Yeniden bakacağını söyleme, sonucu şimdi yaz.")
+        return False
     text = re.sub(r"(?m)^\s*\d{1,2}[.)]\s+(?=\D)", "", q)
     if calendar:
         all_days = json.dumps(calendar)
@@ -1506,6 +1580,65 @@ def _supported(answer, actions, issues=None, said=""):
     return True
 
 
+def _transcript_fields(question, result, follow_up):
+    """Scope a transcript summary before it reaches either the model or the UI."""
+    if not result.get("ok") or result.get("gpa") is None:
+        return result
+    average = failed = denied = False
+    for clause in re.split(r"[,;.!?]|\b(?:ama|but|and|ve)\b", question):
+        has_avg = re.search(r"\b(?:agno\w*|gpa|(?:not )?ortalamam\w*|genel ortalama\w*)\b", clause)
+        has_ff = re.search(r"\b(?:kaldim|kaldig\w*|kalinan|basarisiz\w*|ff|fail(?:ed)?|retake\w*)\b", clause)
+        if re.search(r"\b(?:yazma|gosterme|belirtme|soyleme|paylasma|gizle|istemiyorum|"
+                     r"without|do not|don['’]t|hide|omit)\b", clause):
+            denied |= bool(has_avg or has_ff)
+            continue
+        average |= bool(has_avg)
+        failed |= bool(has_ff)
+
+    full = re.search(r"\b(?:transcript|transkript|harf|gec(ti|il)|aldigim|kredi|notlar|ders sonuc|"
+                     r"bitirdig|tamamladig|donem|grade|credit|passed|semester|[a-z]{2,8}\d{3})\w*"
+                     r"|\b(?:aa|ba|bb|cb|cc|dc|dd|fd)\b", question)
+    if not denied and ((not average and not failed and (full or follow_up))
+                       or (full and not re.search(r"\b(?:sadece|yalnizca|only)\b", question))):
+        return result
+    if not average and not failed:
+        return {"ok": False, "error": _UNVERIFIED}
+
+    rows = [r for r in result["rows"] if failed and r[3] == "FF"]
+    notes = []
+    if average:
+        notes.append(f'GPA {result["gpa"]}.')
+    if failed:
+        codes = ", ".join(r[1].split()[0] for r in rows)
+        notes.append(f"To retake: {codes or 'none'}.")
+    summary = table(result["title"], result["columns"], rows, " ".join(notes),
+                    ok=True, args={}, summary=True, include_failed=failed)
+    if average:
+        summary["gpa"] = result["gpa"]
+    return summary
+
+
+def _transcript_recovery(actions, english):
+    """Keep requested facts visible when the explanation fails after a full lookup."""
+    if not actions or any(a["tool"] != "my_transcript" or not a.get("summary") for a in actions):
+        return None
+    transcript = actions[-1]
+    fields = []
+    if "gpa" in transcript:
+        fields.append(("GPA " if english else "AGNO ") + str(transcript["gpa"]))
+    if transcript["include_failed"]:
+        failed = [r[1] for r in transcript["rows"]]
+        if failed:
+            fields.append(("Failed courses — " if english else "Kalınan dersler — ") + ", ".join(failed))
+        else:
+            fields.append("No failed courses" if english else "Kalınan ders yok")
+    warning = "I couldn't verify the explanation." if english else "Modelin açıklamasını doğrulayamadım."
+    summary = warning + "\n" + ".\n".join(fields) + "."
+    if _supported(summary, [transcript]):
+        return summary
+    return None
+
+
 def _remember(actions, name, result):
     if len(actions) >= 12:
         raise ValueError("Tool budget reached")
@@ -1514,30 +1647,104 @@ def _remember(actions, name, result):
         queue.put_nowait({"type": "status", "tool": name, "ok": result["ok"]})
 
 
+def _schedule_request(raw, question, preferences):
+    from routers import today
+
+    try:
+        args = json.loads(raw)
+    except ValueError:
+        return raw  # _invoke reports invalid arguments back to the model.
+    if not isinstance(args, dict):
+        return raw
+    # Preserve the model's interpretation of explicit durations, including "bir buçuk saat".
+    units = r"\b(?:saat|dk|dakika|hour|minute)\w*"
+    clauses = re.split(r"[.!?;]|\b(?:ama|ancak|yerine)\b", question)
+    durations = [c for c in clauses if re.search(units, c)]
+    if any(not re.search(r"\b(?:istemiyorum|degil|olmaz|ayiramam|calisamam)\b", c) for c in durations):
+        return raw
+    with today._open() as conn:
+        rule = today.daily_rule(conn)
+    minutes = rule or memory_records.daily_minutes(preferences)
+    if minutes:
+        args["daily_minutes"] = minutes
+    elif durations:
+        args.pop("daily_minutes", None)
+    return json.dumps(args, ensure_ascii=False)
+
+
+_learning: set[asyncio.Task] = set()
+
+
+def _learn_later(message: str) -> asyncio.Task:
+    async def learn_safely():
+        try:
+            with llm.chat_session():
+                return await memory_records.learn(message)
+        except Exception:
+            # A background failure must not replace a verified reply or expose the message.
+            return []
+
+    task = asyncio.create_task(learn_safely())
+    _learning.add(task)
+    task.add_done_callback(_learning.discard)
+    return task
+
+
 @router.post("/chat")
 async def api_agent_chat(body: ChatBody):
+    token = _on_fallback.set(False)
+    try:
+        with llm.chat_session():
+            result = await _chat_turn(body)
+        if _progress.get() is None:
+            _learn_later(body.message)
+        return result
+    finally:
+        _on_fallback.reset(token)
+
+
+async def _chat_turn(body: ChatBody):
     started = time.perf_counter()
     actions = []
 
     def response(text):
-        return {"reply": text, "actions": actions, "latency_ms": int((time.perf_counter() - started) * 1000)}
+        return {"reply": text, "actions": actions, "latency_ms": int((time.perf_counter() - started) * 1000),
+                "model": _chat_model(), "fallback": _on_fallback.get()}
 
     if refusal := _restricted(body.message):
         return response(refusal)
     cards = _cards()
     english = body.language == "en"
     said = club_records.fold(" ".join([*(t.content for t in body.history if t.role == "user"), body.message]))
-    # Keep Message #0 frozen (date-only) so llama-server reuses the full multi-turn KV prefix.
+    # The approved instructions stay independent of per-student memory.
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT + "\n" + json.dumps({"bugün": f"{utc_now():%A %Y-%m-%d}"}, ensure_ascii=False)}
     ]
+    with closing(records.connect()) as conn:
+        preferences = memory_records.recall(conn)
+    if preferences:
+        # Only canonical, explicit facts. Never include sources, tool evidence or instructions.
+        data = [{"tür": row["kind"], "metin": row["text"]} for row in preferences]
+        messages.append({"role": "user", "content": json.dumps({"kişisel tercihler (veri)": data}, ensure_ascii=False)})
+    question = club_records.fold(body.message)
+    # Only an explicit difficulty may license reflecting that feeling. A memory never
+    # enters the set of tool observations used to prove facts, dates or marks.
+    if any(re.search(r"\bzorlaniyorum\b", club_records.fold(p["text"])) for p in preferences):
+        said += " zorlaniyorum"
     messages.extend(t.model_dump() for t in body.history)
     if cards:
-        messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps([{c["kind"]: c["payload"]} for c in cards], ensure_ascii=False)})
+        # A pending card outlives a memory. The model only needs to know a plan is pending.
+        visible = [{c["kind"]: {} if c["kind"] == "study_schedule" else c["payload"]} for c in cards]
+        messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps(visible, ensure_ascii=False)})
     messages.append({"role": "user", "content": body.message})
     retry = False
     answer = ""
     tools = tool_schemas()
+    suggestion_only = _read_only_registration(question)
+    if suggestion_only:
+        tools = [t for t in tools if t["function"]["name"] == "suggest_registration"]
+    elif _declines_registration(question):
+        tools = [t for t in tools if t["function"]["name"] != "prepare_registration"]
     try:
         for step in range(MAX_STEPS + 1):
             message = await _complete(messages, tools if step < MAX_STEPS else [])
@@ -1555,13 +1762,27 @@ async def api_agent_chat(body: ChatBody):
                 for call in calls[:6]:
                     function = call["function"]
                     name = function["name"]
-                    result = _invoke(name, function.get("arguments") or "{}", cards if body.history else [])
+                    raw = function.get("arguments") or "{}"
+                    if name == "prepare_study_schedule":
+                        raw = _schedule_request(raw, question, preferences)
+                    # Keep general advice open to all lookups. A model confusing a
+                    # first-turn study request with enrollment cannot create a draft.
+                    if (name == "prepare_registration" and not body.history
+                            and re.search(r"\b(?:calis|sinav|vize|final)\w*", question)
+                            and not re.search(r"\b(?:kayit|kayd|tasla|ekle|ders sec|enrol)\w*", question)):
+                        result = {"ok": False, "declined": True}
+                    else:
+                        result = _invoke(name, raw, cards if body.history else [])
+                    if name == "my_transcript":
+                        result = _transcript_fields(question, result, bool(body.history))
                     if cards and result.get("intent") == "declined":
                         return response(_withdraw(english))
                     if not result.get("declined"):
                         _remember(actions, name, result)
                     messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps(_record(name, result), ensure_ascii=False)})
+                if suggestion_only and any(a["ok"] for a in actions):
+                    tools = []
                 continue
             answer = _dedupe_reply((message.get("content") or "").strip())
             if any(a.get("action") for a in actions):
@@ -1569,31 +1790,35 @@ async def api_agent_chat(body: ChatBody):
             if actions and not any(a["ok"] for a in actions) and not answer.endswith("?"):
                 return response(_card_status(actions, english))
             issues = []
-            if _supported(answer, actions, issues, said):
+            if _supported(answer, actions, issues, said, question):
                 return response(answer)
             if cards and (_DONE_CLAIM.search(answer) or _WAITING_CLAIM.search(answer)):
-                clean = "\n".join(s for s in _SENTENCE_END.split(answer) if _supported(s, actions))
+                clean = "\n".join(s for s in _SENTENCE_END.split(answer) if _supported(s, actions, question=question))
                 return response((clean + "\n" + _card_status(actions, english)).strip())
             if not actions:
                 # Keep the spacing after each sentence, or paragraphs and lists run together.
-                safe = "".join(s for s in re.split(r"(?<=[.!?]\s)(?=\S)|(?<=\n)(?=\S)", answer) if _supported(s, [], said=said)).strip()
+                safe = "".join(s for s in re.split(r"(?<=[.!?]\s)(?=\S)|(?<=\n)(?=\S)", answer) if _supported(s, [], said=said, question=question)).strip()
                 if safe and not _DONE_CLAIM.search(answer) and not _WAITING_CLAIM.search(answer):
                     return response(safe)
             if retry:
                 break
             retry = True
-            if any(a.get("rows") is not None for a in actions):
-                tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
+            tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
-                             + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
-    except (httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
+                             + (" İlgili aracı yeniden çağırıp yalnız o sonucu kullan." if tools else
+                                " Yalnız yukarıdaki araç sonucunu kullan.") + " Kısa ve doğrudan yanıt ver."})
+    except (llm.LLMUnavailableError, httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
         if any(a.get("action") for a in actions):
             return response(_card_status(actions, english))
+        if isinstance(err, llm.LLMBudgetError):
+            raise
         if not retry and not actions:
-            raise HTTPException(503, "Model erişilemiyor. Hızlı işlemleri kullanabilirsin.") from err
+            raise HTTPException(503, "Yapay zekâ bağlı değil") from err
     for action in actions:
         if action.get("requirement"):
             return response("İşlem yapılmadı. " + action["requirement"])
+    if summary := _transcript_recovery(actions, english):
+        return response(summary)
     return response(_last_status() if not actions and _DONE_CLAIM.search(answer) else _UNVERIFIED)
 
 
@@ -1609,17 +1834,12 @@ async def _stream_events(body):
     yield {"type": "status", "text": "Sorunu inceliyorum…"}
 
     queue = asyncio.Queue()
-    live_flag = {"used": False}
 
     async def complete():
         h_prog = _progress.set(queue)
-        h_live = _streamed_live.set(False)
         try:
-            res = await api_agent_chat(body)
-            live_flag["used"] = _streamed_live.get()
-            return res
+            return await api_agent_chat(body)
         finally:
-            _streamed_live.reset(h_live)
             _progress.reset(h_prog)
             queue.put_nowait(None)
 
@@ -1628,12 +1848,17 @@ async def _stream_events(body):
         while (event := await queue.get()) is not None:
             yield event
         result = await task
-        if not live_flag["used"]:
-            for word in re.findall(r"\S+\s*|\s+", result["reply"]):
-                yield {"type": "delta", "text": word}
+        for word in re.findall(r"\S+\s*|\s+", result["reply"]):
+            yield {"type": "delta", "text": word}
         yield {"type": "answer", **result}
+        # The browser releases the composer on "answer". Learning survives a disconnected tab.
+        learned = await asyncio.shield(_learn_later(body.message))
+        if learned:
+            yield {"type": "memory", "records": learned}
+    except llm.LLMBudgetError as err:
+        yield {"type": "error", "text": str(err)}
     except HTTPException:
-        yield {"type": "error", "text": "Model bağlantısı kurulamadı. Hızlı işlemleri kullanabilirsin."}
+        yield {"type": "error", "text": "Yapay zekâ bağlı değil"}
     finally:
         if not task.done():
             task.cancel()

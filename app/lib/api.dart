@@ -60,7 +60,7 @@ Future<Json> _guard(Future<http.Response> Function() send, Duration timeout) asy
 
 const _quick = Duration(seconds: 20);
 
-/// The local model can take up to two minutes (LLM_TIMEOUT in llm.py).
+/// Allow extra time for requests that use an AI service.
 const _slow = Duration(seconds: 130);
 
 const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep', '/api/today'];

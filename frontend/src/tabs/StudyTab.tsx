@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import UploadNotice from '../components/UploadNotice'
 import { BookMarked, Calendar, Eye, Flame, Loader2, Plus, Sparkles, Trash2, Upload } from 'lucide-react'
 import { apiForm, apiJson } from '../api'
 import MarkdownText from '../components/MarkdownText'
@@ -187,7 +188,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-white">Study Assistant</h1>
-          <p className="text-xs text-slate-400">Weekly Pomodoro logs, tab/phone distraction guard, finals calendar &amp; local AI planner.</p>
+          <p className="text-xs text-slate-400">Haftalık Pomodoro kayıtları, odak takibi, final takvimi ve çalışma planı.</p>
         </div>
         <button onClick={onGoLibrary} className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs">
           Start Pomodoro Session
@@ -260,12 +261,12 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
             disabled={planLoading}
             className="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-semibold text-sm flex items-center justify-center gap-1.5"
           >
-            {planLoading ? <><Loader2 className="w-4 h-4 animate-spin" /> Planning…</> : <><Sparkles className="w-4 h-4" /> Ask Qwen4</>}
+            {planLoading ? <><Loader2 className="w-4 h-4 animate-spin" /> Planning…</> : <><Sparkles className="w-4 h-4" /> Plan önerisi al</>}
           </button>
         </div>
         {plan && (
           <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 text-xs leading-relaxed text-slate-200">
-            {planMs && <div className="text-[10px] text-slate-500 mb-1">Generated locally in {(planMs / 1000).toFixed(1)}s</div>}
+            {planMs && <div className="text-[10px] text-slate-500 mb-1">{(planMs / 1000).toFixed(1)} saniyede hazırlandı</div>}
             <MarkdownText text={plan} />
           </div>
         )}
@@ -379,6 +380,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
       {/* Finals Calendar */}
       <div className="card-glass rounded-2xl p-5 space-y-3">
+        <UploadNotice />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Calendar className="w-4 h-4 text-cyan-300" /> Finals Calendar</h3>
           <div className="flex flex-wrap items-center gap-2">

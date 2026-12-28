@@ -44,3 +44,17 @@ class RemoteEvalTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(SystemExit, "budget"):
                 await client([{"role": "user", "content": "test"}], [])
             http.assert_not_called()
+
+    @patch.dict(os.environ, {"LLM_BUDGET_USD": "0.03"})
+    def test_evaluation_limits_can_only_tighten_the_process_budget(self):
+        import eval_openrouter
+        import llm
+        with patch.object(llm, "LLM_BASE_URL", "https://openrouter.ai/api/v1"):
+            eval_openrouter.limit_run(0.10, maximum=0.10)
+            self.assertEqual(float(os.environ["LLM_BUDGET_USD"]), 0.03)
+            for invalid in (-1, 0, 0.11, float("nan")):
+                with self.assertRaises(ValueError):
+                    eval_openrouter.limit_run(invalid, maximum=0.10)
+        with patch.object(llm, "LLM_BASE_URL", "https://openrouter.ai.example/api/v1"):
+            with self.assertRaises(ValueError):
+                eval_openrouter.limit_run(0.01, maximum=0.10)

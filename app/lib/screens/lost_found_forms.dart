@@ -351,6 +351,7 @@ class _FoundFormState extends _ItemForm<FoundForm> {
   @override
   Widget build(BuildContext context) => Panel(gap: 12, children: [
         section('What did you find?'),
+        small("Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat.", tone: Tone.warning),
         PhotoBox(
           photo: photo,
           label: 'Photo of the found item or ID card',
