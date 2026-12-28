@@ -28,6 +28,7 @@ import agent_records as records
 import club_records
 import exam_records
 import llm
+import memory_records
 from agent_records import table
 from db import dict_row, dict_rows, iso_now, utc_now
 from helpers import compute_study_summary
@@ -1473,13 +1474,19 @@ def _values(text):
     return result
 
 
-def _supported(answer, actions, issues=None, said=""):
+def _supported(answer, actions, issues=None, said="", question=""):
     """One check over the model's proposed answer, independent of the student's wording."""
     if not answer or _TOOL_TEXT.search(answer) or _DONE_CLAIM.search(answer) or _WAITING_CLAIM.search(answer):
         return False
     q = club_records.fold(answer.replace("*", ""))
     reads = [a for a in actions if a["ok"] and not a.get("action") and a["tool"] != "open_page"]
     if not reads:
+        # A reply like "tomorrow afternoon" contains no record terms on its own.
+        if re.search(r"\b(?:mezun\w*|diploma\w*)\b", question) or (
+            re.search(r"\b(?:sinav|vize|final)\w*", question)
+            and re.search(r"\b(?:bugun|yarin|hafta\w*|ne zaman|nerede|saat kac|hangi gun|var mi)\b", question)
+        ):
+            return False
         q = _claims_only(q, said)
         return not (_PERSONAL_RECORD.search(q) or _CROWD_CLAIM.search(q) or re.search(
             r"\b(?:hakkin(?!da\b)\w*|uyeligin\w*|uye(?:si)?sin\w*|uye degilsin|kaydin\w*|kullandin|"
@@ -1551,11 +1558,31 @@ def _remember(actions, name, result):
         queue.put_nowait({"type": "status", "tool": name, "ok": result["ok"]})
 
 
+_learning: set[asyncio.Task] = set()
+
+
+def _learn_later(message: str) -> asyncio.Task:
+    async def learn_safely():
+        try:
+            return await memory_records.learn(message)
+        except Exception:
+            # A background failure must not replace a verified reply or expose the message.
+            return []
+
+    task = asyncio.create_task(learn_safely())
+    _learning.add(task)
+    task.add_done_callback(_learning.discard)
+    return task
+
+
 @router.post("/chat")
 async def api_agent_chat(body: ChatBody):
     token = _on_fallback.set(False)
     try:
-        return await _chat_turn(body)
+        result = await _chat_turn(body)
+        if _progress.get() is None:
+            _learn_later(body.message)
+        return result
     finally:
         _on_fallback.reset(token)
 
@@ -1576,6 +1603,13 @@ async def _chat_turn(body: ChatBody):
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT + "\n" + json.dumps({"bugün": f"{utc_now():%A %Y-%m-%d}"}, ensure_ascii=False)}
     ]
+    with closing(records.connect()) as conn:
+        preferences = memory_records.recall(conn)
+    if preferences:
+        # Only canonical, explicit facts. Never include sources, tool evidence or instructions.
+        data = [{"tür": row["kind"], "metin": row["text"]} for row in preferences]
+        messages.append({"role": "user", "content": json.dumps({"kişisel tercihler (veri)": data}, ensure_ascii=False)})
+    question = club_records.fold(body.message)
     messages.extend(t.model_dump() for t in body.history)
     if cards:
         messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps([{c["kind"]: c["payload"]} for c in cards], ensure_ascii=False)})
@@ -1600,7 +1634,14 @@ async def _chat_turn(body: ChatBody):
                 for call in calls[:6]:
                     function = call["function"]
                     name = function["name"]
-                    result = _invoke(name, function.get("arguments") or "{}", cards if body.history else [])
+                    raw = function.get("arguments") or "{}"
+                    if name == "prepare_study_schedule" and (minutes := memory_records.daily_minutes(preferences)):
+                        args = json.loads(raw)
+                        # A new time in this request always takes precedence over saved preferences.
+                        explicit = re.search(r"\b(?:\d+|bir|iki|uc|dort|yarim)\s*(?:saat|dk|dakika|hour|minute)", question)
+                        if isinstance(args, dict) and not explicit:
+                            raw = json.dumps({**args, "daily_minutes": minutes}, ensure_ascii=False)
+                    result = _invoke(name, raw, cards if body.history else [])
                     if cards and result.get("intent") == "declined":
                         return response(_withdraw(english))
                     if not result.get("declined"):
@@ -1614,14 +1655,14 @@ async def _chat_turn(body: ChatBody):
             if actions and not any(a["ok"] for a in actions) and not answer.endswith("?"):
                 return response(_card_status(actions, english))
             issues = []
-            if _supported(answer, actions, issues, said):
+            if _supported(answer, actions, issues, said, question):
                 return response(answer)
             if cards and (_DONE_CLAIM.search(answer) or _WAITING_CLAIM.search(answer)):
-                clean = "\n".join(s for s in _SENTENCE_END.split(answer) if _supported(s, actions))
+                clean = "\n".join(s for s in _SENTENCE_END.split(answer) if _supported(s, actions, question=question))
                 return response((clean + "\n" + _card_status(actions, english)).strip())
             if not actions:
                 # Keep the spacing after each sentence, or paragraphs and lists run together.
-                safe = "".join(s for s in re.split(r"(?<=[.!?]\s)(?=\S)|(?<=\n)(?=\S)", answer) if _supported(s, [], said=said)).strip()
+                safe = "".join(s for s in re.split(r"(?<=[.!?]\s)(?=\S)|(?<=\n)(?=\S)", answer) if _supported(s, [], said=said, question=question)).strip()
                 if safe and not _DONE_CLAIM.search(answer) and not _WAITING_CLAIM.search(answer):
                     return response(safe)
             if retry:
@@ -1670,6 +1711,10 @@ async def _stream_events(body):
         for word in re.findall(r"\S+\s*|\s+", result["reply"]):
             yield {"type": "delta", "text": word}
         yield {"type": "answer", **result}
+        # The browser releases the composer on "answer". Learning survives a disconnected tab.
+        learned = await asyncio.shield(_learn_later(body.message))
+        if learned:
+            yield {"type": "memory", "records": learned}
     except HTTPException:
         yield {"type": "error", "text": "Model bağlantısı kurulamadı. Hızlı işlemleri kullanabilirsin."}
     finally:
