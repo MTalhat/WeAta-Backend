@@ -199,7 +199,7 @@ void main() {
     expect(t.getTopLeft(problem).dy, greaterThan(t.getTopLeft(find.text('Selam')).dy));
     replies['run'] = {'tool': 'my_transcript', 'ok': true, 'title': 'Transcript', 'columns': ['Semester', 'Code'], 'rows': [for (var i = 0; i < 20; i++) [1, 'CS$i']], 'note': ''};
     // A ready question still brings its record while the AI is down.
-    const question = 'What is my GPA, and which course lowers it most?';
+    const question = 'What is my GPA?';
     await t.tap(find.text('Courses'));
     await settle(t);
     await t.ensureVisible(find.text(question));
@@ -217,20 +217,20 @@ void main() {
 
   testWidgets('an area shows only its own questions, and a tap asks one', (t) async {
     await start(t);
-    expect(find.text('Is there a club for me?'), findsOneWidget); // clubs come first
+    expect(find.text('What exams are coming up?'), findsOneWidget); // exams come first
     await t.tap(find.text('Campus'));
     await settle(t);
-    expect(find.text('Is there a club for me?'), findsNothing);
+    expect(find.text('What exams are coming up?'), findsNothing);
     answer = says('3 masa boş.');
     await t.tap(find.text('Is there a free desk in the library?'));
     await settle(t);
     expect((calls.lastWhere((c) => c.$2 == 'chat/stream').$3 as Json)['message'], 'Is there a free desk in the library?');
     expect(calls.where((c) => c.$2 == 'run'), isEmpty); // the AI answered
-    expect(find.text('Where is the shortest food queue?'), findsNothing);
+    expect(find.text('How long is the cafeteria queue?'), findsNothing);
     await t.ensureVisible(find.text('Campus')); // the areas are still there during the chat, in a row that scrolls
     await settle(t);
     await t.tap(find.text('Campus'));
     await settle(t);
-    expect(find.text('Where is the shortest food queue?'), findsOneWidget);
+    expect(find.text('How long is the cafeteria queue?'), findsOneWidget);
   });
 }
