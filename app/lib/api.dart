@@ -63,7 +63,7 @@ const _quick = Duration(seconds: 20);
 /// The local model can take up to two minutes (LLM_TIMEOUT in llm.py).
 const _slow = Duration(seconds: 130);
 
-const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep'];
+const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep', '/api/today'];
 
 Future<Json> api(String path, {String method = 'GET', Object? body, Map<String, String>? headers, bool usesModel = false}) {
   return _guard(() async {
