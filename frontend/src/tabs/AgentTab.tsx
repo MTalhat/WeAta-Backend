@@ -573,7 +573,7 @@ const courseNames: Record<string, string> = {
   'History of the Turkish Republic': 'Atatürk İlkeleri ve İnkılap Tarihi',
 }
 
-function displayText(value: string | number = '') {
+export function displayText(value: string | number = '') {
   if (typeof value === 'number') return value
   if (Object.hasOwn(labels, value)) return labels[value]
   for (const [name, label] of Object.entries(courseNames)) value = value.replaceAll(name, label)

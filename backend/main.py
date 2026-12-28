@@ -17,7 +17,7 @@ load_backend_env()
 from db import UPLOADS_DIR, get_conn, init_db
 from helpers import expire_stale_sessions
 from realtime import hub
-from routers import agent, clubs, complaints, exam_prep, library, lost_found, overview, rag, study, yogunluk
+from routers import agent, clubs, complaints, exam_prep, library, lost_found, overview, rag, study, today, yogunluk
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -97,6 +97,7 @@ app.include_router(complaints.router)
 app.include_router(study.router)
 app.include_router(rag.router)
 app.include_router(agent.router)
+app.include_router(today.router)
 app.include_router(clubs.router)
 app.include_router(exam_prep.router)
 

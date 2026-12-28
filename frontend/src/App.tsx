@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { apiJson, getActiveUser, setActiveUser, useRealtime } from './api'
 import SnapModal from './components/SnapModal'
+import TodayPanel from './components/TodayPanel'
 import LibraryTab from './tabs/LibraryTab'
 import QrDesk from './tabs/QrDesk'
 import YogunlukTab from './tabs/YogunlukTab'
@@ -294,6 +295,7 @@ export default function App() {
         )}
         {tab === 'home' && (
           <div className="space-y-6">
+            <TodayPanel key={user || ''} onStudy={() => goTab('study')} />
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
