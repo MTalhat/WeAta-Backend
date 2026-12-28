@@ -303,7 +303,9 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
       (AppTab.study, 'Study Assistant', badge('Haftalık takip', (d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
       (AppTab.examPrep, 'Exam Prep', 'Slide practice'),
       (AppTab.clubs, 'Clubs & Events', 'Directory'),
-      (AppTab.settings, 'Settings', badge('Ayarlar & dil', (d) => truthy(d['ai']?['online']) ? 'OpenRouter connected' : 'AI is not connected')),
+      (AppTab.settings, 'Settings', badge('Ayarlar & dil', (d) =>
+          truthy(d['ai']?['budget_exhausted']) ? 'AI spending limit reached'
+          : truthy(d['ai']?['online']) ? 'OpenRouter connected' : 'AI is not connected')),
     ];
     final curr = curriculum;
     final profSem = (curr?['profile']?['current_semester'] as num?)?.toInt() ?? 3;

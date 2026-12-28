@@ -133,6 +133,7 @@ const _pairs = <(String, String)>[
   ('Ask Campus', 'Kampüse Sor'),
   ('Questions about live campus data', 'Güncel kampüs bilgileri hakkında sorular'),
   ('OpenRouter connected', 'OpenRouter bağlı'),
+  ('AI spending limit reached', 'Yapay zekâ harcama sınırına ulaşıldı'),
   ('AI is not connected', 'Yapay zekâ bağlı değil'),
   ('Private pool', 'Gizli havuz'),
   ('Quietest: ~{n0} min ({1})', 'En sakin: ~{n0} dk ({1})'),
