@@ -908,7 +908,9 @@ class ChatBody(Strict):
         """The phone app sends the whole chat. Keep the last turns instead of refusing the message."""
         if not isinstance(value, list):
             return value
-        return [{**t, "content": t["content"][:4000]} if isinstance(t, dict) and isinstance(t.get("content"), str) else t
+        # A looped answer that a phone still keeps would teach the model to loop again.
+        return [{**t, "content": (_dedupe_reply(t["content"][:4000]) if t.get("role") == "assistant" else t["content"][:4000])}
+                if isinstance(t, dict) and isinstance(t.get("content"), str) else t
                 for t in value[-12:]]
 
 
@@ -1072,50 +1074,52 @@ def _record(name, result):
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     if tools:
         payload: dict[str, Any] = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 400,
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 900,
             "chat_template_kwargs": {"enable_thinking": False},
         }
         include_dialogue = messages[-1]["role"] != "system"
         payload |= {"tools": [*tools, _DIALOGUE] if include_dialogue else tools,
-                    "tool_choice": "required" if messages[-1]["role"] == "system" else "auto"}
+                    # With a free first choice the model sometimes invents an exam date or a club instead of a lookup.
+                    "tool_choice": "auto" if messages[-1]["role"] == "tool" else "required"}
     else:
         payload = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 400,
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 900,
             "chat_template_kwargs": {"enable_thinking": False},
         }
+        if not any(m["role"] == "tool" for m in messages):
+            # Small talk only. llama-server breaks a loop of 12 or more tokens. Record answers must stay free to copy rows.
+            payload |= {"dry_multiplier": 0.8, "dry_allowed_length": 12, "dry_penalty_last_n": 512}
     return payload
 
 
-def _dedupe_reply(text: str) -> str:
-    """Stop consecutive duplicate paragraphs/lines (and truncated repeat tails) from reaching the UI."""
-    norm = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
-    kept: list[str] = []
-    seen: list[str] = []
-    for block in re.split(r"\n{2,}", text.strip()):
-        lines_out: list[str] = []
-        seen_lines: list[str] = []
-        truncated_repeat = False
-        for line in block.splitlines():
-            n = norm(line)
-            if not n:
-                lines_out.append(line)
-                continue
-            if seen_lines and (n == seen_lines[-1] or (len(n) >= 12 and seen_lines[-1].startswith(n))):
-                truncated_repeat = True
-                break
-            lines_out.append(line)
-            seen_lines.append(n)
-        cleaned = "\n".join(lines_out).strip()
-        nb = norm(cleaned)
-        if not nb:
+_LOOP = re.compile(r"(\S.{14,700}?)(?:\s*\1){2,}", re.S)
+
+
+def _once(parts, again):
+    """Keep the first of repeated parts. After a repeat, a shorter piece is the same part cut off by the token limit."""
+    kept, seen, dropped = [], [], False
+    for part in parts:
+        n = re.sub(r"\s+", " ", part).strip().casefold()
+        if n and (again(n, seen) or (dropped and any(k.startswith(n) for k in seen))):
+            dropped = True
             continue
-        if seen and (nb == seen[-1] or (len(nb) >= 16 and seen[-1].startswith(nb))):
-            break
-        kept.append(cleaned)
-        seen.append(nb)
-        if truncated_repeat:
-            break
-    return "\n\n".join(kept) if kept else text.strip()
+        kept.append(part)
+        seen.append(n)
+    return kept
+
+
+def _dedupe_reply(text: str) -> str:
+    """Drop what a looping model writes again: paragraphs, lines under each other, or sentences in one line."""
+    text = text.strip()
+    if "```" in text:  # code may repeat a line on purpose
+        return text
+    blocks = _once(re.split(r"\n\s*\n", text), lambda n, seen: len(n.split()) > 3 and any(k.startswith(n) for k in seen))
+    text = "\n\n".join("\n".join(_once(b.split("\n"), lambda n, seen: seen[-1:] == [n] and n[0] != "|")) for b in blocks)
+    for loop in _LOOP.finditer(text):
+        if len(set(re.findall(r"[^\W\d_]+", loop[1]))) > 2:  # not a table border or a row of numbers
+            rest = text[loop.end():].strip()
+            return text[:loop.end(1)] + ("" if loop[1].startswith(rest) else "\n\n" + rest)
+    return text
 
 
 async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1507,6 +1511,8 @@ async def api_agent_chat(body: ChatBody):
             if retry:
                 break
             retry = True
+            if any(a.get("rows") is not None for a in actions):
+                tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
                              + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
     except (httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
