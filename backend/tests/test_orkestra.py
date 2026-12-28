@@ -245,6 +245,29 @@ class OrchestraTest(Base):
                 self.assertTrue(next(e for e in answer if e["type"] == "answer")["actions"][0]["ok"])
                 self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
 
+    def suggest(self, *answers):
+        call = {"content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "suggest_registration", "arguments": "{}"}}]}
+        events = self.chat("Bahar için bana çakışmasız bir ders planı öner. Henüz ekleme.", call, *({"content": a} for a in answers))
+        return next(e["reply"] for e in events if e["type"] == "answer")
+
+    def test_retry_without_tools_does_not_ask_the_model_to_call_one(self):
+        good = "PHYS102, CS202 ve CS206 çakışmıyor."
+        self.assertEqual(self.suggest("PHYS102 dersini 99 krediyle al.", good), good)
+        last = self.requests[-1]
+        self.assertFalse(last.get("tools"))
+        self.assertEqual(last["messages"][-1]["role"], "system")
+        self.assertNotIn("yeniden çağır", last["messages"][-1]["content"])
+
+    def test_promise_to_look_again_is_not_an_answer(self):
+        good = "PHYS102, CS202 ve CS206 çakışmıyor."
+        for promise in ("Tekrar bakıyorum, çakışmasız öneriyi ona göre vereceğim.", "Hemen kontrol edip sana yazacağım.",
+                        "Kayıtlarına bakıyorum, birazdan ileteceğim."):
+            with self.subTest(promise):
+                self.assertEqual(self.suggest(promise, good), good)
+        # Naming the result is an answer, whatever else the sentence says.
+        full = "Kayıtlarına baktım, PHYS102 tekrar dersin. İstersen yarın yine bakacağım."
+        self.assertEqual(self.suggest(full), full)
+
     def test_unoffered_write_never_creates_a_draft_for_an_advice_request(self):
         bad = {"id": "write", "function": {"name": "prepare_registration", "arguments": "{}"}}
         self.chat("Güz dönemi için ders önerisi ver, taslağa ekleme.", {"tool_calls": [bad]}, {"content": "Olmadı."})

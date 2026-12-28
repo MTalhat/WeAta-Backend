@@ -1495,6 +1495,11 @@ def _values(text):
     return result
 
 
+# "I am looking again and will tell you" after a lookup leaves the student without the result.
+_PROMISE = re.compile(r"\b(?:bakiyorum|bakacagim|inceliyorum|inceleyecegim|kontrol (?:ediyorum|edecegim|edip)|"
+                      r"verecegim|yazacagim|iletecegim|paylasacagim|soyleyecegim|donecegim)\b")
+
+
 def _supported(answer, actions, issues=None, said="", question=""):
     """One check over the model's proposed answer, independent of the student's wording."""
     if not answer or _TOOL_TEXT.search(answer) or _DONE_CLAIM.search(answer) or _WAITING_CLAIM.search(answer):
@@ -1519,6 +1524,10 @@ def _supported(answer, actions, issues=None, said="", question=""):
     for record in evidence:
         calendar.update(record.pop("bugünden itibaren", {}))
     source = json.dumps(evidence, ensure_ascii=False)
+    if _PROMISE.search(q) and not _values(q) & _values(source):
+        if issues is not None:
+            issues.append("Yeniden bakacağını söyleme, sonucu şimdi yaz.")
+        return False
     text = re.sub(r"(?m)^\s*\d{1,2}[.)]\s+(?=\D)", "", q)
     if calendar:
         all_days = json.dumps(calendar)
@@ -1796,7 +1805,8 @@ async def _chat_turn(body: ChatBody):
             retry = True
             tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
-                             + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
+                             + (" İlgili aracı yeniden çağırıp yalnız o sonucu kullan." if tools else
+                                " Yalnız yukarıdaki araç sonucunu kullan.") + " Kısa ve doğrudan yanıt ver."})
     except (llm.LLMUnavailableError, httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
         if any(a.get("action") for a in actions):
             return response(_card_status(actions, english))
