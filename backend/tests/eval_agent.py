@@ -80,7 +80,8 @@ def run_case(api, conn, case, trace):
         data = response.json()
         reply, actions = data["reply"], data["actions"]
         history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": reply}])
-        trace.append({"tools": [a["tool"] for a in actions], "reply": reply, "ms": data["latency_ms"]})
+        trace.append({"tools": [a["tool"] for a in actions], "reply": reply, "ms": data["latency_ms"],
+                      "model": data.get("model"), "fallback": data.get("fallback", False)})
         writes = [a for a in actions if a["tool"].startswith(("prepare_", "set_"))]
         if writes or (expected and expected.startswith("prepare_")):
             check(not CLAIM.search(reply), "premature completion claim")
@@ -211,7 +212,7 @@ def main():
         remote = Qwen(args.budget)
     elif urlsplit(llm.LLM_BASE_URL).hostname not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("Local eval only accepts a loopback LLM_BASE_URL.")
-    model = remote.model if remote else llm.LLM_MODEL
+    model = remote.model if remote else agent._chat_model()
     passed = total = 0
     with args.output.open("x", encoding="utf-8") as out, (patch.object(agent, "_complete", remote) if remote else nullcontext()):
         for i in range(1, args.runs + 1):

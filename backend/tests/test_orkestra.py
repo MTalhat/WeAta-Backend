@@ -108,6 +108,9 @@ class OrchestraTest(Base):
         events = self.chat("Notlarım", {"reasoning": "PRIVATE"}, {"tool_calls": [tool]}, TimeoutError())
         self.assertEqual([r["model"] for r in self.requests], [EMBER, QWEN, QWEN])
         self.assertNotIn("PRIVATE", str(events))
+        answer = next(e for e in events if e["type"] == "answer")
+        self.assertEqual(answer["model"], QWEN)
+        self.assertTrue(answer["fallback"])
         self.assertEqual(self.requests[0]["messages"], self.requests[1]["messages"])
 
     def test_no_unverified_stream_fragment_with_or_without_tools(self):
@@ -187,3 +190,10 @@ class OrchestraTest(Base):
         events = self.chat("Finallerime çalışma planı hazırla.", {"tool_calls": [tool]}, {"content": "Plan."})
         card = next(e for e in events if e["type"] == "answer")["actions"][0]["action"]
         self.assertEqual(card["payload"]["daily_minutes"], 75)
+
+    def test_symbol_search_does_not_match_every_saved_chat(self):
+        url = "/api/agent/archive"
+        for text in ("Pusula 🧭", "Diğer kayıt"):
+            self.call("Demo", "POST", url, json={"turns": [{"role": "user", "content": text}]})
+        self.assertEqual(len(self.get(url + "?q=🧭")), 1)
+        self.assertEqual(self.get(url + "?q=(*%3F!)"), [])

@@ -972,6 +972,9 @@ def archive_search(q: str = Query("", max_length=120)):
         if tokens:
             sql += " AND words MATCH ?"
             params.append(" AND ".join(f'"{token}"*' for token in tokens))
+        elif q.strip():
+            sql += " AND instr(words, ?) > 0"
+            params.append(q.strip())
         rows = conn.execute(sql + " ORDER BY rowid DESC LIMIT 20", params)
         return [{"id": row[0], "date": row[1], **json.loads(row[2])} for row in rows]
 
@@ -1209,7 +1212,7 @@ async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
                 raise ValueError("Empty completion")
             for call in calls:
                 fn = call["function"]
-                if not call["id"] or not fn["name"] or not isinstance(json.loads(fn.get("arguments") or "{}"), dict):
+                if not call["id"] or not fn["name"] or not isinstance(fn.get("arguments", ""), str):
                     raise ValueError("Incomplete tool call")
             return reply
         except (httpx.HTTPError, TimeoutError, ValueError, IndexError, KeyError, TypeError, AttributeError) as exc:
@@ -1605,7 +1608,10 @@ def _remember(actions, name, result):
 def _schedule_request(raw, question, preferences):
     from routers import today
 
-    args = json.loads(raw)
+    try:
+        args = json.loads(raw)
+    except ValueError:
+        return raw  # _invoke reports invalid arguments back to the model.
     if not isinstance(args, dict):
         return raw
     # Preserve the model's interpretation of explicit durations, including "bir buçuk saat".
@@ -1658,7 +1664,8 @@ async def _chat_turn(body: ChatBody):
     actions = []
 
     def response(text):
-        return {"reply": text, "actions": actions, "latency_ms": int((time.perf_counter() - started) * 1000)}
+        return {"reply": text, "actions": actions, "latency_ms": int((time.perf_counter() - started) * 1000),
+                "model": _chat_model(), "fallback": _on_fallback.get()}
 
     if refusal := _restricted(body.message):
         return response(refusal)
