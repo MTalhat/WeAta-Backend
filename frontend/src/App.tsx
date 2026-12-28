@@ -162,9 +162,10 @@ export default function App() {
     window.history.replaceState({}, '', `/t/${tableId}${qs}`)
   }
 
+  const aiOnline = !!overview?.ai?.online && !overview.ai.budget_exhausted
   const aiStatus = !overview ? 'Bağlantı kontrol ediliyor…'
     : overview.ai?.budget_exhausted ? 'Yapay zekâ harcama sınırı doldu'
-    : overview.ai?.online ? 'OpenRouter bağlı' : 'Yapay zekâ bağlı değil'
+    : aiOnline ? 'OpenRouter bağlı' : 'Yapay zekâ bağlı değil'
   const tiles = [
     {
       id: 'agent' as TabId,
@@ -275,11 +276,11 @@ export default function App() {
               <User className="w-3.5 h-3.5" /> {user || 'Sign in'}
             </button>
             <div className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full border ${
-              overview?.ai?.online
+              aiOnline
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
             }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${overview?.ai?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${aiOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
               {aiStatus}
             </div>
             <button
@@ -294,7 +295,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-6xl w-full mx-auto px-4 pt-6 flex-1">
-        {overview && !overview.ai?.online && (
+        {overview && !aiOnline && (
           <p role="status" className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 sm:hidden">
             {aiStatus}. Bugün ve hızlı işlemleri kullanabilirsin.
           </p>
@@ -360,7 +361,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
-        <div hidden={tab !== 'agent'}><AgentTab key={user || ''} aiOnline={overview?.ai?.online} active={tab === 'agent'} onPage={goTab} /></div>
+        <div hidden={tab !== 'agent'}><AgentTab key={user || ''} aiOnline={aiOnline} active={tab === 'agent'} onPage={goTab} /></div>
         {tab === 'yogunluk' && <YogunlukTab />}
         {tab === 'lost-found' && <LostFoundTab />}
         {tab === 'complaints' && <ComplaintsTab />}
