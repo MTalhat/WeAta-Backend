@@ -56,12 +56,53 @@ class _RagScreenState extends State<RagScreen> {
     }
   }
 
+  Widget _starterTile(BuildContext context, String text) {
+    final c = context.colors;
+    final radius = BorderRadius.circular(12);
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: c.line)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: busy ? null : () => ask(tr(text)),
+        borderRadius: radius,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(children: [
+            Icon(Icons.auto_awesome_outlined, size: 16, color: c.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                tr(text),
+                softWrap: true,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text, height: 1.3),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.north_east, size: 15, color: c.muted),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Column(children: [
         Expanded(
-          child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 20, 16, 12), children: spaced([
-            strong('Ask Campus', size: 21),
-            for (final s in _starters) Align(alignment: Alignment.centerLeft, child: ActionChip(label: Text(tr(s), softWrap: true, maxLines: 3), labelStyle: TextStyle(fontSize: 12.5, color: context.colors.text), onPressed: busy ? null : () => ask(tr(s)))),
+          child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 18, 16, 12), children: spaced([
+            Center(
+              child: Text(
+                tr('Ask Campus'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: context.colors.text),
+              ),
+            ),
+            if (messages.length <= 1)
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: spaced([
+                for (final s in _starters) _starterTile(context, s),
+              ], 8)),
             for (final m in messages)
               Align(
                 alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,

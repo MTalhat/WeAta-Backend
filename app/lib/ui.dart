@@ -62,21 +62,35 @@ abstract class LoaderState<T extends StatefulWidget> extends State<T> {
     }
   }
 
-  Widget page({required String title, required String subtitle, required List<Widget> children, Widget? action}) {
+  Widget page({required String title, String? subtitle, bool showSubtitle = false, required List<Widget> children, Widget? action}) {
     return RefreshIndicator(
       onRefresh: refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
         children: spaced([
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            strong(title, size: 21, weight: FontWeight.w700),
-            const SizedBox(height: 2),
-            small(subtitle),
+          Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Builder(
+              builder: (context) => Text(
+                tr(title),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: context.colors.text),
+              ),
+            ),
+            if (showSubtitle && subtitle != null && subtitle.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Builder(
+                builder: (context) => Text(
+                  tr(subtitle),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, height: 1.4, color: context.colors.muted),
+                ),
+              ),
+            ],
           ]),
           ?action,
-          if (error != null) Notice(error!, tone: Tone.danger),
+          if (error != null) errorBanner(error!, onRetry: refresh),
           ...children,
         ], 14),
       ),
@@ -97,11 +111,60 @@ Widget small(String text, {Tone? tone, FontWeight? weight, bool raw = false}) =>
 Widget strong(String text, {double size = 14.5, FontWeight weight = FontWeight.w600, bool raw = false}) =>
     Builder(builder: (context) => Text(raw ? text : tr(text), style: TextStyle(fontSize: size, fontWeight: weight, color: context.colors.text)));
 
-/// Section heading with the gold line on its left.
-Widget section(String text, {double size = 14.5}) => Container(
-      padding: const EdgeInsets.only(left: 9),
-      decoration: const BoxDecoration(border: Border(left: BorderSide(color: Brand.gold, width: 3))),
-      child: strong(text, size: size),
+/// Compact, low-noise inline status pill for server/offline errors.
+Widget errorBanner(String text, {VoidCallback? onRetry}) => Builder(
+      builder: (context) {
+        final c = context.colors;
+        return Center(
+          child: Material(
+            color: c.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onRetry,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: c.tone(Tone.danger).base, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      tr(text),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: c.muted),
+                    ),
+                  ),
+                  if (onRetry != null) ...[
+                    const SizedBox(width: 6),
+                    Icon(Icons.refresh, size: 13, color: c.muted),
+                  ],
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+/// Centered section heading with a subtle gold underline.
+Widget section(String text, {double size = 14.5}) => Center(
+      child: Container(
+        padding: const EdgeInsets.only(bottom: 4),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.gold, width: 2))),
+        child: Builder(
+          builder: (context) => Text(
+            tr(text),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, color: context.colors.text),
+          ),
+        ),
+      ),
     );
 
 /// Rounded gradient header, the same in both modes. Shows a back button on pushed screens.
@@ -318,17 +381,29 @@ class Tabs<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
 
   @override
-  Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 0, children: [
-        for (final e in options.entries)
-          ChoiceChip(
-            label: Text(tr(e.value)),
-            selected: e.key == value,
-            onSelected: (_) => onChanged(e.key),
-            showCheckmark: false,
-            side: BorderSide(color: e.key == value ? context.colors.primary : context.colors.line),
-            labelStyle: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: e.key == value ? context.colors.onPrimary : context.colors.muted),
-          ),
-      ]);
+  Widget build(BuildContext context) => Center(
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          runAlignment: WrapAlignment.center,
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in options.entries)
+              ChoiceChip(
+                label: Text(tr(e.value), maxLines: 1, softWrap: false),
+                selected: e.key == value,
+                onSelected: (_) => onChanged(e.key),
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                side: BorderSide(color: e.key == value ? context.colors.primary : context.colors.line),
+                labelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: e.key == value ? context.colors.onPrimary : context.colors.muted),
+              ),
+          ],
+        ),
+      );
 }
 
 /// Opens a web page over the app. Replaced in tests.

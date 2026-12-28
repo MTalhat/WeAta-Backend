@@ -118,7 +118,7 @@ class _MineViewState extends LoaderState<_MineView> {
   @override
   Widget build(BuildContext context) {
     final list = reports;
-    return page(title: 'Campus Reports', subtitle: 'Only you see your reports. AI routes them to the right team.', action: widget.tabs, children: [
+    return page(title: 'Campus Reports', action: widget.tabs, children: [
       Panel(children: [
         PhotoBox(photo: photo, label: 'Add a photo (required)', onChanged: (p) => setState(() => photo = p)),
         Btn(spot == null ? 'Choose location on map' : 'Near ${spot!.place}', choose, tone: spot == null ? Tone.neutral : Tone.success, tonal: true, icon: Icons.location_on_outlined),
