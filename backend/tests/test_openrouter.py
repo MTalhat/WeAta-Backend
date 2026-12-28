@@ -242,3 +242,103 @@ class OpenRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(auth.exception.allow_fallback)
         self.assertFalse(llm.get_ai_status()["budget_exhausted"])
         self.assertEqual(len(self.requests), 1)
+
+    async def test_demo_exception_requires_both_launcher_and_current_task(self):
+        os.environ["LLM_BUDGET_USD"] = "0"
+        self.assertFalse(llm.DEMO_UNCAPPED_CHAT)
+        with llm.chat_session():
+            with self.assertRaises(llm.LLMBudgetError):
+                await llm.completion(PAYLOAD)
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True):
+            with self.assertRaises(llm.LLMBudgetError):
+                await llm.completion({**PAYLOAD, "DEMO_UNCAPPED_CHAT": True, "chat_session": True})
+            self.answers = [result(), result()]
+            with llm.chat_session():
+                self.assertEqual((await llm.completion(PAYLOAD))["content"], "ok")
+                with self.assertRaises(llm.LLMBudgetError):
+                    await asyncio.create_task(llm.completion(PAYLOAD))
+                with llm.chat_session():
+                    pass
+                self.assertEqual((await llm.completion(PAYLOAD))["content"], "ok")
+            with self.assertRaises(llm.LLMBudgetError):
+                await llm.completion(PAYLOAD)
+        self.assertEqual(len(self.requests), 2)
+        self.assertTrue(llm.get_ai_status()["budget_exhausted"])
+
+    async def test_demo_cost_and_reservations_leave_quota_for_concurrent_paid_turns(self):
+        os.environ["LLM_BUDGET_USD"] = "0.004"
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def pending():
+            started.set()
+            await release.wait()
+            return result(cost=0.005)
+
+        async def demo_chat():
+            with llm.chat_session():
+                await llm.completion({**PAYLOAD, "max_tokens": 8192})
+
+        self.answers = [pending, result(cost=0.0001), result(cost=0.0001)]
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True):
+            demo = asyncio.create_task(demo_chat())
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                self.assertGreater(llm.usage_snapshot()["reserved"], 0.004)
+                await llm.completion(PAYLOAD)
+            finally:
+                release.set()
+                await demo
+            await llm.completion(PAYLOAD)
+            usage = llm.usage_snapshot()
+            self.assertEqual((usage["calls"], usage["cost"], usage["reserved"]), (3, 0.0052, 0))
+            self.assertEqual(usage["models"][EMBER]["cost"], 0.0052)
+            os.environ["LLM_BUDGET_USD"] = "0.0002"
+            with self.assertRaises(llm.LLMBudgetError):
+                await llm.completion(PAYLOAD)
+            self.assertFalse(llm.get_ai_status()["budget_exhausted"])
+        self.assertTrue(llm.get_ai_status()["budget_exhausted"])
+
+    async def test_unpriced_demo_is_counted_and_error_restores_capped_context(self):
+        os.environ["LLM_BUDGET_USD"] = "0.004"
+        self.answers = [result(cost=None), result(cost=0.0001)]
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True):
+            with self.assertRaisesRegex(llm.LLMUnavailableError, "Missing price receipt"):
+                with llm.chat_session():
+                    await llm.completion({**PAYLOAD, "max_tokens": 8192})
+            await llm.completion(PAYLOAD)
+            with self.assertRaises(llm.LLMBudgetError):
+                await llm.completion({**PAYLOAD, "max_tokens": 8192})
+        usage = llm.usage_snapshot()
+        self.assertEqual((usage["unpriced"], usage["calls"], usage["cost"]), (1, 2, 0.0001))
+        self.assertGreater(usage["reserved"], 0.004)
+
+    async def test_demo_health_checks_credentials_even_with_zero_quota(self):
+        os.environ["LLM_BUDGET_USD"] = "0"
+        self.answers = [httpx.Response(200), httpx.Response(401)]
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True):
+            self.assertFalse(llm.get_ai_status()["budget_exhausted"])
+            self.assertTrue(await llm.check_llm_health(force=True))
+            with llm.chat_session(), self.assertRaises(llm.LLMUnavailableError) as auth:
+                await llm._chat(TEXT, "demo")
+            self.assertNotIsInstance(auth.exception, llm.LLMBudgetError)
+            self.assertFalse(auth.exception.allow_fallback)
+            self.assertFalse(await llm.check_llm_health())
+            self.key.return_value = ""
+            with llm.chat_session(), self.assertRaises(llm.LLMUnavailableError):
+                await llm.completion(PAYLOAD)
+        self.assertEqual([r.method for r in self.requests], ["GET", "POST"])
+
+    async def test_demo_retains_price_privacy_guards_and_single_fallback(self):
+        os.environ["LLM_BUDGET_USD"] = "0"
+        self.answers = [httpx.Response(429), httpx.Response(429), result(QWEN), result(GLIMMER)]
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True), llm.chat_session():
+            self.assertEqual((await llm._chat(TEXT, "demo"))[0], "ok")
+            self.assertEqual((await llm._chat(TEXT, "memory", role="background"))[0], "ok")
+            with self.assertRaises(llm.LLMUnavailableError) as rejection:
+                await llm.completion({**PAYLOAD, "messages": [{"role": "user", "content": FIXTURE}]})
+            self.assertNotIsInstance(rejection.exception, llm.LLMBudgetError)
+        sent = [json.loads(r.content) for r in self.requests]
+        self.assertEqual([b["model"] for b in sent], [EMBER, EMBER, QWEN, GLIMMER])
+        self.assertTrue(all(b["provider"]["data_collection"] == "deny" for b in sent))
+        self.assertEqual(sent[0]["provider"]["max_price"], {"prompt": 0.15, "completion": 0.75})
+        self.assertEqual(llm.usage_snapshot()["cost"], 0.0002)

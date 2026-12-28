@@ -21,6 +21,7 @@ class OrchestraTest(Base):
         self.api = self.enterContext(TestClient(app))
         self.enterContext(patch.dict(os.environ, LLM_ROLE_CHAT=EMBER, LLM_ROLE_FALLBACK=QWEN,
                                     LLM_AGENT_USE_FALLBACK="0"))
+        self.real_chat = llm._chat
         self.extract = self.enterContext(patch.object(llm, "_chat", return_value=self.facts(
             "Sabahları çalışamıyorum", "günde 1 saat ayırabilirim")))
         self.key = self.enterContext(patch.object(llm, "_api_key", return_value="synthetic-provider", create=True))
@@ -277,6 +278,40 @@ class OrchestraTest(Base):
                 events = self.chat(prompt, {"tool_calls": [bad]}, {"content": "Konu tekrarı ile başla."})
                 self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
                 self.assertFalse(any(a.get("action") for e in events for a in e.get("actions", [])))
+
+    def test_demo_stream_and_memory_ignore_quota_but_still_record_calls(self):
+        text = "Matematikte zorlanıyorum"
+        self.extract.side_effect = self.real_chat
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True, create=True), \
+                patch.dict(os.environ, LLM_BUDGET_USD="0", LLM_ROLE_BACKGROUND="meta/muse-glimmer-1.5"):
+            events = self.chat(text, {"content": "Anladım."}, {"content": self.facts(text)[0]})
+            self.assertEqual([r["model"] for r in self.requests], [EMBER, "meta/muse-glimmer-1.5"])
+            self.assertEqual(next(e for e in events if e["type"] == "answer")["reply"], "Anladım.")
+            self.assertEqual(events[-1]["type"], "memory")
+            self.assertEqual(events[-1]["records"][0]["text"], text + ".")
+            status = self.get("/api/ai/status")
+            self.assertTrue(status["online"])
+            self.assertFalse(status["budget_exhausted"])
+            self.assertEqual(status["usage"]["calls"], 2)
+
+    def test_demo_non_streaming_chat_and_backup_ignore_quota_but_still_require_auth(self):
+        with patch.object(llm, "DEMO_UNCAPPED_CHAT", True, create=True), patch.dict(os.environ, LLM_BUDGET_USD="0"):
+            self.replies.extend([TimeoutError(), {"content": "Merhaba!"}])
+            reply = self.call("Demo", "POST", "/api/agent/chat", json={"message": "Selam"})
+            self.assertEqual(reply.status_code, 200)
+            self.assertTrue(reply.json()["fallback"])
+            self.assertEqual([r["model"] for r in self.requests], [EMBER, QWEN])
+            self.key.return_value = ""
+            self.assertEqual(self.chat("Selam")[-1], {"type": "error", "text": "Yapay zekâ bağlı değil"})
+            self.assertEqual(len(self.requests), 2)
+
+    def test_browser_cannot_remove_evaluation_quota(self):
+        with patch.dict(os.environ, LLM_BUDGET_USD="0"):
+            self.assertFalse(getattr(llm, "DEMO_UNCAPPED_CHAT", False))
+            reply = self.call("Demo", "POST", "/api/agent/chat",
+                              json={"message": "Selam", "DEMO_UNCAPPED_CHAT": True})
+            self.assertIn(reply.status_code, (422, 503))
+            self.assertEqual(self.requests, [])
 
     def test_budget_is_distinct_from_offline_in_chat_stream_and_status(self):
         with patch.dict(os.environ, LLM_BUDGET_USD="0.30"):

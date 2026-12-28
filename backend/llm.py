@@ -9,7 +9,9 @@ import threading
 import os
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +103,24 @@ def _limit() -> float:
     return value if math.isfinite(value) and value >= 0 else 0.0
 
 
+# Only the server launcher may enable this. No request or environment switch.
+DEMO_UNCAPPED_CHAT = False
+_chat_task: ContextVar[asyncio.Task | None] = ContextVar("chat_task", default=None)
+
+
+@contextmanager
+def chat_session() -> Iterator[None]:
+    """Scope the demo exemption to the current task, including nested calls."""
+    if not DEMO_UNCAPPED_CHAT:
+        yield
+        return
+    token = _chat_task.set(asyncio.current_task())
+    try:
+        yield
+    finally:
+        _chat_task.reset(token)
+
+
 class _Meter:
     """Reserve before dispatch so even concurrent turns share one process budget."""
 
@@ -109,6 +129,7 @@ class _Meter:
         self.slots = asyncio.Semaphore(4)
         self.queued = self.running = 0
         self.cost = self.reserved = self.rejected_estimate = 0.0
+        self.demo_cost = self.demo_reserved = 0.0
         self.last_ms = None
         self.auth_failed = False
         self.health = False
@@ -118,28 +139,39 @@ class _Meter:
             for model in _PRICES
         }
 
+    def _quota_used(self):
+        return round(self.cost - self.demo_cost + self.reserved - self.demo_reserved, 9)
+
     def budget_exhausted(self):
         # A positive remainder can still be too small. Recheck when pending calls settle.
         with self.lock:
-            used = round(self.cost + self.reserved, 9)
+            used = self._quota_used()
             limit = _limit()
             return used >= limit or round(used + self.rejected_estimate, 9) > limit
 
-    def check_budget(self, estimate):
+    def check_budget(self, estimate) -> bool:
         if self.auth_failed:
             raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
-        if round(self.cost + self.reserved + estimate, 9) > _limit():
+        # ContextVar values propagate to new tasks. The task identity must also match.
+        if DEMO_UNCAPPED_CHAT and _chat_task.get() is not None and _chat_task.get() is asyncio.current_task():
+            return True
+        if round(self._quota_used() + estimate, 9) > _limit():
             self.rejected_estimate = estimate
             raise LLMBudgetError()
+        return False
 
     def reserve(self, model, estimate):
         with self.lock:
-            self.check_budget(estimate)
-            self.rejected_estimate = 0.0
+            demo = self.check_budget(estimate)
+            if demo:
+                self.demo_reserved = round(self.demo_reserved + estimate, 9)
+            else:
+                self.rejected_estimate = 0.0
             self.reserved = round(self.reserved + estimate, 9)
             self.models[model]["calls"] += 1
+            return demo
 
-    def finish(self, model, estimate, cost, success, elapsed):
+    def finish(self, model, estimate, cost, success, elapsed, *, demo):
         with self.lock:
             record = self.models[model]
             record["success"] += int(success)
@@ -149,6 +181,9 @@ class _Meter:
                 # No receipt after dispatch, e.g. a timeout. Keep the reservation.
                 record["unpriced"] += 1
                 return
+            if demo:
+                self.demo_reserved = round(self.demo_reserved - estimate, 9)
+                self.demo_cost = round(self.demo_cost + cost, 9)
             self.reserved = round(self.reserved - estimate, 9)
             self.cost = round(self.cost + cost, 9)
             record["cost"] = round(record["cost"] + cost, 9)
@@ -178,7 +213,7 @@ def get_ai_status() -> dict[str, Any]:
         "queued": _meter.queued,
         "last_latency_ms": _meter.last_ms,
         "usage": usage_snapshot(),
-        "budget_exhausted": _meter.budget_exhausted(),
+        "budget_exhausted": not DEMO_UNCAPPED_CHAT and _meter.budget_exhausted(),
     }
 
 
@@ -195,7 +230,7 @@ async def check_llm_health(force: bool = False) -> bool:
         key = _credentials()
     except LLMUnavailableError:
         return False
-    if model_for("chat") not in _PRICES or _meter.budget_exhausted():
+    if model_for("chat") not in _PRICES or (not DEMO_UNCAPPED_CHAT and _meter.budget_exhausted()):
         return False
     if not force and (_meter.auth_failed or (0 < _meter.checked_at and time.monotonic() - _meter.checked_at < 30)):
         return _meter.health and not _meter.auth_failed
@@ -310,7 +345,7 @@ def _visible_message(result, model, key, tools):
 
 
 async def _post(client, model, body, key, estimate, tools, can_retry):
-    _meter.reserve(model, estimate)
+    demo = _meter.reserve(model, estimate)
     started = time.perf_counter()
     cost, success = None, False
     try:
@@ -339,7 +374,7 @@ async def _post(client, model, body, key, estimate, tools, can_retry):
         _meter.checked_at = time.monotonic()
         return message
     finally:
-        _meter.finish(model, estimate, cost, success, round((time.perf_counter() - started) * 1000))
+        _meter.finish(model, estimate, cost, success, round((time.perf_counter() - started) * 1000), demo=demo)
 
 
 async def completion(payload: dict[str, Any]) -> dict[str, Any]:

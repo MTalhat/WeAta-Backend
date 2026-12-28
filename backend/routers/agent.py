@@ -1669,7 +1669,8 @@ _learning: set[asyncio.Task] = set()
 def _learn_later(message: str) -> asyncio.Task:
     async def learn_safely():
         try:
-            return await memory_records.learn(message)
+            with llm.chat_session():
+                return await memory_records.learn(message)
         except Exception:
             # A background failure must not replace a verified reply or expose the message.
             return []
@@ -1684,7 +1685,8 @@ def _learn_later(message: str) -> asyncio.Task:
 async def api_agent_chat(body: ChatBody):
     token = _on_fallback.set(False)
     try:
-        result = await _chat_turn(body)
+        with llm.chat_session():
+            result = await _chat_turn(body)
         if _progress.get() is None:
             _learn_later(body.message)
         return result
