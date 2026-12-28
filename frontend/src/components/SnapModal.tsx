@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Camera, CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react'
-import { apiForm, BUILDINGS, compressImage } from '../api'
+import { apiForm, BUILDINGS, compressImage, getActiveUser } from '../api'
 
 interface Props {
   open: boolean
@@ -40,7 +40,8 @@ export default function SnapModal({ open, onClose, onRouted }: Props) {
       fd.append('building', building)
       fd.append('location', location)
       fd.append('note', note)
-      const res = await apiForm('/api/snap', fd)
+      const uid = getActiveUser()
+      const res = await apiForm('/api/snap', fd, uid ? { 'X-User-Id': encodeURIComponent(uid) } : undefined)
       setResult(res)
     } catch (err: any) {
       setError(err.message || 'Failed to analyze photo')

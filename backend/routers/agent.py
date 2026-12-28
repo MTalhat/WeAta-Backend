@@ -40,6 +40,7 @@ router = APIRouter(prefix="/api/agent", tags=["Campus Agent"], dependencies=[Dep
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 MAX_STEPS = 6
 _progress = ContextVar("progress", default=None)
+_streamed_live = ContextVar("streamed_live", default=False)
 PLACEHOLDER = re.compile(r"\[[^\[\]]{2,40}\]|_{3,}|\.{4,}")
 
 
@@ -160,12 +161,27 @@ def prepare_complaint(conn, args):
 
 
 def finish_complaint(conn, args):
+    now = iso_now()
     cur = conn.execute(
         """INSERT INTO complaints
            (title, category, severity, summary, suggested_team, building, location_text, cluster_id, created_at)
            VALUES (?, 'facility', 2, ?, 'Facilities', ?, ?, ?, ?)""",
-        (args.description[:90], args.description, args.location, args.location, secrets.token_hex(10), iso_now()))
-    return {"message": f"Demo arıza bildirimi kaydedildi (#{cur.lastrowid})."}
+        (args.description[:90], args.description, args.location, args.location, secrets.token_hex(10), now))
+    cid = cur.lastrowid
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='complaint_events'").fetchone():
+        conn.execute(
+            "INSERT INTO complaint_events (complaint_id, status, actor, note, created_at) VALUES (?,?,?,?,?)",
+            (cid, "open", "system", None, now),
+        )
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='complaint_reports'").fetchone():
+        joined = conn.execute("SELECT COALESCE(MAX(id), 0) FROM complaint_events").fetchone()[0]
+        conn.execute(
+            """INSERT INTO complaint_reports
+               (complaint_id, user_id, note, image_path, title, summary, category, severity, priority, building, location_text, ai_status, needs_review, initial_status, joined_event_id, created_at)
+               VALUES (?,?,?,?,?,?,?,2,4,?,?,'ok',0,'open',?,?)""",
+            (cid, student(), args.description, None, args.description[:90], args.description, "facility", args.location, args.location, joined, now),
+        )
+    return {"message": f"Demo arıza bildirimi kaydedildi (#{cid})."}
 
 
 class CampusArgs(SearchArgs):
@@ -283,7 +299,7 @@ def exam_question(conn, args):
 
 
 class PageArgs(Strict):
-    page: Literal["clubs", "library", "meal", "lost-found", "complaints", "study", "agent", "home", "rag"]
+    page: Literal["clubs", "library", "meal", "lost-found", "complaints", "study", "exam_prep", "agent", "home"]
 
 
 def open_page(conn, args):
@@ -1074,16 +1090,17 @@ def _record(name, result):
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     if tools:
         payload: dict[str, Any] = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 900,
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 600,
             "chat_template_kwargs": {"enable_thinking": False},
         }
         include_dialogue = messages[-1]["role"] != "system"
         payload |= {"tools": [*tools, _DIALOGUE] if include_dialogue else tools,
-                    # With a free first choice the model sometimes invents an exam date or a club instead of a lookup.
-                    "tool_choice": "auto" if messages[-1]["role"] == "tool" else "required"}
+                    # llama.cpp's GBNF grammar for "required" blocks <|im_end|> on casual replies.
+                    # Keep "required" only on verifier retries.
+                    "tool_choice": "required" if messages[-1]["role"] == "system" else "auto"}
     else:
         payload = {
-            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 900,
+            "model": llm.LLM_MODEL, "messages": messages, "temperature": 0.4, "max_tokens": 600,
             "chat_template_kwargs": {"enable_thinking": False},
         }
         if not any(m["role"] == "tool" for m in messages):
@@ -1125,11 +1142,61 @@ def _dedupe_reply(text: str) -> str:
 async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     """One tool-enabled completion through the shared single-slot lock (llama-server needs --jinja)."""
     payload = completion_payload(messages, tools)
+    queue = _progress.get()
+    if queue is None:
+        async with llm._llm_lock:
+            async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
+                r = await client.post(f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                r.raise_for_status()
+                return r.json()["choices"][0]["message"]
+    # Live SSE streaming straight from llama-server for instant TTFT.
+    stream_payload = {**payload, "stream": True}
+    content_parts: list[str] = []
+    tc_acc: dict[int, dict[str, Any]] = {}
+    emitted_any = False
     async with llm._llm_lock:
         async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
-            r = await client.post(f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]
+            async with client.stream("POST", f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=stream_payload) as r:
+                r.raise_for_status()
+                async for raw_line in r.aiter_lines():
+                    if not raw_line or not raw_line.startswith("data:"):
+                        continue
+                    data_str = raw_line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    if tc_list := delta.get("tool_calls"):
+                        for tc in tc_list:
+                            idx = int(tc.get("index") or 0)
+                            entry = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                            if tc.get("id"):
+                                entry["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                entry["function"]["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                entry["function"]["arguments"] += fn["arguments"]
+                    elif (text_piece := delta.get("content")):
+                        content_parts.append(text_piece)
+                        if not tc_acc:
+                            queue.put_nowait({"type": "delta", "text": text_piece})
+                            emitted_any = True
+    if emitted_any and not tc_acc:
+        _streamed_live.set(True)
+    msg: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
+    if tc_acc:
+        msg["tool_calls"] = [tc_acc[k] for k in sorted(tc_acc)]
+    return msg
+
+
+_default_complete = _complete
 
 
 @router.post("/run")
@@ -1459,10 +1526,14 @@ async def api_agent_chat(body: ChatBody):
         return response(refusal)
     cards = _cards()
     english = body.language == "en"
-    context = _context(body.history, cards)
     said = club_records.fold(" ".join([*(t.content for t in body.history if t.role == "user"), body.message]))
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n" + json.dumps(context, ensure_ascii=False)}]
+    # Keep Message #0 frozen (date-only) so llama-server reuses the full multi-turn KV prefix.
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT + "\n" + json.dumps({"bugün": f"{utc_now():%A %Y-%m-%d}"}, ensure_ascii=False)}
+    ]
     messages.extend(t.model_dump() for t in body.history)
+    if cards:
+        messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps([{c["kind"]: c["payload"]} for c in cards], ensure_ascii=False)})
     messages.append({"role": "user", "content": body.message})
     retry = False
     answer = ""
@@ -1535,19 +1606,21 @@ def _last_status():
 
 
 async def _stream_events(body):
-    started = time.perf_counter()
     yield {"type": "status", "text": "Sorunu inceliyorum…"}
 
-    # Only expose status while tools are running. Wait for the server-side ledger
-    # check before releasing any words about a student's records or an action.
     queue = asyncio.Queue()
+    live_flag = {"used": False}
 
     async def complete():
-        handle = _progress.set(queue)
+        h_prog = _progress.set(queue)
+        h_live = _streamed_live.set(False)
         try:
-            return await api_agent_chat(body)
+            res = await api_agent_chat(body)
+            live_flag["used"] = _streamed_live.get()
+            return res
         finally:
-            _progress.reset(handle)
+            _streamed_live.reset(h_live)
+            _progress.reset(h_prog)
             queue.put_nowait(None)
 
     task = asyncio.create_task(complete())
@@ -1555,8 +1628,9 @@ async def _stream_events(body):
         while (event := await queue.get()) is not None:
             yield event
         result = await task
-        for word in re.findall(r"\S+\s*|\s+", result["reply"]):
-            yield {"type": "delta", "text": word}
+        if not live_flag["used"]:
+            for word in re.findall(r"\S+\s*|\s+", result["reply"]):
+                yield {"type": "delta", "text": word}
         yield {"type": "answer", **result}
     except HTTPException:
         yield {"type": "error", "text": "Model bağlantısı kurulamadı. Hızlı işlemleri kullanabilirsin."}

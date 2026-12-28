@@ -26,7 +26,7 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
   const [pings, setPings] = useState<any[]>([])
   const [curriculum, setCurriculum] = useState<any>(null)
   const [duration, setDuration] = useState(25)
-  const [course, setCourse] = useState('Veri Yapıları ve Algoritmalar')
+  const [course, setCourse] = useState('')
   const [collabEnabled, setCollabEnabled] = useState(false)
   const [collabNote, setCollabNote] = useState('')
   const [secondsLeft, setSecondsLeft] = useState(0)

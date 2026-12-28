@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api.dart';
 import 'flow_bar.dart';
 import 'logo.dart';
+import 'notify.dart';
 import 'screens/agent.dart';
 import 'screens/clubs.dart';
 import 'screens/complaints.dart';
@@ -73,6 +77,61 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   AppTab tab = AppTab.home;
   String? deskId, deskCode;
+  StreamSubscription<Json>? _globalLive;
+  String _lfId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    notify.requestPermission();
+    Future.wait([watcherId(), asLostFound()]).then((res) {
+      if (!mounted) return;
+      final w = res[0] as String;
+      final lf = (res[1] as Map<String, String>)['X-User-Id'] ?? '';
+      _lfId = lf;
+      final ids = lf.isNotEmpty && lf != w ? '$w,$lf' : w;
+      _globalLive = liveEvents(ids).listen(_onGlobalEvent);
+    });
+  }
+
+  @override
+  void dispose() {
+    _globalLive?.cancel();
+    super.dispose();
+  }
+
+  void _banner(String text, AppTab target) {
+    if (!mounted) return;
+    HapticFeedback.vibrate();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr(text)),
+        action: SnackBarAction(label: tr('Open'), onPressed: () => go(target)),
+      ),
+    );
+  }
+
+  void _onGlobalEvent(Json ev) {
+    final type = '${ev['type']}';
+    if (type == 'seat_opened') {
+      final label = '${ev['label'] ?? ev['table_id'] ?? 'Desk'}';
+      final body = '$label just opened up! Tap to scan & claim.';
+      notify.show(id: 2100 + label.hashCode.abs() % 500, title: 'Desk opened!', body: body);
+      if (tab != AppTab.library) _banner('$label just opened up!', AppTab.library);
+    } else if (type == 'lf_match') {
+      final mid = (ev['match_id'] is num) ? (ev['match_id'] as num).toInt() : 0;
+      notify.show(id: 3000 + mid, title: 'Lost & Found match!', body: 'A match was found for your listing. Open chat to arrange pickup.');
+      if (tab != AppTab.lostFound) _banner('A match was found', AppTab.lostFound);
+    } else if (type == 'lf_message') {
+      final mid = (ev['match_id'] is num) ? (ev['match_id'] as num).toInt() : 0;
+      final msg = ev['message'];
+      if (msg is Json && '${msg['sender_id']}' != _lfId && '${msg['sender_id']}' != 'system' && mid != notify.activeLfChatMatchId) {
+        final preview = '${msg['content'] ?? 'New message'}';
+        notify.show(id: 4000 + mid, title: 'Lost & Found message', body: preview);
+        if (tab != AppTab.lostFound) _banner('New message about your match', AppTab.lostFound);
+      }
+    }
+  }
 
   void go(AppTab next) => setState(() {
         tab = next;
@@ -130,7 +189,7 @@ class _ShellState extends State<Shell> {
               }),
             ),
           AppTab.clubs => const ClubsScreen(),
-          AppTab.examPrep => const ExamPrepScreen(),
+          AppTab.examPrep => ExamPrepScreen(onOpenAgent: () => go(AppTab.agent)),
         }),
         bottomNavigationBar: FlowBar(home: place(AppTab.home), others: [for (final t in _flowing) place(t)]),
       ),

@@ -208,6 +208,9 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         const search = results.find(r => r.tool.startsWith('search_'))
         setFocus(item?.club_id || item?.event_id || search?.data?.[0]?.id || (search?.tool === 'search_events' ? 'ETKINLIK' : ''))
         setClubs(true)
+      } else if (page === 'exam_prep') {
+        setClubs(false)
+        setView('exam')
       } else if (page && ['home', 'agent', 'library', 'meal', 'rag', 'lost-found', 'complaints', 'study'].includes(page)) {
         setClubs(false)
         onPage((page === 'meal' ? 'yogunluk' : page === 'rag' ? 'agent' : page) as Page) // the agent still calls the crowd tab "meal"

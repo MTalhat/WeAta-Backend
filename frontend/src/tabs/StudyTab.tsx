@@ -157,6 +157,10 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
           if (payload === '[DONE]') continue
           try {
             const obj = JSON.parse(payload)
+            if (obj.error) {
+              setPlan(`Error: ${obj.error}`)
+              return
+            }
             if (obj.token) {
               acc += obj.token
               setPlan(acc)
@@ -424,8 +428,8 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-white text-sm">{f.course}</span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${f.days_left <= 3 ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300'}`}>
-                    {f.days_left <= 0 ? 'Today!' : `in ${f.days_left}d`}
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${f.days_left < 0 ? 'bg-slate-700/60 text-slate-300' : f.days_left <= 3 ? 'bg-rose-500/20 text-rose-300' : 'bg-cyan-500/20 text-cyan-300'}`}>
+                    {f.days_left < 0 ? 'Past' : f.days_left === 0 ? 'Today!' : `in ${f.days_left}d`}
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-400">{f.exam_date} at {f.exam_time} {f.location ? `· ${f.location}` : ''}</div>

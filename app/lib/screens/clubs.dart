@@ -114,7 +114,8 @@ class _ClubsScreenState extends LoaderState<ClubsScreen> {
                 const Pill('Pending', tone: Tone.warning),
               ]),
               for (final entry in details.entries)
-                small('${entry.key}: ${entry.value is List ? (entry.value as List).join(', ') : entry.value}', tone: Tone.neutral),
+                if (entry.key != 'operation')
+                  small('${entry.key}: ${entry.value is List ? (entry.value as List).join(', ') : entry.value}', tone: Tone.neutral),
               Row(children: [
                 Expanded(child: Btn('Approve', busy ? null : () => decide('approve'), busy: busy, icon: Icons.check)),
                 const SizedBox(width: 8),

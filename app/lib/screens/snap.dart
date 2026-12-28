@@ -36,7 +36,7 @@ class _SnapFormState extends State<_SnapForm> {
       error = null;
     });
     try {
-      final res = await apiForm('/api/snap', {'building': building, 'location': spot.text, 'note': note.text}, image: photo);
+      final res = await apiForm('/api/snap', {'building': building, 'location': spot.text, 'note': note.text}, image: photo, headers: await asMe());
       if (mounted) setState(() => result = res);
     } on ApiError catch (e) {
       if (mounted) setState(() => error = 'The local model did not answer. ${e.message}');

@@ -631,7 +631,10 @@ async def api_complaints_briefing(accept_language: str = Header("")):
     try:
         complaints = [with_priority(r) for r in dict_rows(conn.execute(ISSUE_SELECT).fetchall())]
         complaints.sort(key=lambda r: (-r["priority"], -r["report_count"]))
-        meals = dict_rows(conn.execute("SELECT venue, est_people, est_wait_min, crowd_level FROM meal_pulses ORDER BY id DESC LIMIT 3").fetchall())
+        meals = dict_rows(conn.execute(
+            "SELECT venue, est_people, est_wait_min, crowd_level FROM meal_pulses "
+            "WHERE id IN (SELECT MAX(id) FROM meal_pulses GROUP BY venue) ORDER BY id DESC"
+        ).fetchall())
     finally:
         conn.close()
     ctx = "TICKETS:\n" + "\n".join(

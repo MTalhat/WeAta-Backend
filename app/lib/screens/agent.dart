@@ -21,7 +21,7 @@ const _pages = {
   'home': 'Board',
   'library': 'Library',
   'meal': 'Yoğunluk',
-  'rag': 'Campus Agent',
+  'exam_prep': 'Exam Prep',
   'lost-found': 'Lost & Found',
   'complaints': 'Reports',
   'study': 'Study',

@@ -932,21 +932,7 @@ async def _analyze_found_image_structured(
         '"material": "string|null", "size": "kucuk|orta|buyuk|null", "distinctive_tags": ["tag1", "tag2"]}}'
     )
 
-    # 1. Primary fast path: Google AI Studio Gemini Flash (when GEMINI_API_KEY is configured)
-    if _get_gemini_api_key():
-        try:
-            parsed, ms, used_model = await _call_gemini_json(system_prompt, user_prompt, jpeg_bytes=jpeg_bytes)
-            ai_cat = _normalize_category(parsed.get("category"))
-            if ai_cat == "other" and fallback["category"] != "other":
-                parsed["category"] = fallback["category"]
-            else:
-                parsed["category"] = ai_cat
-            parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
-            return parsed, ms, f"gemini:{used_model}"
-        except Exception:
-            pass
-
-    # 2. Secondary path: Team's local Qwen4-35B-A3B Vision via shared llm.py lock
+    # 1. Primary on-device path: local Qwen4-35B-A3B Vision (no ID/item photos leave the device)
     try:
         data_url = bytes_to_data_url(jpeg_bytes)
         text, ms = await _chat(
@@ -962,6 +948,20 @@ async def _analyze_found_image_structured(
         return parsed, ms, "local_qwen"
     except Exception:
         pass
+
+    # 2. Secondary cloud fallback ONLY if local Qwen4 failed and GEMINI_API_KEY is configured
+    if _get_gemini_api_key():
+        try:
+            parsed, ms, used_model = await _call_gemini_json(system_prompt, user_prompt, jpeg_bytes=jpeg_bytes)
+            ai_cat = _normalize_category(parsed.get("category"))
+            if ai_cat == "other" and fallback["category"] != "other":
+                parsed["category"] = fallback["category"]
+            else:
+                parsed["category"] = ai_cat
+            parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
+            return parsed, ms, f"gemini:{used_model}"
+        except Exception:
+            pass
 
     # 3. Legacy helper fallback if structured local prompt failed
     try:
@@ -1514,7 +1514,8 @@ def _serialize_match(
 def _norm_uid(value: str | None) -> str | None:
     if not value:
         return None
-    s = value.strip()
+    from urllib.parse import unquote
+    s = unquote(value).strip()
     return s if s else None
 
 
@@ -3107,7 +3108,8 @@ async def api_lf_found(
     finally:
         conn.close()
     for ev in created_events:
-        await hub.broadcast({"type": "lf_match", **ev})
+        targets = [u for u in (ev.get("owner_uid"), ev.get("finder_uid")) if u]
+        await hub.send_to_watchers(targets, {"type": "lf_match", **ev})
     return payload
 
 
@@ -3236,7 +3238,8 @@ async def api_lf_lost(
     finally:
         conn.close()
     for ev in created_events:
-        await hub.broadcast({"type": "lf_match", **ev})
+        targets = [u for u in (ev.get("owner_uid"), ev.get("finder_uid")) if u]
+        await hub.send_to_watchers(targets, {"type": "lf_match", **ev})
     return payload
 
 
@@ -3381,7 +3384,8 @@ async def api_send_match_message(
         found_owner = _item_owner_id(conn, match["found_item_id"])
     finally:
         conn.close()
-    await hub.broadcast({
+    targets = [u for u in (lost_owner, found_owner) if u]
+    await hub.send_to_watchers(targets, {
         "type": "lf_message",
         "match_id": match_id,
         "owner_uid": lost_owner,
@@ -3787,7 +3791,8 @@ async def api_lf_check_match(
     finally:
         conn.close()
     for ev in created_events:
-        await hub.broadcast({"type": "lf_match", **ev})
+        targets = [u for u in (ev.get("owner_uid"), ev.get("finder_uid")) if u]
+        await hub.send_to_watchers(targets, {"type": "lf_match", **ev})
     return {"matched": len(matches) > 0, "matches": matches}
 
 
@@ -3818,7 +3823,8 @@ async def api_create_claim(
         claim = dict_row(conn.execute("SELECT * FROM p2p_claims WHERE id=?", (cur.lastrowid,)).fetchone())
     finally:
         conn.close()
-    await hub.broadcast({"type": "lf_match", **ev})
+    targets = [u for u in (ev.get("owner_uid"), ev.get("finder_uid")) if u]
+    await hub.send_to_watchers(targets, {"type": "lf_match", **ev})
     return {"claim": claim, "match_id": ev["match_id"]}
 
 

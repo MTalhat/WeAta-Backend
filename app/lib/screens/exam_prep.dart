@@ -7,7 +7,8 @@ import '../ui.dart';
 const _sampleCourse = 'CS201';
 
 class ExamPrepScreen extends StatefulWidget {
-  const ExamPrepScreen({super.key});
+  const ExamPrepScreen({super.key, this.onOpenAgent});
+  final VoidCallback? onOpenAgent;
 
   @override
   State<ExamPrepScreen> createState() => _ExamPrepScreenState();
@@ -325,6 +326,8 @@ class _ExamPrepScreenState extends LoaderState<ExamPrepScreen> {
         if (courseOptions.isNotEmpty && code != null)
           Pick(value: code!, options: courseOptions, onChanged: selectCourse),
         if (notice != null) Notice(notice!, tone: noticeTone),
+        if (notice != null && noticeTone == Tone.success && notice!.contains('Campus Agent') && widget.onOpenAgent != null)
+          Btn('Open Campus Agent', widget.onOpenAgent, icon: Icons.smart_toy_outlined, tonal: true),
         if (coursePage != null)
           Panel(children: [
             Wrap(spacing: 8, runSpacing: 6, children: [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../api.dart';
+import '../notify.dart';
 import '../ui.dart';
 import 'library.dart';
 import 'lost_found_chat.dart';
@@ -41,6 +42,7 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> with LiveRefres
   void alert(String text, int match) {
     HapticFeedback.vibrate();
     SystemSound.play(SystemSoundType.alert);
+    notify.show(id: 3000 + match, title: 'Lost & Found', body: text);
     update(() => banner = (text: text, match: match));
   }
 
@@ -93,11 +95,13 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> with LiveRefres
   Future<void> chat(int id, String? title) async {
     setState(() {
       chatOpen = id;
+      notify.activeLfChatMatchId = id;
       if (banner?.match == id) banner = null;
     });
     final read = [for (final n in unread) if (n['match_id'] == id) n['id']];
     await openMatchChat(context, id, title: title);
     chatOpen = null;
+    notify.activeLfChatMatchId = null;
     if (!mounted) return;
     await act(() async {
       for (final n in read) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../api.dart';
+import '../notify.dart';
 import '../ui.dart';
 import 'library.dart';
 import 'scan.dart';
@@ -54,6 +55,12 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
         chimed = true;
         SystemSound.play(SystemSoundType.alert);
         HapticFeedback.vibrate();
+        notify.show(
+          id: 2001,
+          title: 'Focus session complete!',
+          body: 'Your timer at ${table?['label'] ?? widget.tableId} finished. Take a break or wrap up.',
+          alarm: true,
+        );
       }
       update(() {});
     });
@@ -105,6 +112,11 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
         collabNote.text = '${session!['collab_note'] ?? ''}';
       }
     });
+    if (mine && session?['status'] == 'focus' && secondsLeft > 0) {
+      notify.schedulePomodoro(Duration(seconds: secondsLeft), '${next['label'] ?? widget.tableId}');
+    } else if (!mine || session?['status'] != 'focus') {
+      notify.cancelPomodoro();
+    }
   }
 
   Future<void> post(String path, Json body) async {
@@ -117,7 +129,12 @@ class _DeskScreenState extends LoaderState<DeskScreen> with LiveRefresh, Widgets
     update(() => busy = false);
   }
 
-  void action(String name, [Json extra = const {}]) => post('$url/action', {'action': name, ...extra});
+  void action(String name, [Json extra = const {}]) {
+    if (name == 'break' || name == 'leave' || name == 'finish' || name == 'end') {
+      notify.cancelPomodoro();
+    }
+    post('$url/action', {'action': name, ...extra});
+  }
 
   /// Takes a free desk, or an abandoned one with [reclaim]. Both need the code from the sticker.
   Future<void> take({bool reclaim = false}) async {

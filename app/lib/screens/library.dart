@@ -15,8 +15,11 @@ mixin LiveRefresh<T extends StatefulWidget> on LoaderState<T> {
   @override
   void initState() {
     super.initState();
-    watcherId().then((id) {
-      if (mounted) _live = liveEvents(id).listen((e) => concerns(e) ? refresh(quiet: true) : null);
+    Future.wait([watcherId(), asLostFound()]).then((res) {
+      final w = res[0] as String;
+      final lf = (res[1] as Map<String, String>)['X-User-Id'] ?? '';
+      final ids = lf.isNotEmpty && lf != w ? '$w,$lf' : w;
+      if (mounted) _live = liveEvents(ids).listen((e) => concerns(e) ? refresh(quiet: true) : null);
     });
   }
 

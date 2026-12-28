@@ -51,12 +51,7 @@ export default function LostFoundTab() {
   const [vAlias, setVAlias] = useState('')
   const [vResult, setVResult] = useState<any>(null)
 
-  // Safe P2P claim modal
-  const [claimItem, setClaimItem] = useState<any>(null)
-  const [claimAlias, setClaimAlias] = useState('')
-  const [claimNote, setClaimNote] = useState('Meet at Student Union lobby')
-
-  const userHeaders = (u = activeUser) => ({ 'X-User-Id': u })
+  const userHeaders = (u = activeUser) => ({ 'X-User-Id': encodeURIComponent(u || '') })
 
   const load = async (u = activeUser) => {
     const data = await apiJson(`/api/lost-found?user_id=${encodeURIComponent(u)}`, {
@@ -256,17 +251,6 @@ export default function LostFoundTab() {
       body: JSON.stringify({ owner_name: vName, id_last4: vLast4, claimant_alias: vAlias || activeUser || vName || 'Owner' }),
     })
     setVResult(res)
-    await load()
-  }
-
-  const submitSafeClaim = async () => {
-    if (!claimItem) return
-    await apiJson('/api/lost-found/claims', {
-      method: 'POST',
-      headers: userHeaders(),
-      body: JSON.stringify({ found_item_id: claimItem.id, claimant_alias: claimAlias || activeUser || 'Owner', handoff_note: claimNote }),
-    })
-    setClaimItem(null)
     await load()
   }
 
@@ -675,18 +659,9 @@ export default function LostFoundTab() {
               </div>
 
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
-                  {(['owner', 'finder'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setChatRole(r)}
-                      className={`px-2.5 py-1 rounded-md font-semibold capitalize transition ${chatRole === r ? 'bg-cyan-500 text-slate-950' : 'text-slate-400'}`}
-                    >
-                      As {r}
-                    </button>
-                  ))}
-                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-semibold capitalize">
+                  {chatRole === 'finder' ? 'Eşyayı Bulan' : 'Eşyayı Arayan'}
+                </span>
                 {!chatLocked && (
                   <button
                     type="button"
@@ -701,7 +676,7 @@ export default function LostFoundTab() {
               <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[180px] max-h-[340px]">
                 {chatMessages.map((msg) => {
                   const isSys = msg.sender_id === 'system'
-                  const mine = !isSys && msg.sender_alias === (getActiveUser() || (chatRole === 'finder' ? 'Finder' : 'Owner'))
+                  const mine = !isSys && String(msg.sender_id || '').trim().toLowerCase() === String(activeUser || '').trim().toLowerCase()
                   if (isSys) {
                     return (
                       <div key={msg.id} className="text-center text-[11px] text-emerald-200/90 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-1.5">
@@ -752,20 +727,6 @@ export default function LostFoundTab() {
           </div>
         )
       })()}
-
-      {claimItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="card-glass w-full max-w-sm rounded-3xl p-5 space-y-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-semibold text-white">Claim {claimItem.public_title}</h3>
-              <button onClick={() => setClaimItem(null)} className="p-1.5 rounded-full bg-slate-800 text-slate-300"><X className="w-4 h-4" /></button>
-            </div>
-            <input value={claimAlias} onChange={(e) => setClaimAlias(e.target.value)} placeholder="Your name/alias" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
-            <input value={claimNote} onChange={(e) => setClaimNote(e.target.value)} placeholder="Pickup spot & time" className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm" />
-            <button onClick={submitSafeClaim} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm">Create P2P Handoff Code</button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

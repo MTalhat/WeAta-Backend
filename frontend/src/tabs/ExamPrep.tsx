@@ -22,7 +22,7 @@ function errorText(e: any): string {
     const { detail } = JSON.parse(e.message)
     return typeof detail === 'string' ? detail : 'Please check the file and try again.'
   } catch {
-    return 'Something went wrong. Please try again.'
+    return e instanceof Error && e.message ? e.message : 'Something went wrong. Please try again.'
   }
 }
 

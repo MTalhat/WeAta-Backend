@@ -464,7 +464,7 @@ async def api_reclaim_table(table_id: str, body: ReclaimBody):
                     """,
                     (old["course_tag"] or "General Study", tid, table["zone"], min(elapsed, old["duration_min"]), old["distraction_count"], old["away_seconds"], score, "pomodoro", iso_now()),
                 )
-        watchers_to_alert = notify_seat_watchers(conn, tid)
+        # Do not alert watchers on reclaim — the desk is immediately re-occupied by the reclaimer.
         collab = 1 if (body.collab_enabled and table["zone"] == "campus") else 0
         collab_note = (body.collab_note or "").strip() if collab else None
         owner_alias = (body.owner_alias or "").strip()[:40] or None
@@ -498,14 +498,6 @@ async def api_reclaim_table(table_id: str, body: ReclaimBody):
         "label": table["label"],
         "by": owner_alias or "Someone",
     })
-    if watchers_to_alert:
-        await hub.send_to_watchers(watchers_to_alert, {
-            "type": "seat_opened",
-            "table_id": tid,
-            "label": table["label"],
-            "building": table["building"],
-            "zone": table["zone"],
-        })
     return {
         "reclaimed": True,
         "table_id": tid,

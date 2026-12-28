@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 
 from db import dict_row, dict_rows, get_conn, iso_now, iso_offset
 from helpers import (
@@ -37,9 +37,11 @@ async def api_overview():
         collab_active = sum(1 for t in tables if t["zone"] == "campus" and t["occupied"] and t["session"]["collab_enabled"])
         soon = [t["session"]["minutes_left"] for t in tables if t["occupied"]]
 
-        meals = dict_rows(conn.execute("SELECT * FROM meal_pulses ORDER BY id DESC").fetchall())
+        meals = dict_rows(conn.execute(
+            "SELECT * FROM meal_pulses WHERE id IN (SELECT MAX(id) FROM meal_pulses GROUP BY venue) ORDER BY id DESC"
+        ).fetchall())
         latest_wait = meals[0]["est_wait_min"] if meals else 0
-        best_meal = min((m for m in meals[:3]), key=lambda x: x["est_wait_min"], default=None)
+        best_meal = min(meals, key=lambda x: x["est_wait_min"], default=None)
         density_summary = {
             "latest_wait_min": latest_wait,
             "best_venue": best_meal["venue"] if best_meal else None,
@@ -74,14 +76,21 @@ async def api_universal_snap(
     location: str = Form("Central Campus"),
     building: str = Form("Engineering Hall"),
     note: str = Form(""),
+    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
 ):
+    from urllib.parse import unquote
+    from routers import yogunluk as yog_mod
+    from routers import lost_found as lf_mod
+
     raw = await read_image_upload(image)
+    viewer_id = unquote(x_user_id).strip() if x_user_id else None
     parsed, ms = await analyze_snap(raw, note)
     route = (parsed.get("route") or "complaint").lower()
     conn = get_conn()
     try:
         if route == "meal":
-            venue = parsed.get("venue") or "Main Dining Hall"
+            known_venues = {"Main Dining Hall", "Engineering Cafe", "North Bistro"}
+            venue = building if building in known_venues else (parsed.get("venue") or "Main Dining Hall")
             est_people = max(0, int(parsed.get("est_people") or 10))
             est_wait = max(0, int(parsed.get("est_wait_min") or max(1, est_people // 3)))
             crowd = parsed.get("crowd_level") if parsed.get("crowd_level") in ("low", "medium", "high") else ("low" if est_wait <= 4 else "medium" if est_wait <= 10 else "high")
@@ -89,10 +98,18 @@ async def api_universal_snap(
                 "INSERT INTO meal_pulses (venue, est_people, est_wait_min, crowd_level, note, created_at, expires_at) VALUES (?,?,?,?,?,?,?)",
                 (venue, est_people, est_wait, crowd, parsed.get("description") or "Live queue snapshot (photo discarded).", iso_now(), iso_offset(minutes=45)),
             )
+            pulse_id = cur.lastrowid
+            yog_mod._ensure_density_table(conn)
+            pct = yog_mod._estimate_density_percent(est_people, est_wait, crowd)
+            conn.execute(
+                "INSERT OR REPLACE INTO density_meta (pulse_id, density_percent, media_type, frame_count, trend, model_used, frames_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (pulse_id, pct, "image", 1, "stable", "local_qwen", "[]", iso_now()),
+            )
             conn.commit()
-            return {"route": "meal", "latency_ms": ms, "privacy_note": "Raw image discarded immediately in RAM.", "record": dict_row(conn.execute("SELECT * FROM meal_pulses WHERE id=?", (cur.lastrowid,)).fetchone())}
+            return {"route": "meal", "latency_ms": ms, "privacy_note": "Raw image discarded immediately in RAM.", "record": dict_row(conn.execute("SELECT * FROM meal_pulses WHERE id=?", (pulse_id,)).fetchone())}
 
         if route == "lost_found":
+            lf_mod._ensure_lf_tables(conn)
             cat = (parsed.get("category") or "other").lower()
             is_sens = 1 if (parsed.get("is_sensitive") or cat in SENSITIVE_CATEGORIES) else 0
             owner_name = parsed.get("private_owner_name") if is_sens else None
@@ -106,25 +123,29 @@ async def api_universal_snap(
             )
             if is_sens and "redacted" not in pub_title.lower():
                 pub_title = f"Sensitive {cat.replace('_', ' ').title()} (Redacted)"
-            # Never store image on disk for sensitive IDs!
             img_path = None if is_sens else await save_safe_image_async(raw, "lf")
             cur = conn.execute(
                 """
                 INSERT INTO lost_found_items
                     (entry_type, category, is_sensitive, public_title, public_description, private_owner_name, private_id_last4, image_path, location_text, building, status, reporter_alias, created_at)
-                VALUES ('found',?,?,?,?,?,?,?,?,?,'open','Campus Snap',?)
+                VALUES ('found',?,?,?,?,?,?,?,?,?,'open',?,?)
                 """,
-                (cat, is_sens, pub_title, pub_desc, owner_name, last4, img_path, location, building, iso_now()),
+                (cat, is_sens, pub_title, pub_desc, owner_name, last4, img_path, location, building, viewer_id or "Campus Snap", iso_now()),
             )
             new_id = cur.lastrowid
-            matches = auto_match_sensitive(conn, new_id, owner_name, last4) if is_sens else 0
+            if viewer_id:
+                conn.execute(
+                    "INSERT OR REPLACE INTO lf_item_meta (item_id, user_id) VALUES (?, ?)",
+                    (new_id, viewer_id),
+                )
+            matches = auto_match_sensitive(conn, new_id, owner_name, last4) if is_sens else len(lf_mod.find_matches(conn, new_id, min_score=60.0, persist=True))
             conn.commit()
             row = dict_row(conn.execute("SELECT * FROM lost_found_items WHERE id=?", (new_id,)).fetchone())
             return {
                 "route": "lost_found",
                 "latency_ms": ms,
                 "auto_matches_created": matches,
-                "privacy_note": "Sensitive ID detected — photo dropped and owner name hidden from public feed." if is_sens else "Safe item published openly for peer-to-peer claim.",
+                "privacy_note": "Sensitive ID detected — photo dropped and owner name hidden from public feed." if is_sens else "Safe item saved privately — only you and a match can see it.",
                 "record": public_lf_item(row),
             }
 
@@ -134,26 +155,45 @@ async def api_universal_snap(
         summary = parsed.get("description") or note or "Reported via Campus Snap."
         team = parsed.get("suggested_team") or "Campus Facilities"
         cluster = make_cluster_id(building, cat, title)
+        now = iso_now()
         existing = conn.execute(
             "SELECT * FROM complaints WHERE cluster_id=? AND status != 'resolved' ORDER BY id DESC LIMIT 1",
             (cluster,),
         ).fetchone()
         if existing:
+            comp_id = existing["id"]
             conn.execute(
                 "UPDATE complaints SET report_count=report_count+1, severity=MAX(severity, ?) WHERE id=?",
-                (sev, existing["id"]),
+                (sev, comp_id),
             )
-            conn.commit()
-            return {"route": "complaint", "deduplicated": True, "latency_ms": ms, "record": dict_row(conn.execute("SELECT * FROM complaints WHERE id=?", (existing["id"],)).fetchone())}
-        img_path = await save_safe_image_async(raw, "cmp")
-        cur = conn.execute(
-            """
-            INSERT INTO complaints (title, category, severity, summary, suggested_team, image_path, building, location_text, cluster_id, report_count, status, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,1,'open',?)
-            """,
-            (title, cat, sev, summary, team, img_path, building, location, cluster, iso_now()),
-        )
+            dedup = True
+            status_val = existing["status"]
+        else:
+            img_path = await save_safe_image_async(raw, "cmp")
+            comp_id = conn.execute(
+                """
+                INSERT INTO complaints (title, category, severity, summary, suggested_team, image_path, building, location_text, cluster_id, report_count, status, created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,1,'open',?)
+                """,
+                (title, cat, sev, summary, team, img_path, building, location, cluster, now),
+            ).lastrowid
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='complaint_events'").fetchone():
+                conn.execute(
+                    "INSERT INTO complaint_events (complaint_id, status, actor, note, created_at) VALUES (?,?,?,?,?)",
+                    (comp_id, "open", "system", None, now),
+                )
+            dedup = False
+            status_val = "open"
+        if viewer_id and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='complaint_reports'").fetchone():
+            joined = conn.execute("SELECT COALESCE(MAX(id), 0) FROM complaint_events").fetchone()[0] if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='complaint_events'").fetchone() else 0
+            rec_img = conn.execute("SELECT image_path FROM complaints WHERE id=?", (comp_id,)).fetchone()[0]
+            conn.execute(
+                """INSERT INTO complaint_reports
+                   (complaint_id, user_id, note, image_path, title, summary, category, severity, priority, building, location_text, ai_status, needs_review, initial_status, joined_event_id, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (comp_id, viewer_id, note or summary, rec_img, title, summary, cat, sev, min(10, sev * 2), building, location, "ok", 0, status_val, joined, now),
+            )
         conn.commit()
-        return {"route": "complaint", "deduplicated": False, "latency_ms": ms, "record": dict_row(conn.execute("SELECT * FROM complaints WHERE id=?", (cur.lastrowid,)).fetchone())}
+        return {"route": "complaint", "deduplicated": dedup, "latency_ms": ms, "record": dict_row(conn.execute("SELECT * FROM complaints WHERE id=?", (comp_id,)).fetchone())}
     finally:
         conn.close()

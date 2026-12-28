@@ -10,13 +10,14 @@ class RealtimeHub:
     """In-memory WebSocket broadcast hub for instant phone <-> PC state updates."""
 
     def __init__(self) -> None:
-        self._connections: dict[WebSocket, str | None] = {}
+        self._connections: dict[WebSocket, set[str]] = {}
         self._lock = asyncio.Lock()
 
     async def connect(self, ws: WebSocket, user_id: str | None = None) -> None:
         await ws.accept()
+        ids = {u.strip().lower() for u in (user_id or "").split(",") if u.strip()}
         async with self._lock:
-            self._connections[ws] = (user_id or "").strip().lower() or None
+            self._connections[ws] = ids
 
     async def disconnect(self, ws: WebSocket) -> None:
         async with self._lock:
@@ -41,7 +42,7 @@ class RealtimeHub:
         if not wanted:
             return
         async with self._lock:
-            targets = [ws for ws, uid in self._connections.items() if uid and uid in wanted]
+            targets = [ws for ws, uids in self._connections.items() if uids & wanted]
         dead: list[WebSocket] = []
         for ws in targets:
             try:

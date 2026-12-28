@@ -33,9 +33,9 @@ function errorText(e: any): string {
     const detail = JSON.parse(e.message).detail
     if (typeof detail === 'string') return detail
   } catch {
-    // not JSON
+    // plain message from apiJson
   }
-  return 'Could not reach the server. Please try again.'
+  return e instanceof Error && e.message ? e.message : 'Could not reach the server. Please try again.'
 }
 
 const STATUS: Record<string, { label: string; style: string }> = {
@@ -172,7 +172,7 @@ function StudentView({ setError }: ViewProps) {
               ) : (
                 <>
                   <Camera className="w-6 h-6 text-rose-300 mb-1" />
-                  <span className="text-xs text-slate-300">Add a photo (optional)</span>
+                  <span className="text-xs text-slate-300">Add a photo (required)</span>
                 </>
               )}
               <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) pick(f) }} />
@@ -191,10 +191,10 @@ function StudentView({ setError }: ViewProps) {
               <input aria-label="Exact spot" value={loc} maxLength={120} onChange={(e) => setLoc(e.target.value)} placeholder="Exact spot, e.g. 2nd floor" className={field} />
             </div>
             <textarea aria-label="Description" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="What is wrong?" className={field} />
-            <button onClick={submit} disabled={sending || (!file && !note.trim())} className="w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2">
+            <button onClick={submit} disabled={sending || !file} className="w-full py-3 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2">
               {sending ? <><Loader2 className="w-4 h-4 animate-spin" /> Sending…</> : 'Send Report'}
             </button>
-            <p className="text-[11px] text-slate-500">Your text and photo are analysed by Claude (Anthropic).</p>
+            <p className="text-[11px] text-slate-500">Your text and photo are analysed locally by Qwen4-35B-A3B.</p>
           </div>
         </div>
         {sent && <div role="status" className="text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">{sent}</div>}
