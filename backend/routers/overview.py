@@ -16,7 +16,7 @@ from helpers import (
     sanitize_public_text,
     save_safe_image_async,
 )
-from llm import analyze_snap, check_llm_health, get_ai_status
+from llm import analyze_snap, check_llm_health, get_ai_status, lost_found_model
 
 router = APIRouter(tags=["Overview & Snap"])
 
@@ -100,10 +100,10 @@ async def api_universal_snap(
             )
             pulse_id = cur.lastrowid
             yog_mod._ensure_density_table(conn)
-            pct = yog_mod._estimate_density_percent(est_people, est_wait, crowd)
+            pct = yog_mod._estimate_density_percent(crowd, est_people, est_wait)
             conn.execute(
-                "INSERT OR REPLACE INTO density_meta (pulse_id, density_percent, media_type, frame_count, trend, model_used, frames_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (pulse_id, pct, "image", 1, "stable", "local_qwen", "[]", iso_now()),
+                "INSERT OR REPLACE INTO density_meta (pulse_id, density_percent, media_type, frames_analyzed, trend, model_used) VALUES (?,?,?,?,?,?)",
+                (pulse_id, pct, "image", 1, "steady", lost_found_model()),
             )
             conn.commit()
             return {"route": "meal", "latency_ms": ms, "privacy_note": "Raw image discarded immediately in RAM.", "record": dict_row(conn.execute("SELECT * FROM meal_pulses WHERE id=?", (pulse_id,)).fetchone())}

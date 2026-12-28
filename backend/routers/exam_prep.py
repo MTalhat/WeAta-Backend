@@ -195,7 +195,7 @@ async def write_question(slide: str, earlier: list[str] | None = None) -> Draft:
     if earlier:
         request += "\n\nEARLIER QUESTIONS:\n" + "\n".join(f"- {' '.join(q.split())}" for q in earlier[-8:])
     try:
-        written = await _ask("exam_question", WRITER, request, temperature=0.3, max_tokens=600)
+        written = await _ask("exam_question", WRITER, request, role="chat", temperature=0.3, max_tokens=600)
         if written.get("skip") is True:
             raise NothingToAsk("The slide has nothing to examine.")
         draft = Draft.model_validate(written)
@@ -217,7 +217,8 @@ async def write_question(slide: str, earlier: list[str] | None = None) -> Draft:
     draft = draft.model_copy(update={"options": options, "answer": options.index(right)})
     listed = "\n".join(f"{i}) {' '.join(o.split())}" for i, o in enumerate(options))
     try:
-        check = await _ask("exam_check", CHECKER, f"SLIDE:\n<<<\n{shown}\n>>>\n\nQUESTION: {draft.question}\n{listed}", temperature=0.0, max_tokens=500)
+        check = await _ask("exam_check", CHECKER, f"SLIDE:\n<<<\n{shown}\n>>>\n\nQUESTION: {draft.question}\n{listed}",
+                           role="background", temperature=0.0, max_tokens=500)
         verdicts = [o["correct"] for o in check["options"]]
         contradiction = check["slide_contradicts_itself"]
         if len(verdicts) != 4 or not all(isinstance(v, bool) for v in (*verdicts, contradiction)):
@@ -253,8 +254,8 @@ async def api_question(code: str, body: QuestionBody):
                 if isinstance(err, NothingToAsk):
                     records.leave_out(conn, unit["file_id"], unit["page"])
                 continue
-            except (httpx.HTTPError, KeyError, IndexError) as err:
-                raise HTTPException(503, "The local model is unavailable, so no question could be written.") from err
+            except (httpx.HTTPError, llm.LLMUnavailableError, KeyError, IndexError) as err:
+                raise HTTPException(503, "The model is unavailable, so no question could be written.") from err
             if not conn.execute("SELECT 1 FROM exam_files WHERE id=?", (unit["file_id"],)).fetchone():
                 continue  # the student removed the file while the model was working
             with conn:

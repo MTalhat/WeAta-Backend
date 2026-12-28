@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from db import dict_row, dict_rows, get_conn, iso_now
 from helpers import make_cluster_id, save_safe_image_async
-from llm import analyze_complaint, generate_ops_briefing, load_backend_env, resize_image_bytes
+from llm import analyze_complaint, generate_ops_briefing, load_backend_env, resize_image_bytes, roles_configured
 
 load_backend_env()
 
@@ -376,7 +376,9 @@ def normalize_triage(raw: dict[str, Any], note: str) -> dict[str, Any]:
 
 async def triage(image: bytes | None, note: str, building: str, location: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
     """Never raises for a model problem: the report must be saved either way."""
-    provider = setting("COMPLAINT_LLM_PROVIDER", "local").lower()
+    # Photos must always pass the vision boundary. Keep the optional legacy
+    # provider for text only on installations without role configuration.
+    provider = "local" if image or roles_configured() else setting("COMPLAINT_LLM_PROVIDER", "local").lower()
     try:
         if provider == "anthropic":
             raw = await asyncio.wait_for(triage_anthropic(image, note, building, location, candidates), AI_TOTAL_TIMEOUT)
@@ -648,7 +650,7 @@ async def api_complaints_briefing(accept_language: str = Header("")):
 
     started = time.perf_counter()
     try:
-        if setting("COMPLAINT_LLM_PROVIDER", "local").lower() == "local":
+        if roles_configured() or setting("COMPLAINT_LLM_PROVIDER", "local").lower() == "local":
             text, _ = await generate_ops_briefing(ctx)
         else:
             prompt = (

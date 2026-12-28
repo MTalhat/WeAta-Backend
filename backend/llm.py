@@ -4,10 +4,12 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import re
 import time
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +66,7 @@ _health_cache_ts = 0.0
 
 def get_ai_status() -> dict[str, Any]:
     return {
-        "model": LLM_MODEL,
+        "model": model_for("chat"),
         "endpoint": LLM_BASE_URL,
         "busy": _llm_lock.locked(),
         "active_task": _active_task,
@@ -144,9 +146,85 @@ def extract_json(text: str) -> dict[str, Any]:
     raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
 
 
+_ROLES = ("chat", "background", "vision", "fallback")
+# The universal upload can also contain a lost ID. Classifying it is already disclosure.
+_PRIVATE_PHOTOS = {"lost_found_vlm", "lost_found_vlm_structured", "universal_snap"}
+_background_lock = asyncio.Lock()
+
+
 def model_for(role: str) -> str:
-    """chat, background, vision or fallback; empty LLM_ROLE_<ROLE> uses LLM_MODEL."""
-    return LLM_MODEL
+    """Resolve the current deployment's role without changing the team default."""
+    if role not in _ROLES:
+        raise ValueError("Unknown model role")
+    return os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() or LLM_MODEL
+
+
+def roles_configured() -> bool:
+    return any(os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() for role in _ROLES)
+
+
+def lost_found_local_only() -> bool:
+    return os.getenv("LLM_LOST_FOUND_VISION", "").lower().strip() not in {"1", "yes", "true", "on"}
+
+
+def lost_found_model() -> str:
+    return LLM_MODEL if lost_found_local_only() else model_for("vision")
+
+
+def _route(messages, task_name, role):
+    # Enforce the image boundary at the transport, even if the caller omitted role.
+    image = any(
+        isinstance(part, dict) and (part.get("type") in {"image_url", "image", "input_image"} or "image_url" in part)
+        for message in messages
+        if isinstance(message.get("content"), list)
+        for part in message["content"]
+    )
+    if image or role == "vision":
+        if task_name in _PRIVATE_PHOTOS:
+            return "vision", (lost_found_model(),)
+        return "vision", (model_for("vision"),)
+    primary = model_for(role)
+    backup = model_for("fallback") if role == "chat" else LLM_MODEL
+    return role, (primary, backup) if primary != backup else (primary,)
+
+
+def _payload(model, messages, task_name, temperature, max_tokens, enable_thinking=False):
+    payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+    if model.startswith("meta/muse-"):
+        # Reasoning and visible text share the completion budget.
+        background = model.startswith("meta/muse-glimmer")
+        payload["max_tokens"] = min(8192, max_tokens + (4096 if background else 2048))
+        payload["reasoning"] = {"effort": "medium" if background else "low"}
+    else:
+        payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
+    if task_name in _PRIVATE_PHOTOS and lost_found_local_only():
+        # The loopback address can also be the bridge. It rejects this field.
+        payload["lost_found_local_only"] = True
+    return payload
+
+
+@asynccontextmanager
+async def _slot(role, model, task_name):
+    global _queue_waiters, _active_task, _last_latency_ms
+    if role == "background" and model != LLM_MODEL and model != model_for("chat"):
+        # Glimmer can be slow. Never hold the foreground slot while waiting for it.
+        async with _background_lock:
+            yield
+        return
+
+    _queue_waiters += 1
+    try:
+        await _llm_lock.acquire()
+    finally:
+        _queue_waiters -= 1
+    _active_task = task_name
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        _last_latency_ms = int((time.perf_counter() - started) * 1000)
+        _active_task = None
+        _llm_lock.release()
 
 
 async def _chat(
@@ -157,47 +235,9 @@ async def _chat(
     enable_thinking: bool = False,
     role: str = "chat",
 ) -> tuple[str, int]:
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "chat_template_kwargs": {"enable_thinking": enable_thinking},
-            }
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                    r.raise_for_status()
-                    body = r.json()
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            except ValueError as exc:
-                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            _last_latency_ms = latency_ms
-            try:
-                content = body["choices"][0]["message"].get("content", "") or ""
-            except (KeyError, IndexError, TypeError) as exc:
-                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
-            return content.strip(), latency_ms
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    message, ms = await _chat_raw(messages, task_name, temperature=temperature, max_tokens=max_tokens,
+                                  enable_thinking=enable_thinking, role=role)
+    return message["content"].strip(), ms
 
 
 async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, Any], int]:
@@ -232,7 +272,7 @@ async def analyze_snap(image_bytes: bytes, note: str = "") -> tuple[dict[str, An
             {"role": "system", "content": "You are a campus vision router. Output strict valid JSON only. Never leak personal names or ID numbers inside public title or description."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="universal_snap",
+        task_name="universal_snap", role="vision",
         max_tokens=420,
     )
     return extract_json(text), ms
@@ -251,7 +291,7 @@ async def analyze_meal_line(image_bytes: bytes, venue: str) -> tuple[dict[str, A
             {"role": "system", "content": "Return strict valid JSON only. Never describe faces or identify people."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="meal_snap",
+        task_name="meal_snap", role="vision",
         max_tokens=200,
     )
     return extract_json(text), ms
@@ -280,7 +320,7 @@ async def analyze_found_item(image_bytes: bytes, hint: str = "") -> tuple[dict[s
             {"role": "system", "content": "You are a privacy-first campus Lost & Found vision classifier. Output strict valid JSON only."},
             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url}}, {"type": "text", "text": prompt}]},
         ],
-        task_name="lost_found_vlm",
+        task_name="lost_found_vlm", role="vision",
         max_tokens=300,
     )
     return extract_json(text), ms
@@ -311,10 +351,16 @@ async def analyze_complaint(image_bytes: bytes | None, note: str, building: str)
             {"role": "system", "content": "You triage campus maintenance and safety reports into strict valid JSON only."},
             {"role": "user", "content": user_content},
         ],
-        task_name="complaint_vlm",
+        task_name="complaint_vlm", role="vision" if image_bytes else "chat",
         max_tokens=260,
     )
     return extract_json(text), ms
+
+
+# TASLAK — Bircan gözden geçirecek
+_CAMPUS_ROLE = "You are CampusBrain, a fast campus assistant."
+# TASLAK — Bircan gözden geçirecek
+_STUDY_ROLE = "You are a sharp, encouraging academic study planner."
 
 
 async def answer_rag(question: str, context: str) -> tuple[str, int]:
@@ -327,7 +373,7 @@ async def answer_rag(question: str, context: str) -> tuple[str, int]:
     )
     return await _chat(
         [
-            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "system", "content": _CAMPUS_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="rag_ask",
@@ -365,7 +411,7 @@ async def generate_study_plan(question: str, context: str) -> tuple[str, int]:
     )
     return await _chat(
         [
-            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "system", "content": _STUDY_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="study_plan",
@@ -419,50 +465,30 @@ async def _chat_raw(
     tools: list[dict[str, Any]] | None = None,
     temperature: float = 0.1,
     max_tokens: int = 3072,
+    *,
+    enable_thinking: bool = False,
+    role: str = "chat",
 ) -> tuple[dict[str, Any], int]:
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            if tools:
-                payload["tools"] = tools
-                payload["tool_choice"] = "auto"
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    r = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                    r.raise_for_status()
-                    body = r.json()
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            except ValueError as exc:
-                raise LLMUnavailableError("Local LLM returned invalid JSON response.") from exc
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            _last_latency_ms = latency_ms
-            try:
-                return body["choices"][0]["message"], latency_ms
-            except (KeyError, IndexError, TypeError) as exc:
-                raise LLMUnavailableError("Local LLM returned an unexpected response format.") from exc
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    role, models = _route(messages, task_name, role)
+    started = time.perf_counter()
+    for model in models:
+        payload = _payload(model, messages, task_name, temperature, max_tokens, enable_thinking)
+        if tools:
+            payload.update(tools=tools, tool_choice="auto")
+        timeout = min(45, LLM_TIMEOUT) if role == "chat" and len(models) > 1 else LLM_TIMEOUT
+        try:
+            async with _slot(role, model, task_name), httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
+                response.raise_for_status()
+                message = response.json()["choices"][0]["message"]
+                text = message.get("content")
+                if not (isinstance(text, str) and text.strip()) and not (tools and message.get("tool_calls")):
+                    raise ValueError("Missing visible output")
+                return message, int((time.perf_counter() - started) * 1000)
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
+            if model == models[-1]:
+                raise LLMUnavailableError(f"No usable response for {role}.") from exc
+            logging.getLogger(__name__).warning("Switching model for %s (%s)", role, type(exc).__name__)
 
 
 async def _stream_chat(
@@ -471,53 +497,48 @@ async def _stream_chat(
     temperature: float = 0.25,
     max_tokens: int = 450,
 ) -> AsyncIterator[str]:
-    """Stream SSE text deltas directly from llama-server under the single -np 1 lock."""
-    global _queue_waiters, _active_task, _last_latency_ms
-    _queue_waiters += 1
-    acquired = False
-    try:
-        async with _llm_lock:
-            acquired = True
-            _queue_waiters = max(0, _queue_waiters - 1)
-            _active_task = task_name
-            t0 = time.perf_counter()
-            payload: dict[str, Any] = {
-                "model": LLM_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": True,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            try:
-                async with httpx.AsyncClient(timeout=LLM_TIMEOUT) as client:
-                    async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
-                        r.raise_for_status()
-                        async for line in r.aiter_lines():
-                            if not line or not line.startswith("data:"):
-                                continue
-                            data = line[5:].strip()
-                            if data == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(data)
-                                delta = chunk["choices"][0].get("delta", {}).get("content")
-                                if delta:
-                                    yield delta
-                            except Exception:
-                                continue
-            except httpx.TimeoutException as exc:
-                raise LLMUnavailableError(f"Local LLM stream timed out after {int(LLM_TIMEOUT)}s ({LLM_BASE_URL}).") from exc
-            except httpx.HTTPStatusError as exc:
-                raise LLMUnavailableError(f"Local LLM stream returned HTTP {exc.response.status_code} ({LLM_BASE_URL}).") from exc
-            except httpx.RequestError as exc:
-                raise LLMUnavailableError(f"Local LLM server is offline or unreachable at {LLM_BASE_URL}.") from exc
-            _last_latency_ms = int((time.perf_counter() - t0) * 1000)
-    finally:
-        if not acquired:
-            _queue_waiters = max(0, _queue_waiters - 1)
-        if _active_task == task_name:
-            _active_task = None
+    """Keep local streaming, but never mix an abandoned cloud response with its backup."""
+    role, models = _route(messages, task_name, "chat")
+    for model in models:
+        payload = _payload(model, messages, task_name, temperature, max_tokens)
+        payload["stream"] = True
+        timeout = min(45, LLM_TIMEOUT) if len(models) > 1 else LLM_TIMEOUT
+        buffered = []
+        visible = False
+        try:
+            async with _slot(role, model, task_name), httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
+                    r.raise_for_status()
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        chunk = json.loads(data)
+                        if chunk.get("error"):
+                            raise ValueError("Stream failed")
+                        if not chunk.get("choices"):  # usage-only event
+                            continue
+                        delta = chunk["choices"][0].get("delta", {}).get("content")
+                        if isinstance(delta, str) and delta:
+                            visible |= bool(delta.strip())
+                            if len(models) > 1:
+                                buffered.append(delta)
+                            else:
+                                yield delta
+                    else:
+                        if len(models) > 1:
+                            raise ValueError("Incomplete stream")
+                    if not visible:
+                        raise ValueError("Missing visible output")
+            for part in buffered:
+                yield part
+            return
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
+            if model == models[-1]:
+                raise LLMUnavailableError(f"No usable stream for {role}.") from exc
+            logging.getLogger(__name__).warning("Switching stream model for %s (%s)", role, type(exc).__name__)
 
 
 async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
@@ -530,7 +551,7 @@ async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
     )
     async for tok in _stream_chat(
         [
-            {"role": "system", "content": "You are CampusBrain, a fast local campus assistant running on-device."},
+            {"role": "system", "content": _CAMPUS_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="rag_stream",
@@ -551,7 +572,7 @@ async def stream_study_plan(question: str, context: str) -> AsyncIterator[str]:
     )
     async for tok in _stream_chat(
         [
-            {"role": "system", "content": "You are a sharp, encouraging academic study planner running locally on the student's laptop."},
+            {"role": "system", "content": _STUDY_ROLE},
             {"role": "user", "content": prompt},
         ],
         task_name="study_plan_stream",
@@ -598,7 +619,7 @@ async def run_finals_single_shot(
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_content},
         ],
-        task_name="finals_import_fast",
+        task_name="finals_import_fast", role="vision" if image_bytes else "chat",
         temperature=0.05,
         max_tokens=2048,
     )
@@ -609,5 +630,5 @@ async def run_finals_single_shot(
         if isinstance(ex, dict) and ex.get("course") and ex.get("exam_date"):
             res = tool_executor("add_final_exam", ex)
             tool_log.append({"tool": "add_final_exam", "args": ex, "result": res})
-    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot Qwen4 call."
+    summary = f"Extracted {len(tool_log)} matching exam(s) via single-shot extraction."
     return summary, tool_log, ms
