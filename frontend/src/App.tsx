@@ -163,6 +163,7 @@ export default function App() {
   }
 
   const aiStatus = !overview ? 'Bağlantı kontrol ediliyor…'
+    : overview.ai?.budget_exhausted ? 'Yapay zekâ harcama sınırı doldu'
     : overview.ai?.online ? 'OpenRouter bağlı' : 'Yapay zekâ bağlı değil'
   const tiles = [
     {

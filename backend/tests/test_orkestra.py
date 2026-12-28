@@ -278,6 +278,36 @@ class OrchestraTest(Base):
                 self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
                 self.assertFalse(any(a.get("action") for e in events for a in e.get("actions", [])))
 
+    def test_budget_is_distinct_from_offline_in_chat_stream_and_status(self):
+        with patch.dict(os.environ, LLM_BUDGET_USD="0.30"):
+            llm._meter.cost = 0.30
+            expected = "Yapay zekâ harcama sınırı doldu."
+            with self.subTest("stream"):
+                events = self.chat("Derslerimi nasıl çalışayım?")
+                self.assertEqual(events[-1], {"type": "error", "text": expected})
+                self.assertFalse(any(e["type"] in ("delta", "answer", "memory") for e in events))
+            with self.subTest("json"):
+                reply = self.call("Demo", "POST", "/api/agent/chat", json={"message": "Merhaba"})
+                self.assertEqual(reply.status_code, 503)
+                self.assertEqual(reply.json(), {"detail": expected})
+            for path in ("/api/ai/status", "/api/overview"):
+                with self.subTest(path=path):
+                    data = self.get(path)
+                    status = data.get("ai", data)
+                    self.assertFalse(status["online"])
+                    self.assertTrue(status.get("budget_exhausted"))
+            self.assertEqual(self.requests, [])
+            self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+            self.assertTrue(self.get("/api/today")["cards"])
+            self.assertTrue(self.tool("Demo", "my_grades")["ok"])
+
+    def test_insufficient_remaining_budget_blocks_both_models_before_dispatch(self):
+        with patch.dict(os.environ, LLM_BUDGET_USD="0.30"):
+            llm._meter.cost = 0.2999999
+            events = self.chat("Merhaba")
+            self.assertEqual(events[-1], {"type": "error", "text": "Yapay zekâ harcama sınırı doldu."})
+            self.assertEqual(self.requests, [])
+
     def test_no_credentials_keeps_today_and_quick_actions_available(self):
         self.key.return_value = ""
         events = self.chat("Bana bir örnek ver.")

@@ -1244,6 +1244,9 @@ async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
                 if not call["id"] or not fn["name"] or not isinstance(fn.get("arguments", ""), str):
                     raise ValueError("Incomplete tool call")
             return reply
+        except llm.LLMBudgetError:
+            # A fallback uses the same process budget. Keep this error separate from outages.
+            raise
         except (llm.LLMUnavailableError, TimeoutError, ValueError, IndexError, KeyError, TypeError, AttributeError) as exc:
             if not can_switch or (isinstance(exc, llm.LLMUnavailableError) and not exc.allow_fallback):
                 raise ValueError("Model unavailable") from None
@@ -1795,6 +1798,8 @@ async def _chat_turn(body: ChatBody):
     except (llm.LLMUnavailableError, httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
         if any(a.get("action") for a in actions):
             return response(_card_status(actions, english))
+        if isinstance(err, llm.LLMBudgetError):
+            raise
         if not retry and not actions:
             raise HTTPException(503, "Yapay zekâ bağlı değil") from err
     for action in actions:
@@ -1838,6 +1843,8 @@ async def _stream_events(body):
         learned = await asyncio.shield(_learn_later(body.message))
         if learned:
             yield {"type": "memory", "records": learned}
+    except llm.LLMBudgetError as err:
+        yield {"type": "error", "text": str(err)}
     except HTTPException:
         yield {"type": "error", "text": "Yapay zekâ bağlı değil"}
     finally:

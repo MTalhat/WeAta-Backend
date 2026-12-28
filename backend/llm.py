@@ -25,6 +25,13 @@ class LLMUnavailableError(Exception):
         self.allow_fallback = allow_fallback
 
 
+class LLMBudgetError(LLMUnavailableError):
+    """The next generation cannot fit within this process's remaining budget."""
+
+    def __init__(self):
+        super().__init__("Yapay zekâ harcama sınırı doldu.", allow_fallback=False)
+
+
 def load_backend_env(env_path: Path | None = None) -> None:
     """Load key=value pairs from backend/.env into os.environ without overriding existing vars."""
     path = env_path or (Path(__file__).resolve().parent / ".env")
@@ -60,10 +67,10 @@ _EMBER = "meta/muse-ember-1.1"
 _GLIMMER = "meta/muse-glimmer-1.5"
 _QWEN = "qwen/qwen4-35b-a3b"
 _DEFAULTS = {"chat": _EMBER, "background": _GLIMMER, "vision": _QWEN, "fallback": _QWEN}
-# Maximum USD per million input/output tokens, matching the original bridge.
+# Maximum USD per million input/output tokens for routing and in-flight reservations.
 _PRICES = {
-    _EMBER: {"prompt": 2, "completion": 10},
-    _GLIMMER: {"prompt": 1, "completion": 6},
+    _EMBER: {"prompt": 0.15, "completion": 0.75},
+    _GLIMMER: {"prompt": 0.60, "completion": 2.40},
     _QWEN: {"prompt": 0.05, "completion": 0.35},
 }
 
@@ -101,7 +108,7 @@ class _Meter:
         self.lock = threading.Lock()
         self.slots = asyncio.Semaphore(4)
         self.queued = self.running = 0
-        self.cost = self.reserved = 0.0
+        self.cost = self.reserved = self.rejected_estimate = 0.0
         self.last_ms = None
         self.auth_failed = False
         self.health = False
@@ -111,13 +118,24 @@ class _Meter:
             for model in _PRICES
         }
 
+    def budget_exhausted(self):
+        # A positive remainder can still be too small. Recheck when pending calls settle.
+        with self.lock:
+            used = round(self.cost + self.reserved, 9)
+            limit = _limit()
+            return used >= limit or round(used + self.rejected_estimate, 9) > limit
+
     def check_budget(self, estimate):
-        if self.auth_failed or round(self.cost + self.reserved + estimate, 9) > _limit():
+        if self.auth_failed:
             raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+        if round(self.cost + self.reserved + estimate, 9) > _limit():
+            self.rejected_estimate = estimate
+            raise LLMBudgetError()
 
     def reserve(self, model, estimate):
         with self.lock:
             self.check_budget(estimate)
+            self.rejected_estimate = 0.0
             self.reserved = round(self.reserved + estimate, 9)
             self.models[model]["calls"] += 1
 
@@ -160,6 +178,7 @@ def get_ai_status() -> dict[str, Any]:
         "queued": _meter.queued,
         "last_latency_ms": _meter.last_ms,
         "usage": usage_snapshot(),
+        "budget_exhausted": _meter.budget_exhausted(),
     }
 
 
@@ -176,7 +195,7 @@ async def check_llm_health(force: bool = False) -> bool:
         key = _credentials()
     except LLMUnavailableError:
         return False
-    if model_for("chat") not in _PRICES or _meter.cost + _meter.reserved >= _limit():
+    if model_for("chat") not in _PRICES or _meter.budget_exhausted():
         return False
     if not force and (_meter.auth_failed or (0 < _meter.checked_at and time.monotonic() - _meter.checked_at < 30)):
         return _meter.health and not _meter.auth_failed

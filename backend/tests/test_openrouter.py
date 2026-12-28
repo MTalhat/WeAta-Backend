@@ -104,7 +104,7 @@ class OpenRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(FIXTURE, json.dumps(llm.usage_snapshot()))
 
     async def test_price_caps_deny_collection_and_reject_unapproved_models(self):
-        for model, rates in [(EMBER, (2, 10)), (GLIMMER, (1, 6)), (QWEN, (0.05, 0.35))]:
+        for model, rates in [(EMBER, (0.15, 0.75)), (GLIMMER, (0.60, 2.40)), (QWEN, (0.05, 0.35))]:
             self.answers.append(result(model=model + ":free"))
             await llm.completion({**PAYLOAD, "model": model, "provider": {"data_collection": "allow"}, "stream": True})
             sent = json.loads(self.requests[-1].content)
@@ -183,3 +183,62 @@ class OpenRouterTests(unittest.IsolatedAsyncioTestCase):
             await fast
         self.assertEqual(len(self.requests), 2)
         self.assertEqual(llm.usage_snapshot()["reserved"], 0)
+
+    async def test_four_parallel_tool_chats_fit_thirty_cent_budget(self):
+        os.environ["LLM_BUDGET_USD"] = "0.30"
+        # Approximate the original 0.0885 USD reservation: ~22 KiB + response allowance.
+        payload = {**PAYLOAD, "max_tokens": 4096, "messages": [
+            {"role": "system", "content": "sentetik " * 2450}, *TEXT],
+            "tools": [{"type": "function", "function": {
+                "name": "my_grades", "parameters": {"type": "object", "properties": {}}}}],
+            "tool_choice": "required"}
+        reached, release = asyncio.Event(), asyncio.Event()
+
+        async def held_response():
+            if len(self.requests) == 4:
+                reached.set()
+            await release.wait()
+            return result(cost=0.0028)
+
+        async def dispatch():
+            try:
+                return await llm.completion(payload)
+            finally:
+                reached.set()  # A premature failure should not leave the test waiting.
+
+        self.answers = [held_response] * 4
+        tasks = [asyncio.create_task(dispatch()) for _ in range(4)]
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=2)
+            snapshot = llm.usage_snapshot()
+        finally:
+            release.set()
+            replies = await asyncio.gather(*tasks, return_exceptions=True)
+        self.assertEqual(len(self.requests), 4)
+        self.assertEqual(snapshot["calls"], 4)
+        self.assertGreater(snapshot["reserved"], 0)
+        self.assertLessEqual(snapshot["reserved"], 0.30)
+        self.assertTrue(all(isinstance(reply, dict) and reply["content"] == "ok" for reply in replies))
+        self.assertEqual(llm.usage_snapshot()["reserved"], 0)
+        self.assertEqual(llm.usage_snapshot()["cost"], 0.0112)
+        self.assertFalse(llm.get_ai_status()["budget_exhausted"])
+
+    async def test_insufficient_budget_is_distinct_from_bad_credentials(self):
+        os.environ["LLM_BUDGET_USD"] = "0.000001"
+        with self.assertRaises(llm.LLMUnavailableError) as stopped:
+            await llm._chat(TEXT, "demo")
+        self.assertEqual(str(stopped.exception), "Yapay zekâ harcama sınırı doldu.")
+        self.assertIsInstance(stopped.exception, llm.LLMBudgetError)
+        self.assertFalse(stopped.exception.allow_fallback)
+        self.assertTrue(llm.get_ai_status()["budget_exhausted"])
+        self.assertFalse(await llm.check_llm_health(force=True))
+        self.assertFalse(self.requests)
+
+        os.environ["LLM_BUDGET_USD"] = "1"
+        self.answers = [httpx.Response(401)]
+        with self.assertRaises(llm.LLMUnavailableError) as auth:
+            await llm._chat(TEXT, "demo")
+        self.assertNotIsInstance(auth.exception, llm.LLMBudgetError)
+        self.assertFalse(auth.exception.allow_fallback)
+        self.assertFalse(llm.get_ai_status()["budget_exhausted"])
+        self.assertEqual(len(self.requests), 1)
