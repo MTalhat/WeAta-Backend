@@ -183,7 +183,7 @@ export default function LibraryTab({ onOpenDesk }: Props) {
             <div key={`${a.id}-${i}`} className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 px-4 py-2.5 text-xs text-emerald-100">
               <div className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-emerald-300" />
-                <span><strong>{a.table_id} ({a.label})</strong> just opened up in {a.building}!</span>
+                <span><strong>{a.table_id} ({a.label})</strong> ({a.building}) boşaldı!</span>
               </div>
               <div className="flex items-center gap-2">
                 <button onClick={() => { setScanExpectedId(a.table_id); setScanOpen(true) }} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold">Scan to Claim</button>

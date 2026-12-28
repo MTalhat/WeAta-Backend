@@ -87,8 +87,8 @@ class MainActivity : FlutterActivity() {
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        val alertCh = NotificationChannel(alertChannelId, "WeATA Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Desk watch, lost & found matches, and chat messages"
+        val alertCh = NotificationChannel(alertChannelId, "WeATA Bildirimleri", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Masa takibi, kayıp eşya eşleşmeleri ve sohbet mesajları"
             enableVibration(true)
             setSound(alertSound, alertAttrs)
         }
@@ -101,8 +101,8 @@ class MainActivity : FlutterActivity() {
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        val alarmCh = NotificationChannel(alarmChannelId, "WeATA Timer Alarm", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Pomodoro focus timer completion alarms"
+        val alarmCh = NotificationChannel(alarmChannelId, "WeATA Zamanlayıcı Alarmı", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Pomodoro odaklanma süresi bitiş alarmları"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 400, 200, 400)
             setSound(alarmSound, alarmAttrs)

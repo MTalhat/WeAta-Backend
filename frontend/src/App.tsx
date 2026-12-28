@@ -126,18 +126,18 @@ export default function App() {
     if (ev.type === 'table_updated' || ev.type === 'seat_opened') {
       loadOverview()
       if (ev.type === 'seat_opened' && tab !== 'library') {
-        showWebAlert('Desk opened!', `${ev.label || ev.table_id} just opened up.`, 'library')
+        showWebAlert('Masa boşaldı!', `${ev.label || ev.table_id} boşaldı.`, 'library')
       }
     } else if (ev.type === 'lf_match' && tab !== 'lost-found') {
       const me = (user || '').trim().toLowerCase()
       if (me && (me === String(ev.owner_uid || '').trim().toLowerCase() || me === String(ev.finder_uid || '').trim().toLowerCase())) {
-        showWebAlert('Lost & Found match!', 'A match was found. Open L&F to chat.', 'lost-found')
+        showWebAlert('Kayıp Eşya eşleşti!', 'İlanınla eşleşme bulundu. Sohbet için Kayıp Eşya sekmesini aç.', 'lost-found')
       }
     } else if (ev.type === 'lf_message' && tab !== 'lost-found') {
       const me = (user || '').trim().toLowerCase()
       const sender = String(ev.message?.sender_id || '').trim().toLowerCase()
       if (me && sender !== me && sender !== 'system' && (me === String(ev.owner_uid || '').trim().toLowerCase() || me === String(ev.finder_uid || '').trim().toLowerCase())) {
-        showWebAlert('Lost & Found message', String(ev.message?.content || 'New message'), 'lost-found')
+        showWebAlert('Kayıp Eşya mesajı', String(ev.message?.content || 'Yeni mesaj'), 'lost-found')
       }
     }
   })
@@ -307,7 +307,7 @@ export default function App() {
               <div className="text-xs text-emerald-100/80">{liveAlert.body}</div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button onClick={() => { goTab(liveAlert.tab); setLiveAlert(null) }} className="px-3 py-1.5 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">Open</button>
+              <button onClick={() => { goTab(liveAlert.tab); setLiveAlert(null) }} className="px-3 py-1.5 rounded-xl bg-emerald-400 text-slate-950 text-xs font-bold">Aç</button>
               <button onClick={() => setLiveAlert(null)} className="px-2 py-1 text-xs text-slate-300 hover:text-white">×</button>
             </div>
           </div>
