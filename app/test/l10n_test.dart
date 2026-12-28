@@ -8,6 +8,10 @@ void main() {
     language.value = 'tr';
     expect(tr('Central Library · Floor 2 · 1 seat'), 'Merkez Kütüphane · Kat 2 · 1 kişilik');
     expect(tr('Priority 7/10 · High'), 'Öncelik 7/10 · Yüksek');
+    expect(tr('Desk 2 just opened up! Tap to scan & claim.'), 'Desk 2 boşaldı! QR okutup masayı alabilirsin.');
+    expect(tr('LIB-01 just opened up!'), 'LIB-01 boşaldı!');
+    expect(tr('Your timer at LIB-01 finished. Take a break or wrap up.'), 'LIB-01 için süren doldu. Mola verebilir veya oturumu bitirebilirsin.');
+    expect(tr('New message'), 'Yeni mesaj');
     expect(tr('Course: CS201 · Final: not announced'), 'Ders: CS201 · Final: açıklanmadı');
     expect(tr('2027-01-12 at 09:30 · Hall A'), '12.01.2027 09:30 · Hall A');
     expect(tr('Something new'), 'Something new');
