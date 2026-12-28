@@ -118,7 +118,7 @@ void main() {
     }
   }
 
-  testWidgets('renders all 4 card types in Turkish and English without overflow', (t) async {
+  testWidgets('hides attendance cards and renders exam, sessions, and plan in Turkish and English', (t) async {
     t.view.physicalSize = const Size(360, 1200);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -131,12 +131,9 @@ void main() {
     expect(find.textContaining('MBM203 Veri Yapıları finali yarın'), findsOneWidget);
     expect(find.text('Bugünkü çalışman'), findsOneWidget);
     expect(find.text('Sınavların için çalışma planı hazır'), findsOneWidget);
-    expect(find.text('1 kart daha'), findsOneWidget);
-
-    await t.tap(find.text('1 kart daha'));
-    await pumpSettle(t);
-    expect(find.textContaining('Digital Logic: 1 saat devamsızlık hakkın kaldı'), findsOneWidget);
-    expect(find.textContaining('Çarşamba 13:00, Room 109'), findsOneWidget);
+    expect(find.textContaining('Digital Logic'), findsNothing);
+    expect(find.textContaining('devamsızlık'), findsNothing);
+    expect(find.text('1 kart daha'), findsNothing);
 
     language.value = 'en';
     await t.pumpWidget(const SizedBox());
@@ -147,9 +144,9 @@ void main() {
     expect(find.textContaining('MBM203 Veri Yapıları final tomorrow'), findsOneWidget);
     expect(find.text('Today\'s study'), findsOneWidget);
     expect(find.text('Study plan ready for your exams'), findsOneWidget);
-    await t.tap(find.text('1 more card'));
-    await pumpSettle(t);
-    expect(find.textContaining('Digital Logic: 1 h of absence left'), findsOneWidget);
+    expect(find.textContaining('Digital Logic'), findsNothing);
+    expect(find.textContaining('absence'), findsNothing);
+    expect(find.text('1 more card'), findsNothing);
   });
 
   testWidgets('approve plan, finish session, and hide card send expected API requests with X-User-Id', (t) async {

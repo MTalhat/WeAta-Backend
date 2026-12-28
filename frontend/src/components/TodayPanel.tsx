@@ -88,8 +88,10 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
 
   if (!data) return error ? <p role="alert" className="text-sm text-rose-300">{error}</p> : <div className="h-28 rounded-3xl bg-slate-900/50 animate-pulse" aria-label="Bugün yükleniyor" />
 
-  const cards = all ? data.cards : data.cards.slice(0, SHOWN)
-  const rest = data.cards.length - cards.length
+  const visibleAll = data.cards.filter((c) => c.kind !== 'attendance')
+  const cards = all ? visibleAll : visibleAll.slice(0, SHOWN)
+  const rest = visibleAll.length - cards.length
+  const rules = data.rules.filter((r) => r.kind !== 'attendance_hours' && !r.card.startsWith('attendance:'))
   const select = 'rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-teal-400'
 
   const hide = (card: Card) => (
@@ -190,21 +192,20 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
       <div className="flex items-center justify-between gap-3">
         <h2 id="today-title" className="text-xl font-bold text-white">Bugün</h2>
         <button onClick={() => setSettings(!settings)} aria-expanded={settings} className="text-xs text-slate-300 hover:text-white flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700">
-          <SlidersHorizontal className="w-3.5 h-3.5" /> Kurallarım{!!data.rules.length && ` (${data.rules.length})`}
+          <SlidersHorizontal className="w-3.5 h-3.5" /> Kurallarım{!!rules.length && ` (${rules.length})`}
         </button>
       </div>
 
       {settings && (
         <div className="card-glass rounded-2xl p-4 grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            {limit('attendance_hours', 'Devamsızlığı şu kadar kala söyle', 'saat', [0, 1, 2, 3, 4, 6])}
             {limit('exam_days', 'Sınavları şu kadar kala söyle', 'gün', [3, 5, 7, 14, 30])}
             {limit('daily_minutes', 'Günlük çalışma süresi', 'dk', [60, 90, 120, 150, 180, 240])}
           </div>
           <div className="space-y-2">
-            <p className="text-xs text-slate-400">{data.rules.length ? 'Koyduğun kurallar. Sildiğinde ekran eski haline döner.' : 'Henüz kural koymadın. Ekran yalnız burada gördüğün kurallara göre değişir.'}</p>
+            <p className="text-xs text-slate-400">{rules.length ? 'Koyduğun kurallar. Sildiğinde ekran eski haline döner.' : 'Henüz kural koymadın. Ekran yalnız burada gördüğün kurallara göre değişir.'}</p>
             <ul className="space-y-1.5">
-              {data.rules.map((r) => (
+              {rules.map((r) => (
                 <li key={r.id} className="flex items-center justify-between gap-3 text-sm text-slate-200">
                   {ruleText(r)}
                   <button disabled={!!busy} onClick={() => dropRule(r.id)} aria-label={`Kuralı sil: ${ruleText(r)}`} className="p-1.5 rounded-lg text-slate-400 hover:text-white disabled:opacity-50"><X className="w-4 h-4" /></button>

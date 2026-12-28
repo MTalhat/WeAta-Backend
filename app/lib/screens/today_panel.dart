@@ -6,7 +6,6 @@ import '../ui.dart';
 String _t(String en, String trText) => language.value == 'tr' ? trText : en;
 
 const _shown = 3;
-const _attendanceOptions = [0, 1, 2, 3, 4, 6];
 const _examDayOptions = [3, 5, 7, 14, 30];
 const _dailyMinuteOptions = [60, 90, 120, 150, 180, 240];
 
@@ -14,15 +13,6 @@ const _monthsTr = ['', 'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', '
 const _monthsEn = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const _weekdaysTr = ['', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const _weekdaysEn = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const _dayMapTr = {
-  'Monday': 'Pazartesi',
-  'Tuesday': 'Salı',
-  'Wednesday': 'Çarşamba',
-  'Thursday': 'Perşembe',
-  'Friday': 'Cuma',
-  'Saturday': 'Cumartesi',
-  'Sunday': 'Pazar',
-};
 
 String _formatIsoDay(String iso) {
   final parsed = DateTime.tryParse(iso.length >= 10 ? iso.substring(0, 10) : iso);
@@ -37,11 +27,6 @@ String _when(int days) {
   if (days <= 0) return _t('today', 'bugün');
   if (days == 1) return _t('tomorrow', 'yarın');
   return _t('in $days days', '$days gün sonra');
-}
-
-String _dayName(String? raw) {
-  if (raw == null || raw.isEmpty) return '';
-  return language.value == 'tr' ? (_dayMapTr[raw] ?? raw) : raw;
 }
 
 List<int> _withCurrent(List<int> options, int current) {
@@ -88,15 +73,13 @@ String _ruleText(Json r) {
   final kind = '${r['kind']}';
   final card = '${r['card'] ?? ''}';
   final value = r['value'];
-  if (kind == 'attendance_hours') return _t('Warn when $value h of absence left', 'Devamsızlığı $value saat kala söyle');
   if (kind == 'exam_days') return _t('Show exams $value days ahead', 'Sınavları $value gün kala söyle');
   if (kind == 'daily_minutes') return _t('Plan $value min of study daily', 'Günde $value dk çalışma planla');
   if (card == 'plan') return _t('Do not suggest a study plan', 'Çalışma planı önerme');
   if (card == 'sessions') return _t('Hide today\'s study sessions', 'Günün çalışmalarını gösterme');
   final course = r['course'];
   final courseName = course is Map ? '${course['name'] ?? ''}' : _t('Deleted exam', 'Silinen sınav');
-  if (card.startsWith('exam')) return _t('Hide $courseName exam', '$courseName sınavını gösterme');
-  return _t('Hide $courseName attendance', '$courseName devamsızlığını gösterme');
+  return _t('Hide $courseName exam', '$courseName sınavını gösterme');
 }
 
 /// What needs the student now, prepared with fixed rules on the server.
@@ -208,22 +191,15 @@ class _TodayPanelState extends State<TodayPanel> {
         builder: (ctx, d, _) {
           if (d == null) return const SizedBox.shrink();
           final limits = (d['limits'] is Map) ? Map<String, dynamic>.from(d['limits'] as Map) : <String, dynamic>{};
-          final rules = listOf(d['rules']);
-          final att = (limits['attendance_hours'] as num?)?.toInt() ?? 3;
+          final rules = listOf(d['rules'])
+              .where((r) => r['kind'] != 'attendance_hours' && !'${r['card'] ?? ''}'.startsWith('attendance:'))
+              .toList();
           final exDays = (limits['exam_days'] as num?)?.toInt() ?? 7;
           final daily = (limits['daily_minutes'] as num?)?.toInt() ?? 150;
           final isBusy = _busy != null;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: spaced([
-              Pick<int>(
-                value: att,
-                options: {for (final n in _withCurrent(_attendanceOptions, att)) n: '$n ${_t('h', 'saat')}'},
-                label: _t('Warn when absence left', 'Devamsızlığı şu kadar kala söyle'),
-                onChanged: (v) {
-                  if (!isBusy) _setRule({'kind': 'attendance_hours', 'value': v});
-                },
-              ),
               Pick<int>(
                 value: exDays,
                 options: {for (final n in _withCurrent(_examDayOptions, exDays)) n: '$n ${_t('days', 'gün')}'},
@@ -328,34 +304,6 @@ class _TodayPanelState extends State<TodayPanel> {
         children: [
           _cardHeader(context, Icons.event_outlined, c.tone(Tone.warning).base, '$course ${_t('final', 'finali')} ${_when(daysLeft)}'),
           if (meta.isNotEmpty) small(meta, raw: true),
-          _hideButton(context, id),
-        ],
-      );
-    }
-
-    if (kind == 'attendance') {
-      final course = card['course'] is Map ? Map<String, dynamic>.from(card['course'] as Map) : <String, dynamic>{};
-      final name = '${course['name'] ?? course['code'] ?? ''}';
-      final hoursLeft = (card['hours_left'] as num?)?.toInt() ?? 0;
-      final absent = (card['absent'] as num?)?.toInt() ?? 0;
-      final limit = (card['limit'] as num?)?.toInt() ?? 0;
-      final day = _dayName(card['day']?.toString());
-      final starts = '${card['starts'] ?? ''}'.trim();
-      final room = '${card['room'] ?? ''}'.trim();
-      final heading = hoursLeft > 0
-          ? _t('$name: $hoursLeft h of absence left', '$name: $hoursLeft saat devamsızlık hakkın kaldı')
-          : hoursLeft == 0
-              ? _t('$name: absence limit reached', '$name: devamsızlık hakkın bitti')
-              : _t('$name: absence limit exceeded', '$name: devamsızlık sınırını aştın');
-      final classInfo = day.isNotEmpty
-          ? ' ${_t('Class:', 'Ders:')} $day${starts.isNotEmpty ? ' $starts' : ''}${room.isNotEmpty ? ', $room' : ''}.'
-          : '';
-      return Panel(
-        tone: Tone.danger,
-        gap: 8,
-        children: [
-          _cardHeader(context, Icons.warning_amber_rounded, c.tone(Tone.danger).base, heading),
-          small('${_t('Used $absent of $limit h.', '$limit saatin $absent saatini kullandın.')}$classInfo', raw: true),
           _hideButton(context, id),
         ],
       );
@@ -491,10 +439,12 @@ class _TodayPanelState extends State<TodayPanel> {
         valueListenable: _data,
         builder: (context, data, _) {
           if (data == null) return const SizedBox.shrink();
-          final allCards = listOf(data['cards']);
+          final allCards = listOf(data['cards']).where((c) => c['kind'] != 'attendance').toList();
           final visible = _showAll ? allCards : allCards.take(_shown).toList();
           final rest = allCards.length - visible.length;
-          final rules = listOf(data['rules']);
+          final rules = listOf(data['rules'])
+              .where((r) => r['kind'] != 'attendance_hours' && !'${r['card'] ?? ''}'.startsWith('attendance:'))
+              .toList();
           final skipped = ((data['skipped'] as List?) ?? const []).map((e) => '$e').toList();
 
           return Column(
