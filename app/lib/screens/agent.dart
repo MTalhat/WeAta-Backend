@@ -5,6 +5,7 @@ import '../ui.dart';
 import 'agent_cards.dart';
 import 'agent_chat.dart';
 import 'agent_questions.dart';
+import 'memory_panel.dart';
 
 class AgentScreen extends StatefulWidget {
   const AgentScreen({super.key, required this.onOpen});
@@ -32,6 +33,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
   final _input = TextEditingController(), _scroll = ScrollController();
   final chat = agentChat;
   int _seen = 0;
+  int _memoryTick = 0;
   bool _wasBusy = false;
   String? _area; // opened by the student; the start page shows the first one until then
 
@@ -52,9 +54,13 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
   }
 
   @override
-  Future<void> load() => chat.sync();
+  Future<void> load() async {
+    await chat.sync();
+    update(() => _memoryTick++);
+  }
 
   void _changed() {
+    if (_wasBusy && !chat.busy) _memoryTick++;
     update(() {});
     // Follow the conversation, but stay put when only a card changes.
     if (chat.messages.length > _seen || chat.busy || _wasBusy) _toEnd();
@@ -185,6 +191,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                     style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: context.colors.text),
                   ),
                 ),
+                MemoryPanel(refreshTick: _memoryTick),
                 if (messages.isNotEmpty)
                   Align(
                     alignment: Alignment.centerRight,

@@ -50,6 +50,7 @@ void main() {
       calls.add((r.method, path, body));
       http.StreamedResponse send(Object o, [int code = 200]) => http.StreamedResponse(Stream.value(utf8.encode(o is String ? o : jsonEncode(o))), code);
       if (path == 'actions') return send({'provider': null, 'actions': cards.values.toList()});
+      if (path == 'memory') return send({'detail': 'not mocked'}, 404);
       if (path == 'chat/stream') {
         await hold?.future;
         for (final e in answer.where((e) => e['type'] == 'answer')) {
