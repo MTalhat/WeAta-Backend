@@ -1146,19 +1146,26 @@ def _record(name, result):
     return view
 
 
-def _read_only_registration(question: str) -> bool:
-    """A request for a course selection proposal needs no preliminary credit question.
+def _declines_registration(question: str) -> bool:
+    return bool(re.search(
+        r"\b(?:kayit|kayd\w*|taslak|taslag\w*)\s+(?:(?:yap|ol|ekle|olustur|hazirla)\w*\s+)?"
+        r"(?:istemiyor\w*|(?:yapma|olma|ekleme|olusturma|hazirlama)(?:yin|sin)?)\b"
+        r"|\b(?:kaydolma|kaydetme)\b", question))
 
-    Preserve ordinary routing for actual registrations, study schedules and mixed tasks.
-    The read-only tool already understands optional free days and credit limits.
-    """
-    return bool(
-        re.search(r"\bders\w*", question)
-        and re.search(r"\b(?:donem|bahar|guz|kredi|cakisma|kayit|ders secim)\w*", question)
-        and re.search(r"\b(?:oner|tavsiye)\w*", question)
-        and not re.search(r"\b(?:calis|sinav|final|vize|mesaj|belge|kulup|onerm[eiy]|istemiyor)\w*", question)
-        and not re.search(r"\b(?:ekle|kaydet|kaydol|onayla|kayit yap|kayit ol)(?!me|ma)\w*", question)
-    )
+
+def _read_only_registration(question: str) -> bool:
+    """Limit a course proposal to the read-only tool with optional credit and day limits."""
+    if not (re.search(r"\bders\w*", question)
+            and re.search(r"\b(?:donem|bahar|guz|kredi|cakisma|kayit|ders secim)\w*", question)
+            and re.search(r"\b(?:oner|tavsiye|ders secim\w* yardim)\w*", question)):
+        return False
+    if re.search(r"\b(?:calis|sinav|final|vize|mesaj|belge|kulup)\w*|\bonerme(?:yin|yeceksin)?\b", question):
+        return False
+    if _declines_registration(question):
+        return True
+    return not re.search(
+        r"\b(?:ekle|kaydet|kaydol|onayla|(?:kayit|kayd\w*) (?:yap|ol)|tasla\w* (?:hazirla|olustur))"
+        r"(?!me|ma)\w*", question)
 
 
 def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1718,6 +1725,8 @@ async def _chat_turn(body: ChatBody):
     suggestion_only = _read_only_registration(question)
     if suggestion_only:
         tools = [t for t in tools if t["function"]["name"] == "suggest_registration"]
+    elif _declines_registration(question):
+        tools = [t for t in tools if t["function"]["name"] != "prepare_registration"]
     try:
         for step in range(MAX_STEPS + 1):
             message = await _complete(messages, tools if step < MAX_STEPS else [])

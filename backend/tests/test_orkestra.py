@@ -226,7 +226,10 @@ class OrchestraTest(Base):
 
     def test_read_only_registration_advice_uses_credits_default_without_extra_question(self):
         for request in ("Gelecek dönem için çakışmasız ders seçimi öner, kayıt yapma.",
-                        "Baharda ders planı önerebilir misin? Henüz ekleme."):
+                        "Baharda ders planı önerebilir misin? Henüz ekleme.",
+                        "Ders kaydı yaptırmak istemiyorum, yalnızca gelecek dönem alabileceğim dersleri öner.",
+                        "Bahar döneminde ders seçimime yardım et, kayıt istemiyorum.",
+                        "Yeni dönem için ders önermeni istiyorum, henüz kayıt yapma."):
             with self.subTest(request=request):
                 planned = {"id": "s", "function": {"name": "suggest_registration", "arguments": "{}"}}
                 answer = self.chat(request, {"tool_calls": [planned]}, {"content": "Ders önerin tabloda."})
@@ -244,8 +247,21 @@ class OrchestraTest(Base):
 
     def test_general_advice_and_explicit_registration_keep_normal_routing(self):
         for prompt in ("Finale çalışmak için bir plan öner.", "Bahar için ders kaydımı hazırla.",
-                       "Bahar için ders planı öner ve taslağıma ekle.", "Ders seçiminde dikkat edilecekler nelerdir?"):
+                       "Ders kaydı yapmak istiyorum.",
+                       "Ders kaydımı yapmanı istiyorum.",
+                       "Bahar için ders planı öner ve taslağıma ekle.",
+                       "Bahar dönemi için ders seçimi öner ve kaydımı yap.",
+                       "Yeni dönem için bana ders önerme.",
+                       "Güz dönemi derslerini öner ve kayıt taslağı hazırla.", "Ders seçiminde dikkat edilecekler nelerdir?"):
             self.chat(prompt, {"content": "Sana nasıl bir program uygun?"})
             names = {t["function"]["name"] for t in self.requests[-1]["tools"]}
             self.assertIn("conversation", names)
             self.assertIn("prepare_registration", names)
+
+    def test_no_registration_draft_when_only_study_help_is_requested(self):
+        bad = {"id": "write", "function": {"name": "prepare_registration", "arguments": "{}"}}
+        self.chat("Ders çalışmak için plan öner, kayıt yapma.", {"tool_calls": [bad]}, {"content": "Olmadı."})
+        offered = {t["function"]["name"] for t in self.requests[0]["tools"]}
+        self.assertIn("prepare_study_schedule", offered)
+        self.assertNotIn("prepare_registration", offered)
+        self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
