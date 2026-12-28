@@ -1,5 +1,8 @@
 """Chat regressions on invented data. Exercise the same routes the UI calls."""
 import json
+import os
+
+import httpx
 import sys
 import tempfile
 import unittest
@@ -169,3 +172,61 @@ class ChatGuards(unittest.TestCase):
         self.assertEqual(events[-1]["reply"], text)
         self.assertEqual(text.strip(), "AVL dengeli bir ağaçtır. Arama O(log n) sürer.")
         self.assertNotRegex(r.text, "93|CS201")
+
+    def bridge(self, replies):
+        requests = []
+        client = httpx.AsyncClient
+
+        def handle(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            if isinstance(reply, str):
+                return httpx.Response(200, text=reply)
+            return httpx.Response(200, json={"choices": [{"message": reply}]})
+
+        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(handle), **kw)))
+        self.enterContext(patch.object(agent.llm, "model_for", side_effect=lambda role:
+            "qwen/qwen4-35b-a3b" if role == "fallback" else "meta/muse-ember-1.1"))
+        return requests
+
+    def test_only_one_fallback_and_no_replay_of_failed_output(self):
+        requests = self.bridge([{"reasoning": "reasoning-only-discard-731", "content": ""}, call("my_grades"),
+                                {"content": "Notları listede görebilirsin."}])
+        r = self.api.post("/api/agent/chat", json={"message": "Notlarım ne?"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([req["model"] for req in requests],
+                         ["meta/muse-ember-1.1", "qwen/qwen4-35b-a3b", "qwen/qwen4-35b-a3b"])
+        self.assertEqual(requests[0]["messages"], requests[1]["messages"])
+        self.assertNotIn("reasoning-only-discard-731", str(requests))
+        self.assertGreater(requests[0]["max_tokens"], 900)
+        self.assertEqual(requests[0]["tool_choice"], "required")
+        self.assertEqual(requests[2]["tool_choice"], "auto")
+
+    def test_timeout_followed_by_empty_fallback_stops(self):
+        requests = self.bridge([TimeoutError(), {"content": "  "}])
+        r = self.api.post("/api/agent/chat", json={"message": "Selam"})
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(len(requests), 2)
+
+    def test_real_stream_buffers_partial_failure_and_unsupported_claim(self):
+        def chunk(text):
+            return "data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\n"
+
+        requests = self.bridge([chunk("Yarım cevap"), chunk("AVL bir ağaçtır. Vize notun 93.") + "data: [DONE]\n\n"])
+        r = self.api.post("/api/agent/chat/stream", json={"message": "AVL nedir?"})
+        events = [json.loads(row) for row in r.text.splitlines()]
+        self.assertEqual(events[-1]["reply"], "AVL bir ağaçtır.")
+        self.assertNotRegex(r.text, "93|Yarım cevap")
+        self.assertEqual(len(requests), 2)
+        self.assertIn("status", [item["type"] for item in events])
+
+    def test_explicit_first_tool_choice_does_not_force_subsequent_tools(self):
+        messages = [{"role": "user", "content": "Derslerim"}]
+        with patch.dict(os.environ, LLM_FIRST_TOOL_CHOICE="required"):
+            self.assertEqual(agent.completion_payload(messages, agent.tool_schemas())["tool_choice"], "required")
+            messages.append({"role": "tool", "content": "{}"})
+            self.assertEqual(agent.completion_payload(messages, agent.tool_schemas())["tool_choice"], "auto")
