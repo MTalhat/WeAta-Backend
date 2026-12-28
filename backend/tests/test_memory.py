@@ -354,3 +354,62 @@ class MemoryTest(Base):
                 self.assertEqual(self.learn(text), [])
         self.model.assert_not_awaited()
         self.assertEqual(self.recalled(), [])
+
+    def test_natural_learning_preferences_without_a_first_person_verb(self):
+        for text in ("Matematikle aram pek iyi değil", "Uzun anlatım beni sıkıyor",
+                     "Kısa molalar bana iyi geliyor", "Sözlü sunumlar gözümü korkutuyor",
+                     "Sessiz bir ortamda çalışmak daha verimli", "Görsel anlatımlar benim için daha anlaşılır"):
+            with self.subTest(text=text):
+                self.model.reset_mock()
+                rows = self.learn(text)
+                self.assertEqual([r["text"] for r in rows], [text + "."])
+                self.assertEqual(self.sent(), [text])
+                self.assertIn(rows[0], self.recalled())
+
+    def test_technical_apostrophes_and_third_party_privacy(self):
+        for text in ("Python'u seviyorum", "Rust’ı öğrenmek istiyorum", "SQL'i seviyorum",
+                     "HTML’in yapısını öğrenmek istiyorum"):
+            with self.subTest(text=text):
+                rows = self.learn(text)
+                self.assertEqual([r["text"] for r in rows], [text + "."])
+                self.assertIn(rows[0], self.recalled())
+        self.model.reset_mock()
+        for text in ("Ece'yi seviyorum", "Deniz’in stajıyla ilgileniyorum", "Mert'i derslerde dinliyorum",
+                     "Arkadaşım sınavlarda çok heyecanlanıyor", "Diğer öğrencinin çalışmasını inceliyorum"):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+
+    def test_exam_habits_are_allowed_but_dates_and_results_are_not_sent(self):
+        for text in ("Sınavlarda çok heyecanlanıyorum", "Yazılı sınavlar beni geriyor",
+                     "Vize haftalarında düzenli çalışıyorum", "Final haftası kütüphanede daha iyi odaklanıyorum"):
+            with self.subTest(text=text):
+                rows = self.learn(text)
+                self.assertEqual([r["text"] for r in rows], [text + "."])
+                self.assertIn(rows[0], self.recalled())
+        self.model.reset_mock()
+        for private in ("Sınavım 5 Ocak'ta", "Sınavım pazartesi ve heyecanlanıyorum",
+                        "Finalden BA ile geçtim", "Sınavdan 82 aldım", "Quiz sonucum açıklandı",
+                        "Bütünlemeye kaldım", "Vizede başarısız oldum", "Sınav sonucum beni üzdü",
+                        "Sınavım 12.02 saat 14:00", "Final sınavı tarihi değişti", "Sınavı geçemedim"):
+            with self.subTest(private=private):
+                self.assertEqual(self.learn(private), [])
+        self.model.assert_not_awaited()
+
+    def test_medical_context_does_not_turn_into_a_study_preference(self):
+        for text in ("Depresyondayım, ders çalışamıyorum", "Ders çalışamıyorum, depresyondayım",
+                     "Konsantre olamıyorum, çünkü migrenim var", "İlaçlarım yüzünden, süre tutmakta zorlanıyorum",
+                     "Başım ağrıyor, o nedenle konulara odaklanamıyorum.",
+                     "Migrenim var. Bu yüzden çalışamıyorum.",
+                     "Tedavi görüyorum, dolayısıyla akşamları daha iyi çalışıyorum.",
+                     "Kalp rahatsızlığım nedeniyle, günde bir saat çalışabilirim."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+        self.assertEqual(self.state()["records"], [])
+
+    def test_unrelated_statement_survives_linked_health_and_grade_fragments(self):
+        rows = self.learn("Depresyondayım, ders çalışamıyorum. Günde 2 saat ayırabilirim. Sınav sonucum 75.")
+        self.assertEqual(self.sent(), ["Günde 2 saat ayırabilirim"])
+        self.assertEqual(memory.daily_minutes(rows), 120)
+        self.assertEqual(len(self.recalled()), 1)

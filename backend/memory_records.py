@@ -119,18 +119,47 @@ _CONFIDENTIAL = re.compile(
     r"telefon|cep no|numara|gsm|eposta|e-posta|adres|mahalle|sokak|cadde|apartman)"
     r"|(?:[0-9][\s.()/-]*){7}|[0-9]{4}|[@+/\\]"
 )
-_PRIVATE = re.compile(
-    r"\b(?:"
-    r"oturuyorum|yasiyorum|evim|ikamet|saglik|hasta|tani\b|tanisi|ilac|tedavi|insulin|kalp\b|"
+_HEALTH = re.compile(
+    r"\b(?:saglik|hasta|tani\b|tanisi|ilac|tedavi|insulin|kalp\b|"
     r"doktor(?!a (?:yap|egitim|program|basvur|tez|derece|ogrenc|kabul|bitir|basla)| olma)|"
     r"migren|alerj|astim|diyabet|kanser|epilepsi|anksiyete|psik|depres|terapi|panik|"
-    r"dehb|adhd|rahatsiz|agri|agriyor|uykusuz|ameliyat|engell|tansiyon|disleksi|"
+    r"dehb|adhd|rahatsiz|agri|agriyor|uykusuz|ameliyat|engell|tansiyon|disleksi)"
+)
+_CAUSAL = re.compile(
+    r"\b(?:cunku|yuzunden|dolayi|dolayisiyla|nedeniyle|sebebiyle|sonucunda|"
+    r"(?:bu|o) (?:nedenle|yuzden|sebeple)|bundan|ondan)\b"
+)
+_INABILITY = re.compile(r"\b(?:\w+(?:amiyorum|emiyorum|amadim|emedim|amam|emem)|degil|yok)\b")
+# In a sentence containing health information, consider an adjacent clause
+# independently only for a clearly recurring routine or a new subject.
+_INDEPENDENT = re.compile(
+    r"^(?:her \w+|genellikle|gunluk|gunde|hafta (?:ici|sonu)|"
+    r"[a-z]+(?<!mak)(?<!mek)(?:te|ta|de|da))\b"
+)
+_EXAM = re.compile(r"\b(?:sinav|vize|final|butunleme|quiz|yazili)\w*")
+_EXAM_RECORD = re.compile(
+    r"\d|\b(?:ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik|"
+    r"pazartesi|sali|carsamba|persembe|cuma|pazar|haftaya|gelecek hafta|tarih|saat|ertelen|"
+    r"sonuc|puan|basari|kaldim|gectim|gecemed|gectigim|harf not|aciklan|"
+    r"(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\b)"
+)
+# With Turkish suffixes, an object can be a person or a technical subject.
+# Keep the conservative name filter for ambiguous objects. This vocabulary
+# is for privacy screening only and never changes a quote or generates facts.
+_TECHNICAL_TERMS = frozenset(
+    "assembly bash basic c cpp csharp css dart elixir fortran go haskell html java javascript kotlin "
+    "latex lua matlab php python ruby rust scala sql swift typescript xml yaml arduino linux android "
+    "react django git github numpy pandas pytorch tensorflow http https api json uml".split()
+)
+_POSSESSIVE = re.compile(r"\b([a-z0-9]+)['’](?:n?[iu]n|[yn]?[ae]|[yn]?[iu]|[yn]?l[ae])\b")
+_PRIVATE = re.compile(
+    r"\b(?:"
+    r"oturuyorum|yasiyorum|evim|ikamet|"
     r"ogrenci(?:nin|ye|yi|yle)|baskasi|birinin|diger kisi|arkadas|dostum|annem|babam|kardes|abim|agabey|ablam|esim|ailem|kuzen|sevgilim|"
     r"hocam|ogretmenim|danismanim|komsum|onun\b|oglum|kizim|"
     r"notum|notu\b|notlarim|not ortalama|ortalamam|gpa|gano|agno|puan|devamsiz|"
-    r"sinav|vize|final|butunleme|karne|transkript|aldim\b|aldigim not)"
+    r"karne|transkript|aldim\b|aldigim not)"
     r"|\b(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\s+(?:geldi|aldim|dusmus|gelmis)\b"
-    r"|\b\w+['’](?:n?[iu]n|[yn]?[ae]|[yn]?[iu]|[yn]?l[ae])\b"
 )
 _UNTRUSTED = re.compile(
     r"\b(?:saka|espri|farz|varsay|diyelim|sanirim|galiba|belki|muhtemelen|eger|"
@@ -144,7 +173,13 @@ _UNTRUSTED = re.compile(
     r"|[“”\"«»‘]|(?<!\w)['’]|['’](?!\w)"
 )
 _TRANSIENT = re.compile(r"\b(?:bugun|dun\b|yarin|su an|simdi|bu (?:sabah|aksam|gece|hafta)|bir kerelik|gecici)")
-# A first-person signal, not a dictionary of approved study topics.
+# A self-report can also use an object pronoun, possessive noun or an
+# impersonal comparison without a first-person verb. The model decides
+# which of these candidates are actually personal and lasting.
+_DESCRIPTION = re.compile(
+    r"\b(?:beni|bana|bende|benden|benimle|kendim\w*|\w+[aeiu]m(?:[iu]|la|le|da|de|den|dan|in|un)?)\b"
+    r"|\b(?:daha|pek|en) \w+(?: degil)?$|\b\w+m[ae]k (?:zor|kolay|verimli|keyifli)\b"
+)
 _SELF = re.compile(
     r"\b(?:ben|benim|hedefim|hayalim|amacim|istegim|ilgim|ilgi alan[im]+|en sevdigim|"
     r"zorlandigim|tercihim|vaktim|zamanim|isim|stajim|mesaim|dersim|programim|"
@@ -167,10 +202,15 @@ def _permitted(quote: str) -> bool:
         screen = re.sub(r"\b(?:not )?ortalamami (?=yukselt|iyilestir|arttir|artir|duzelt|koru)", "", q)
     if _CONFIDENTIAL.search(q) or _PRIVATE.search(screen) or _UNTRUSTED.search(q) or _TRANSIENT.search(q):
         return False
+    if _HEALTH.search(q) or _CAUSAL.search(q) or (_EXAM.search(q) and _EXAM_RECORD.search(q)):
+        return False
+    if any(word not in _TECHNICAL_TERMS for word in _POSSESSIVE.findall(q)):
+        return False
     if _fact(q):
         return True
     # Invalid quantities must not slip through as arbitrary prose.
-    return bool(_SELF.search(q)) and not _DURATION.fullmatch(q)
+    signal = _SELF.search(q) or (" " in q and _DESCRIPTION.search(q))
+    return bool(signal) and not _DURATION.fullmatch(q)
 
 
 def _separate_confidential(sentence: str) -> str:
@@ -212,9 +252,20 @@ def _sentences(message: str) -> list[str]:
         sentence = _separate_confidential(sentence)
         if not sentence:
             continue
+        # A medical reason or limitation can apply to either side of a
+        # conjunction. Check the relationship before removing private words.
+        if _HEALTH.search(q) and (_CAUSAL.search(q) or _INABILITY.search(q)):
+            continue
         groups = re.split(r"\s+(?:ama|ancak|fakat)\s+", sentence, flags=re.I)
-        parts = [part for group in groups if not _TRANSIENT.search(_normal(group))
-                 for part in re.split(r",(?![0-9])", group)]
+        parts = []
+        for group in groups:
+            context = _normal(group)
+            if _TRANSIENT.search(context) or _CAUSAL.search(context):
+                continue
+            for part in re.split(r",(?![0-9])", group):
+                if _HEALTH.search(context) and not _INDEPENDENT.search(_normal(part)):
+                    continue
+                parts.append(part)
         for part in parts:
             # Preserve compound subjects such as 'yazılım ve robotikle ilgileniyorum'.
             clauses = re.split(r"\s+ve\s+", part, flags=re.I)
