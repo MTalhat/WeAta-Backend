@@ -1,4 +1,4 @@
-"""Opt-in agent eval. Run from backend/ with python tests/eval_agent.py --output runs.jsonl."""
+"""Opt-in agent eval. Run from backend/ with python tests/eval_agent.py --output runs.jsonl --openrouter --budget 0.10."""
 from __future__ import annotations
 
 import argparse
@@ -6,11 +6,10 @@ import json
 import re
 import sys
 import tempfile
-from contextlib import closing, nullcontext
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -19,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agent_records
 import db
 import llm
+from eval_openrouter import limit_run
 from routers import agent
 
 # Adapted from obs-demo/senaryolar.mjs. The WeAta fixture uses English course codes,
@@ -201,20 +201,18 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3, choices=(1, 2, 3))
     parser.add_argument("--case", action="append", choices=CASES)
-    parser.add_argument("--openrouter", action="store_true", help="Paid Qwen 4 eval on synthetic fixtures only")
+    parser.add_argument("--openrouter", action="store_true", help="Authorize OpenRouter evaluation on synthetic fixtures only")
     parser.add_argument("--budget", type=float, help="Remaining USD for this run (required for OpenRouter)")
     args = parser.parse_args()
-    remote = None
-    if args.openrouter:
-        from eval_openrouter import Qwen
-        if not args.budget or not 0 < args.budget <= 0.10:
-            parser.error("Set --budget to the approved remaining amount (at most 0.10).")
-        remote = Qwen(args.budget)
-    elif urlsplit(llm.LLM_BASE_URL).hostname not in {"localhost", "127.0.0.1", "::1"}:
-        parser.error("Local eval only accepts a loopback LLM_BASE_URL.")
-    model = remote.model if remote else agent._chat_model()
+    if not args.openrouter or args.budget is None:
+        parser.error("Paid run requires --openrouter and an approved --budget.")
+    try:
+        limit_run(args.budget, maximum=0.10)
+    except ValueError as err:
+        parser.error(str(err))
+    model = agent._chat_model()
     passed = total = 0
-    with args.output.open("x", encoding="utf-8") as out, (patch.object(agent, "_complete", remote) if remote else nullcontext()):
+    with args.output.open("x", encoding="utf-8") as out:
         for i in range(1, args.runs + 1):
             for case in args.case or CASES:
                 row = {"model": model, "case": case, "run": i, "turns": [], "ok": False}
@@ -226,8 +224,7 @@ def main():
                 except AssertionError as exc:
                     row["error"] = str(exc)
                 finally:
-                    if remote:
-                        row["cumulative_usd"] = round(remote.cost, 9)
+                    row["cumulative_usd"] = round(llm.usage_snapshot()["cost"], 9)
                     print(json.dumps(row, ensure_ascii=False), file=out, flush=True)
                 print(i, case, row.get("error", "ok"), flush=True)
         print(f"{passed}/{total}")

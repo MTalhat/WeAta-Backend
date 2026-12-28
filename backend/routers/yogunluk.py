@@ -17,7 +17,6 @@ from fastapi.responses import HTMLResponse
 from db import dict_row, dict_rows, get_conn, iso_now, iso_offset
 from helpers import read_image_upload
 from llm import (
-    LLM_MODEL,
     LLMUnavailableError,
     _chat,
     bytes_to_data_url,
@@ -107,7 +106,7 @@ def _enrich_pulse(conn, row: dict[str, Any]) -> dict[str, Any]:
         out["frames_analyzed"] = int(meta.get("frames_analyzed") or 1)
         out["duration_sec"] = meta.get("duration_sec")
         out["trend"] = meta.get("trend") or "steady"
-        out["model_used"] = meta.get("model_used") or LLM_MODEL
+        out["model_used"] = meta.get("model_used") or model_for("vision")
     else:
         out["density_percent"] = _estimate_density_percent(
             crowd,
@@ -272,7 +271,7 @@ def _extract_keyframes_sync(
 
 
 # ---------------------------------------------------------------------------
-# Qwen4-35B-A3B Primary + Gemini Flash Vision Fallback (for local API-key test)
+# Vision role + optional Gemini Flash fallback
 # ---------------------------------------------------------------------------
 
 
@@ -360,7 +359,7 @@ async def _analyze_density_qwen(
     media_type: str = "video",
     duration_sec: float | None = None,
 ) -> tuple[dict[str, Any], int, str]:
-    """Primary: local Qwen4-35B-A3B Vision via llm._chat; fallback: Gemini Flash if GEMINI_API_KEY is set."""
+    """Primary: vision role via llm._chat; fallback: Gemini Flash if GEMINI_API_KEY is set."""
     content_blocks: list[dict[str, Any]] = [
         {"type": "image_url", "image_url": {"url": bytes_to_data_url(frame)}}
         for frame in jpeg_frames
@@ -392,7 +391,7 @@ async def _analyze_density_qwen(
     )
     content_blocks.append({"type": "text", "text": prompt})
 
-    # 1. Primary: Team's local Qwen4-35B-A3B Vision server
+    # 1. Primary: Configured vision model
     try:
         text, ms = await _chat(
             [
@@ -412,11 +411,11 @@ async def _analyze_density_qwen(
         if not _get_gemini_api_key():
             raise
 
-    # 2. Fallback for testing when local Qwen4 server is offline and GEMINI_API_KEY is configured
+    # 2. Fallback when the vision model is unavailable and GEMINI_API_KEY is configured
     try:
         return await _call_gemini_multiframe_json(system_prompt, prompt, jpeg_frames)
     except Exception as exc:
-        raise LLMUnavailableError(f"Yerel Qwen4 kapalı ve Gemini Vision yedeği başarısız oldu: {exc}") from exc
+        raise LLMUnavailableError("Görme modeli ve Gemini yedeği yanıt vermedi.") from exc
 
 
 def _normalize_density_result(parsed: dict[str, Any]) -> dict[str, Any]:
@@ -438,7 +437,7 @@ def _normalize_density_result(parsed: dict[str, Any]) -> dict[str, Any]:
     if trend not in ("increasing", "steady", "decreasing"):
         trend = "steady"
 
-    note = str(parsed.get("note") or "Yoğunluk Qwen4-35B-A3B ile anonim olarak güncellendi.").strip()[:180]
+    note = str(parsed.get("note") or "Yoğunluk anonim olarak güncellendi.").strip()[:180]
     return {
         "est_people": est_people,
         "density_percent": density_percent,
@@ -455,7 +454,7 @@ def _persist_density_pulse(
     media_type: str,
     frames_analyzed: int,
     duration_sec: float | None,
-    model_used: str = LLM_MODEL,
+    model_used: str | None = None,
 ) -> dict[str, Any]:
     conn = get_conn()
     try:
@@ -485,7 +484,7 @@ def _persist_density_pulse(
                 frames_analyzed,
                 duration_sec,
                 metrics["trend"],
-                model_used,
+                model_used or model_for("vision"),
             ),
         )
         conn.commit()
@@ -504,7 +503,7 @@ _YOGUNLUK_UI_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>WeATA — Canlı Yoğunluk Analizi (Qwen4-35B-A3B)</title>
+<title>WeATA — Canlı Yoğunluk Analizi</title>
 <style>
   :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --indigo:#6366f1; }
   * { box-sizing:border-box; }
@@ -532,7 +531,7 @@ _YOGUNLUK_UI_HTML = r"""<!DOCTYPE html>
 <main>
   <div class="card">
     <h1>🎥 WeATA — Kampüs Yoğunluk Analizi</h1>
-    <p class="sub">Yüklenen videodan kareler çıkarılır, yerel <strong>Qwen4-35B-A3B Vision</strong> ile yoğunluk (%) hesaplanır ve video anında silinir.</p>
+    <p class="sub">Videodan alınan kareler yoğunluk ölçümü için OpenRouter'a gönderilir. Kimlik kartı görünüyorsa numarayı kapat. Görme modeli yanıt vermezse yapılandırılmış Gemini yedeği kullanılabilir.</p>
     <div class="row">
       <select id="venue">
         <option>Main Dining Hall</option>
@@ -581,7 +580,7 @@ async function uploadVideo(){
   if(!f) return alert('Önce bir video seç.');
   const btn = document.getElementById('btnSend');
   const st = document.getElementById('status');
-  btn.disabled = true; st.textContent = '⏳ Video kareleri çıkarılıyor ve Qwen4-35B-A3B ile analiz ediliyor...';
+  btn.disabled = true; st.textContent = '⏳ Video kareleri inceleniyor...';
   try {
     const fd = new FormData();
     fd.append('video', f);
@@ -636,7 +635,7 @@ async def api_yogunluk_video(
     venue: str = Form("Main Dining Hall"),
     max_frames: int = Form(MAX_VIDEO_FRAMES),
 ):
-    """Upload a short video -> extract keyframes via ffmpeg -> compute crowd density with Qwen4-35B-A3B Vision."""
+    """Upload a short video -> extract keyframes via ffmpeg -> compute crowd density with the vision model."""
     raw, ext = await _read_video_upload(video)
     clamped_frames = max(1, min(6, int(max_frames)))
     jpeg_frames, duration_sec = await asyncio.to_thread(_extract_keyframes_sync, raw, ext, clamped_frames)
@@ -672,7 +671,7 @@ async def api_yogunluk_snap(
     image: UploadFile = File(...),
     venue: str = Form("Main Dining Hall"),
 ):
-    """Single-frame photo fallback -> compute crowd density with Qwen4-35B-A3B Vision (or Gemini fallback)."""
+    """Single-frame photo fallback -> compute crowd density with the vision model (or Gemini fallback)."""
     raw = await read_image_upload(image)
     jpeg_frame = await asyncio.to_thread(resize_image_bytes, raw, 448, 80)
     parsed, ms, model_used = await _analyze_density_qwen([jpeg_frame], venue=venue, media_type="image")

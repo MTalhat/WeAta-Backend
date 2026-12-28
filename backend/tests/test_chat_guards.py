@@ -185,8 +185,12 @@ class ChatGuards(unittest.TestCase):
                 raise reply
             if isinstance(reply, str):
                 return httpx.Response(200, text=reply)
-            return httpx.Response(200, json={"choices": [{"message": reply}]})
+            return httpx.Response(200, json={"model": payload["model"], "usage": {"cost": 0},
+                                             "choices": [{"message": reply}]})
 
+        self.enterContext(patch.object(agent.llm, "_api_key", return_value="invented-provider", create=True))
+        if hasattr(agent.llm, "_Meter"):
+            self.enterContext(patch.object(agent.llm, "_meter", agent.llm._Meter()))
         self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
             transport=httpx.MockTransport(handle), **kw)))
         self.enterContext(patch.object(agent.llm, "model_for", side_effect=lambda role:
@@ -216,7 +220,7 @@ class ChatGuards(unittest.TestCase):
         def chunk(text):
             return "data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\n"
 
-        requests = self.bridge([chunk("Yarım cevap"), chunk("AVL bir ağaçtır. Vize notun 93.") + "data: [DONE]\n\n"])
+        requests = self.bridge([chunk("Yarım cevap"), {"content": "AVL bir ağaçtır. Vize notun 93."}])
         r = self.api.post("/api/agent/chat/stream", json={"message": "AVL nedir?"})
         events = [json.loads(row) for row in r.text.splitlines()]
         self.assertEqual(events[-1]["reply"], "AVL bir ağaçtır.")
@@ -226,7 +230,7 @@ class ChatGuards(unittest.TestCase):
 
     def test_explicit_first_tool_choice_does_not_force_subsequent_tools(self):
         messages = [{"role": "user", "content": "Derslerim"}]
-        with patch.dict(os.environ, LLM_FIRST_TOOL_CHOICE="required"):
+        with patch.dict(os.environ, LLM_FIRST_TOOL_CHOICE="auto"):
             self.assertEqual(agent.completion_payload(messages, agent.tool_schemas())["tool_choice"], "required")
             messages.append({"role": "tool", "content": "{}"})
             self.assertEqual(agent.completion_payload(messages, agent.tool_schemas())["tool_choice"], "auto")

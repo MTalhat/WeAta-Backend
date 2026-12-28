@@ -23,6 +23,9 @@ class OrchestraTest(Base):
                                     LLM_AGENT_USE_FALLBACK="0"))
         self.extract = self.enterContext(patch.object(llm, "_chat", return_value=self.facts(
             "Sabahları çalışamıyorum", "günde 1 saat ayırabilirim")))
+        self.key = self.enterContext(patch.object(llm, "_api_key", return_value="synthetic-provider", create=True))
+        if hasattr(llm, "_Meter"):
+            self.enterContext(patch.object(llm, "_meter", llm._Meter()))
         self.requests = []
         self.replies = []
         client = httpx.AsyncClient
@@ -35,11 +38,12 @@ class OrchestraTest(Base):
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
-        if not data.get("stream"):
-            return httpx.Response(200, json={"choices": [{"message": reply}]})
-        chunks = reply if isinstance(reply, list) else [reply]
-        text = "".join("data: " + json.dumps({"choices": [{"delta": item}]}) + "\n\n" for item in chunks)
-        return httpx.Response(200, text=text + "data: [DONE]\n\n")
+        self.assertEqual(str(request.url), "https://openrouter.ai/api/v1/chat/completions")
+        self.assertFalse(data.get("stream"))
+        if isinstance(reply, list):
+            reply = {"content": "".join(piece["content"] for piece in reply)}
+        return httpx.Response(200, json={"model": data["model"], "usage": {"cost": 0},
+                                         "choices": [{"message": reply}]})
 
     def chat(self, message, *replies):
         self.replies.extend(replies)
@@ -273,3 +277,26 @@ class OrchestraTest(Base):
                 events = self.chat(prompt, {"tool_calls": [bad]}, {"content": "Konu tekrarı ile başla."})
                 self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
                 self.assertFalse(any(a.get("action") for e in events for a in e.get("actions", [])))
+
+    def test_no_credentials_keeps_today_and_quick_actions_available(self):
+        self.key.return_value = ""
+        events = self.chat("Bana bir örnek ver.")
+        self.assertEqual(events[-1], {"type": "error", "text": "Yapay zekâ bağlı değil"})
+        self.assertTrue(self.get("/api/today")["cards"])
+        self.assertTrue(self.tool("Demo", "my_grades")["ok"])
+        self.assertEqual(self.requests, [])
+
+    def test_direct_transport_rejects_credential_echo_before_display(self):
+        answer = self.chat("Selam", {"content": "Selam " + self.key.return_value})
+        self.assertNotIn(self.key.return_value, str(answer))
+        self.assertEqual(answer[-1]["type"], "error")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_provider_payload_for_chat_and_fallback(self):
+        for fallback in ("0", "1"):
+            with patch.dict(os.environ, LLM_AGENT_USE_FALLBACK=fallback, LLM_FIRST_TOOL_CHOICE="auto"):
+                payload = agent.completion_payload([{"role": "user", "content": "Selam"}], agent.tool_schemas())
+                self.assertEqual(payload["tool_choice"], "required")
+                self.assertNotIn("chat_template_kwargs", payload)
+                self.assertFalse(any(k.startswith("dry_") for k in payload))
+                self.assertEqual(payload["model"], QWEN if fallback == "1" else EMBER)

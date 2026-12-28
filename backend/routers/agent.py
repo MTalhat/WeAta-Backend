@@ -19,7 +19,6 @@ from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Literal
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -43,7 +42,8 @@ Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 MAX_STEPS = 6
 _progress = ContextVar("progress", default=None)
 _on_fallback = ContextVar("on_fallback", default=False)
-_CLOUD = {"meta/muse-ember-1.1": "Muse Ember", "qwen/qwen4-35b-a3b": "Qwen 4"}
+_MODEL_LABELS = {"meta/muse-ember-1.1": "Muse Ember", "meta/muse-glimmer-1.5": "Muse Glimmer",
+                 "qwen/qwen4-35b-a3b": "Qwen 4"}
 
 
 def _chat_model() -> str:
@@ -813,7 +813,7 @@ def api_actions(ids: str = ""):
     """What the agent prepared for this student, newest first: every waiting card, the last 50, and
     the cards named in `ids`, so a screen can check each card it still shows."""
     named = ids.split(",")[:200]
-    return _run(lambda conn: {"provider": f"OpenRouter · {_CLOUD[model]}" if (model := _chat_model()) in _CLOUD else None,
+    return _run(lambda conn: {"provider": f"OpenRouter · {_MODEL_LABELS.get(_chat_model(), 'AI')}",
                               "actions": [_action(conn, r["id"]) for r in conn.execute("""SELECT id FROM agent_actions WHERE student=? AND (status='pending' OR rowid IN
                                           (SELECT rowid FROM agent_actions WHERE student=? ORDER BY rowid DESC LIMIT 50) OR id IN (""" + ",".join("?" * len(named)) + ")) ORDER BY rowid DESC", (student(), student(), *named)).fetchall()]})
 
@@ -1172,23 +1172,16 @@ def completion_payload(messages: list[dict[str, Any]], tools: list[dict[str, Any
     model = _chat_model()
     payload: dict[str, Any] = {
         "model": model, "messages": messages, "temperature": 0.2 if tools else 0.4,
-        "max_tokens": 900 if model in _CLOUD else 600,
+        "max_tokens": 4096,
     }
-    if model == "meta/muse-ember-1.1":
-        payload.update(max_tokens=4096, reasoning={"effort": "low"})
-    else:
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    if model.startswith("meta/muse-"):
+        payload["reasoning"] = {"effort": "low"}
     if tools:
         retry = messages[-1]["role"] == "system"
-        # Local llama.cpp can block <|im_end|> with required. Never force a loop after a tool.
-        default = "required" if model in _CLOUD else "auto"
         first = messages[-1]["role"] == "user"
-        required = first and os.getenv("LLM_FIRST_TOOL_CHOICE", default) == "required"
         suggestion = first and len(tools) == 1 and tools[0]["function"]["name"] == "suggest_registration"
         payload.update(tools=tools if retry or suggestion else [*tools, _DIALOGUE],
-                       tool_choice="required" if retry or required else "auto")
-    elif model not in _CLOUD and not any(m["role"] == "tool" for m in messages):
-        payload.update(dry_multiplier=0.8, dry_allowed_length=12, dry_penalty_last_n=512)
+                       tool_choice="required" if retry or first else "auto")
     return payload
 
 
@@ -1229,7 +1222,9 @@ async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
         can_switch = not _on_fallback.get() and payload["model"] != llm.model_for("fallback")
         try:
             async with asyncio.timeout(45 if can_switch else llm.LLM_TIMEOUT):
-                reply = await _model_reply(payload)
+                reply = await llm.completion(payload)
+            if (queue := _progress.get()) is not None:
+                queue.put_nowait({"type": "status", "text": "Sonucu doğruluyorum…"})
             calls = reply.get("tool_calls") or []
             if not calls and not (reply.get("content") or "").strip():
                 raise ValueError("Empty completion")
@@ -1241,70 +1236,12 @@ async def _complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]])
                 if not call["id"] or not fn["name"] or not isinstance(fn.get("arguments", ""), str):
                     raise ValueError("Incomplete tool call")
             return reply
-        except (httpx.HTTPError, TimeoutError, ValueError, IndexError, KeyError, TypeError, AttributeError) as exc:
-            if not can_switch:
-                raise ValueError("Model unavailable") from exc
+        except (llm.LLMUnavailableError, TimeoutError, ValueError, IndexError, KeyError, TypeError, AttributeError) as exc:
+            if not can_switch or (isinstance(exc, llm.LLMUnavailableError) and not exc.allow_fallback):
+                raise ValueError("Model unavailable") from None
             _on_fallback.set(True)
             if (queue := _progress.get()) is not None:
                 queue.put_nowait({"type": "status", "text": "Yedek modelle devam ediyorum…"})
-
-
-async def _model_reply(payload: dict[str, Any]) -> dict[str, Any]:
-    queue = _progress.get()
-    if queue is None:
-        async with llm._llm_lock:
-            async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
-                r = await client.post(f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                r.raise_for_status()
-                choice = r.json()["choices"][0]
-                if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
-                    raise ValueError("Incomplete reply")
-                return choice["message"]
-    # SSE fragments stay private until the whole reply passes _supported.
-    stream_payload = {**payload, "stream": True}
-    content_parts: list[str] = []
-    tc_acc: dict[int, dict[str, Any]] = {}
-    done = False
-    async with llm._llm_lock:
-        async with httpx.AsyncClient(timeout=llm.LLM_TIMEOUT) as client:
-            async with client.stream("POST", f"{llm.LLM_BASE_URL.rstrip('/')}/chat/completions", json=stream_payload) as r:
-                r.raise_for_status()
-                async for raw_line in r.aiter_lines():
-                    if not raw_line or not raw_line.startswith("data:"):
-                        continue
-                    data_str = raw_line[5:].strip()
-                    if data_str == "[DONE]":
-                        done = True
-                        break
-                    chunk = json.loads(data_str)
-                    if chunk.get("error"):
-                        raise ValueError("Stream error")
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    if choices[0].get("finish_reason") not in (None, "stop", "tool_calls"):
-                        raise ValueError("Incomplete reply")
-                    delta = choices[0].get("delta") or {}
-                    if tc_list := delta.get("tool_calls"):
-                        for tc in tc_list:
-                            idx = int(tc.get("index") or 0)
-                            entry = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                            if tc.get("id"):
-                                entry["id"] = tc["id"]
-                            fn = tc.get("function") or {}
-                            if fn.get("name"):
-                                entry["function"]["name"] += fn["name"]
-                            if fn.get("arguments"):
-                                entry["function"]["arguments"] += fn["arguments"]
-                    elif (text_piece := delta.get("content")):
-                        content_parts.append(text_piece)
-    if not done:
-        raise ValueError("Truncated stream")
-    queue.put_nowait({"type": "status", "text": "Sonucu doğruluyorum…"})
-    msg: dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
-    if tc_acc:
-        msg["tool_calls"] = [tc_acc[k] for k in sorted(tc_acc)]
-    return msg
 
 
 _default_complete = _complete
@@ -1698,7 +1635,7 @@ async def _chat_turn(body: ChatBody):
     cards = _cards()
     english = body.language == "en"
     said = club_records.fold(" ".join([*(t.content for t in body.history if t.role == "user"), body.message]))
-    # Keep Message #0 frozen (date-only) so llama-server reuses the full multi-turn KV prefix.
+    # The approved instructions stay independent of per-student memory.
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT + "\n" + json.dumps({"bugün": f"{utc_now():%A %Y-%m-%d}"}, ensure_ascii=False)}
     ]
@@ -1786,11 +1723,11 @@ async def _chat_turn(body: ChatBody):
             tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
                              + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
-    except (httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
+    except (llm.LLMUnavailableError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
         if any(a.get("action") for a in actions):
             return response(_card_status(actions, english))
         if not retry and not actions:
-            raise HTTPException(503, "Model erişilemiyor. Hızlı işlemleri kullanabilirsin.") from err
+            raise HTTPException(503, "Yapay zekâ bağlı değil") from err
     for action in actions:
         if action.get("requirement"):
             return response("İşlem yapılmadı. " + action["requirement"])
@@ -1831,7 +1768,7 @@ async def _stream_events(body):
         if learned:
             yield {"type": "memory", "records": learned}
     except HTTPException:
-        yield {"type": "error", "text": "Model bağlantısı kurulamadı. Hızlı işlemleri kullanabilirsin."}
+        yield {"type": "error", "text": "Yapay zekâ bağlı değil"}
     finally:
         if not task.done():
             task.cancel()

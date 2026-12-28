@@ -32,7 +32,6 @@ from llm import (
     analyze_found_item,
     bytes_to_data_url,
     extract_json,
-    lost_found_model,
     model_for,
     roles_configured,
     resize_image_bytes,
@@ -691,7 +690,7 @@ def _load_item_meta(conn, row: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# AI Extraction Layer: Gemini 2.5 Flash -> Local Qwen4 -> Deterministic Fallback
+# Extraction with the configured model providers and deterministic fallback
 # ---------------------------------------------------------------------------
 
 
@@ -935,7 +934,7 @@ async def _analyze_found_image_structured(
         '"material": "string|null", "size": "kucuk|orta|buyuk|null", "distinctive_tags": ["tag1", "tag2"]}}'
     )
 
-    # 1. Use the configured vision role only for opted-in photos; default to LLM_MODEL.
+    # 1. Classify the photo with the configured vision role.
     try:
         data_url = bytes_to_data_url(jpeg_bytes)
         text, ms = await _chat(
@@ -948,11 +947,11 @@ async def _analyze_found_image_structured(
         )
         parsed = extract_json(text)
         parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
-        return parsed, ms, lost_found_model() if roles_configured() else "local_qwen"
+        return parsed, ms, model_for("vision")
     except Exception:
         pass
 
-    # 2. Secondary cloud fallback ONLY if local Qwen4 failed and GEMINI_API_KEY is configured
+    # 2. Preserve the optional Gemini fallback if the primary vision model fails.
     if _get_gemini_api_key():
         try:
             parsed, ms, used_model = await _call_gemini_json(system_prompt, user_prompt, jpeg_bytes=jpeg_bytes)
@@ -966,7 +965,7 @@ async def _analyze_found_image_structured(
         except Exception:
             pass
 
-    # 3. Legacy helper fallback if structured local prompt failed
+    # 3. Legacy helper fallback if the structured prompt failed
     try:
         parsed, ms = await analyze_found_item(raw_bytes, hint)
         inferred = _extract_from_text_fallback(
@@ -974,7 +973,7 @@ async def _analyze_found_image_structured(
             category_hint=parsed.get("category"),
         )
         parsed["attributes"] = inferred["attributes"]
-        return parsed, ms, lost_found_model() if roles_configured() else "local_qwen_basic"
+        return parsed, ms, model_for("vision")
     except Exception:
         return fallback, 0, "fallback_rules"
 
@@ -1029,7 +1028,7 @@ async def _extract_lost_text_structured(
         parsed["category"] = _normalize_category(parsed.get("category") or fallback["category"])
         parsed["location_zone"] = _clean_opt_str(parsed.get("location_zone")) or fallback.get("location_zone")
         parsed["building"] = _clean_opt_str(parsed.get("building")) or parsed.get("location_zone") or fallback.get("building")
-        return parsed, ms, model_for("chat") if roles_configured() else "local_qwen"
+        return parsed, ms, model_for("chat")
     except Exception:
         return fallback, 0, "fallback_rules"
 
@@ -1816,13 +1815,13 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
   <section id="panel-lost" class="panel active">
     <div class="card">
       <h2>🔍 Eşyamı Kaybettim (LOST)</h2>
-      <p class="sub">Tek cümle yazıp Gemini ile otomatik etiketle ya da hatırladığın alanları manuel doldur. Boş alanlar skoru düşürmez.</p>
+      <p class="sub">Tek cümle yazıp otomatik etiketle ya da hatırladığın alanları manuel doldur. Boş alanlar skoru düşürmez.</p>
 
       <div class="ai-box">
-        <label for="lostFreeText">Serbest Cümle (Gemini AI Otomatik Doldur)</label>
+        <label for="lostFreeText">Serbest cümle</label>
         <textarea id="lostFreeText" placeholder="Örn: Mühendislik kantininde bordo püsküllü örgü atkımı unuttum"></textarea>
         <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <button id="btnExtractText" class="btn btn-primary btn-sm" onclick="extractLostText()">✨ Gemini ile Otomatik Doldur</button>
+          <button id="btnExtractText" class="btn btn-primary btn-sm" onclick="extractLostText()">✨ Otomatik doldur</button>
           <button class="btn btn-sm" onclick="fillExampleLost()">Örnek Cümle Yaz</button>
         </div>
         <div id="lostAiStatus" class="ai-status"></div>
@@ -1932,7 +1931,7 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
   <section id="panel-found" class="panel">
     <div class="card">
       <h2>📸 Eşya Buldum (FOUND)</h2>
-      <p class="sub">Fotoğraf yükleyip Gemini Vision ile nitelikleri otomatik çıkar; kaydettiğinde açık kayıp ilanlarıyla anında tersine eşleşir.</p>
+      <p class="sub">Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat. Görme modeli yanıt vermezse yapılandırılmış Gemini yedeği kullanılabilir.</p>
 
       <div class="ai-box">
         <div class="grid-2">
@@ -1944,7 +1943,7 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
           <div>
             <label>Kısa İpucu / Not (Opsiyonel)</label>
             <textarea id="foundHint" placeholder="Örn: Siyah JBL bluetooth kulaklık, kılıflı"></textarea>
-            <button id="btnExtractImg" class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="extractFoundImage()">✨ Gemini Vision ile Otomatik Doldur</button>
+            <button id="btnExtractImg" class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="extractFoundImage()">✨ Fotoğraftan doldur</button>
           </div>
         </div>
         <div id="foundAiStatus" class="ai-status"></div>
@@ -2239,7 +2238,7 @@ async function extractLostText() {
   if (!text) return showToast('Önce bir cümle yaz.');
   const btn = document.getElementById('btnExtractText');
   const st = document.getElementById('lostAiStatus');
-  btn.disabled = true; st.textContent = '⏳ Gemini analiz ediyor...';
+  btn.disabled = true; st.textContent = '⏳ Metin inceleniyor...';
   try {
     const r = await fetch('/api/lost-found/extract-text', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2271,7 +2270,7 @@ async function extractFoundImage() {
   if (!file) return showToast('Önce bir fotoğraf seç.');
   const btn = document.getElementById('btnExtractImg');
   const st = document.getElementById('foundAiStatus');
-  btn.disabled = true; st.textContent = '⏳ Gemini Vision fotoğrafı analiz ediyor...';
+  btn.disabled = true; st.textContent = '⏳ Fotoğraf inceleniyor...';
   try {
     const fd = new FormData();
     fd.append('image', file);
@@ -3001,7 +3000,7 @@ async def api_lf_found(
         if use_ai and provider == "fallback_rules":
             raise HTTPException(
                 503,
-                "Vision model is unavailable — photo rejected to prevent accidental ID/PII leak. Enable Vision (--mmproj) and retry.",
+                "Fotoğraf incelenemedi. Kimlik bilgilerini korumak için fotoğraf kaydedilmedi.",
             )
     else:
         parsed = _extract_from_text_fallback(f"{hint} {description or ''}", category_hint=category)

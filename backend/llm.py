@@ -4,12 +4,12 @@ import asyncio
 import base64
 import io
 import json
-import logging
+import math
+import threading
 import os
 import re
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,11 @@ from PIL import Image, ImageOps
 
 
 class LLMUnavailableError(Exception):
-    """Raised when the local LLM server is offline, timed out, or returned invalid output."""
+    """Public error with a safe description, never a provider response."""
+
+    def __init__(self, message="Yapay zekâ bağlı değil", *, allow_fallback=True):
+        super().__init__(message)
+        self.allow_fallback = allow_fallback
 
 
 def load_backend_env(env_path: Path | None = None) -> None:
@@ -40,7 +44,8 @@ def load_backend_env(env_path: Path | None = None) -> None:
             val = val.strip()
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                 val = val[1:-1]
-            if key:
+            # Process credentials and spending caps must never come from a file.
+            if key and key.upper() not in {"OPENROUTER_API_KEY", "LLM_BUDGET_USD"}:
                 os.environ.setdefault(key, val)
     except OSError:
         pass
@@ -48,52 +53,142 @@ def load_backend_env(env_path: Path | None = None) -> None:
 
 load_backend_env()
 
-LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8081/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen4-35B-A3B")
-LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "120"))
+_ENDPOINT = "https://openrouter.ai/api/v1"
+LLM_BASE_URL = _ENDPOINT
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "120"))
+_EMBER = "meta/muse-ember-1.1"
+_GLIMMER = "meta/muse-glimmer-1.5"
+_QWEN = "qwen/qwen4-35b-a3b"
+_DEFAULTS = {"chat": _EMBER, "background": _GLIMMER, "vision": _QWEN, "fallback": _QWEN}
+# Maximum USD per million input/output tokens, matching the original bridge.
+_PRICES = {
+    _EMBER: {"prompt": 2, "completion": 10},
+    _GLIMMER: {"prompt": 1, "completion": 6},
+    _QWEN: {"prompt": 0.05, "completion": 0.35},
+}
 
-# Single lock protects llama-server -np 1 slot from concurrent collisions
-_llm_lock = asyncio.Lock()
-_queue_waiters = 0
-_active_task: str | None = None
-_last_latency_ms: int | None = None
 
-# Cache /health probes briefly so frequent UI polls don't stall if the model restarts
-_HEALTH_CACHE_TTL_SEC = 3.0
-_health_cache_ok = False
-_health_cache_ts = 0.0
+def model_for(role: str) -> str:
+    if role not in _DEFAULTS:
+        raise ValueError("Unknown model role")
+    return os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() or _DEFAULTS[role]
+
+
+LLM_MODEL = model_for("chat")
+
+
+def roles_configured() -> bool:
+    """Preserve pre-existing provider preferences when no roles were explicitly configured."""
+    return any(os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() for role in _DEFAULTS)
+
+
+def _api_key() -> str:
+    return os.getenv("OPENROUTER_API_KEY", "").strip()
+
+
+def _limit() -> float:
+    try:
+        value = float(os.getenv("LLM_BUDGET_USD", "1"))
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value >= 0 else 0.0
+
+
+class _Meter:
+    """Reserve before dispatch so even concurrent turns share one process budget."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.slots = asyncio.Semaphore(4)
+        self.queued = self.running = 0
+        self.cost = self.reserved = 0.0
+        self.last_ms = None
+        self.auth_failed = False
+        self.health = False
+        self.checked_at = 0.0
+        self.models = {
+            model: {"calls": 0, "success": 0, "latency_ms": [], "cost": 0.0, "unpriced": 0}
+            for model in _PRICES
+        }
+
+    def check_budget(self, estimate):
+        if self.auth_failed or round(self.cost + self.reserved + estimate, 9) > _limit():
+            raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+
+    def reserve(self, model, estimate):
+        with self.lock:
+            self.check_budget(estimate)
+            self.reserved = round(self.reserved + estimate, 9)
+            self.models[model]["calls"] += 1
+
+    def finish(self, model, estimate, cost, success, elapsed):
+        with self.lock:
+            record = self.models[model]
+            record["success"] += int(success)
+            record["latency_ms"].append(elapsed)
+            self.last_ms = elapsed
+            if cost is None:
+                # No receipt after dispatch, e.g. a timeout. Keep the reservation.
+                record["unpriced"] += 1
+                return
+            self.reserved = round(self.reserved - estimate, 9)
+            self.cost = round(self.cost + cost, 9)
+            record["cost"] = round(record["cost"] + cost, 9)
+
+
+_meter = _Meter()
+
+
+def usage_snapshot() -> dict[str, Any]:
+    with _meter.lock:
+        return {
+            "calls": sum(row["calls"] for row in _meter.models.values()),
+            "cost": _meter.cost, "reserved": _meter.reserved, "limit": _limit(),
+            "unpriced": sum(row["unpriced"] for row in _meter.models.values()),
+            "models": {name: {**row, "latency_ms": list(row["latency_ms"])}
+                       for name, row in _meter.models.items()},
+        }
 
 
 def get_ai_status() -> dict[str, Any]:
+    model = model_for("chat")
     return {
-        "model": model_for("chat"),
-        "endpoint": LLM_BASE_URL,
-        "busy": _llm_lock.locked(),
-        "active_task": _active_task,
-        "queued": _queue_waiters,
-        "last_latency_ms": _last_latency_ms,
+        "model": model if model in _PRICES else None,
+        "endpoint": _ENDPOINT,
+        "busy": _meter.running > 0,
+        "active_task": "OpenRouter" if _meter.running else None,
+        "queued": _meter.queued,
+        "last_latency_ms": _meter.last_ms,
+        "usage": usage_snapshot(),
     }
 
 
+def _credentials() -> str:
+    key = _api_key()
+    if not key or LLM_BASE_URL != _ENDPOINT or not key.isascii() or not key.isprintable():
+        raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+    return key
+
+
 async def check_llm_health(force: bool = False) -> bool:
-    global _health_cache_ok, _health_cache_ts
-    now = time.monotonic()
-    if not force and _health_cache_ts > 0.0 and (now - _health_cache_ts) < _HEALTH_CACHE_TTL_SEC:
-        return _health_cache_ok
-    base = LLM_BASE_URL.rstrip("/")
-    if base.endswith("/v1"):
-        health_url = base[:-3] + "/health"
-    else:
-        health_url = base + "/health"
+    """Validate the server credential without a billable generation."""
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
-            r = await client.get(health_url)
-            ok = r.status_code == 200
-    except Exception:
-        ok = False
-    _health_cache_ok = ok
-    _health_cache_ts = time.monotonic()
-    return ok
+        key = _credentials()
+    except LLMUnavailableError:
+        return False
+    if model_for("chat") not in _PRICES or _meter.cost + _meter.reserved >= _limit():
+        return False
+    if not force and (_meter.auth_failed or (0 < _meter.checked_at and time.monotonic() - _meter.checked_at < 30)):
+        return _meter.health and not _meter.auth_failed
+    try:
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False, trust_env=False) as client:
+            response = await client.get(f"{_ENDPOINT}/key", headers={"Authorization": f"Bearer {key}"})
+            _meter.auth_failed = response.status_code in (401, 403)
+            _meter.health = response.status_code == 200
+    except (httpx.HTTPError, ValueError, OSError):
+        _meter.health = False
+    _meter.checked_at = time.monotonic()
+    return _meter.health
 
 
 def resize_image_bytes(raw_bytes: bytes, max_side: int = 512, quality: int = 80) -> bytes:
@@ -142,89 +237,122 @@ def extract_json(text: str) -> dict[str, Any]:
                 if isinstance(data, dict):
                     return data
             except Exception as exc:
-                raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}") from exc
-    raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
+                raise LLMUnavailableError("Could not parse JSON from model output.") from exc
+    raise LLMUnavailableError("Could not parse JSON from model output.")
 
 
-_ROLES = ("chat", "background", "vision", "fallback")
-# The universal upload can also contain a lost ID. Classifying it is already disclosure.
-_PRIVATE_PHOTOS = {"lost_found_vlm", "lost_found_vlm_structured", "universal_snap"}
-_background_lock = asyncio.Lock()
-
-
-def model_for(role: str) -> str:
-    """Resolve the current deployment's role without changing the team default."""
-    if role not in _ROLES:
-        raise ValueError("Unknown model role")
-    return os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() or LLM_MODEL
-
-
-def roles_configured() -> bool:
-    return any(os.getenv(f"LLM_ROLE_{role.upper()}", "").strip() for role in _ROLES)
-
-
-def lost_found_local_only() -> bool:
-    return os.getenv("LLM_LOST_FOUND_VISION", "").lower().strip() not in {"1", "yes", "true", "on"}
-
-
-def lost_found_model() -> str:
-    return LLM_MODEL if lost_found_local_only() else model_for("vision")
-
-
-def _route(messages, task_name, role):
-    # Enforce the image boundary at the transport, even if the caller omitted role.
-    image = any(
+def _has_image(messages):
+    return any(
         isinstance(part, dict) and (part.get("type") in {"image_url", "image", "input_image"} or "image_url" in part)
         for message in messages
         if isinstance(message.get("content"), list)
         for part in message["content"]
     )
-    if image or role == "vision":
-        if task_name in _PRIVATE_PHOTOS:
-            return "vision", (lost_found_model(),)
-        return "vision", (model_for("vision"),)
-    primary = model_for(role)
-    backup = model_for("fallback") if role == "chat" else LLM_MODEL
-    return role, (primary, backup) if primary != backup else (primary,)
 
 
-def _payload(model, messages, task_name, temperature, max_tokens, enable_thinking=False):
-    payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-    if model.startswith("meta/muse-"):
-        # Reasoning and visible text share the completion budget.
-        background = model.startswith("meta/muse-glimmer")
-        payload["max_tokens"] = min(8192, max_tokens + (4096 if background else 2048))
-        payload["reasoning"] = {"effort": "medium" if background else "low"}
-    else:
-        payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
-    if task_name in _PRIVATE_PHOTOS and lost_found_local_only():
-        # The loopback address can also be the bridge. It rejects this field.
-        payload["lost_found_local_only"] = True
-    return payload
+def _request(payload, key):
+    model = payload.get("model")
+    messages = payload.get("messages")
+    maximum = payload.get("max_tokens", 2048)
+    if (model not in _PRICES or not messages or type(maximum) is not int or not 1 <= maximum <= 8192
+            or (_has_image(messages) and model != model_for("vision"))):
+        raise LLMUnavailableError("Unsupported model request.", allow_fallback=False)
+    data = {k: payload[k] for k in ("messages", "temperature", "tools", "tool_choice", "response_format")
+            if k in payload}
+    price = _PRICES[model]
+    effort = (payload.get("reasoning") or {}).get("effort")
+    if effort not in ("low", "medium", "high"):
+        effort = "medium" if model == _GLIMMER else "low"
+    data.update(model=model, max_tokens=maximum, provider={"data_collection": "deny", "max_price": price},
+                reasoning={"enabled": False} if model == _QWEN else {"effort": effort})
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(body) > 1024 * 1024 or key.encode() in body:
+        raise LLMUnavailableError("Request rejected.", allow_fallback=False)
+    # Outbound UTF-8 bytes plus role/template overhead bound ordinary prompt tokenization.
+    size = len(body) + 1024 + 32 * (len(messages) + len(payload.get("tools") or ()))
+    estimate = (size * price["prompt"] + maximum * price["completion"]) / 1_000_000
+    return model, body, estimate
 
 
-@asynccontextmanager
-async def _slot(role, model, task_name):
-    global _queue_waiters, _active_task, _last_latency_ms
-    if role == "background" and model != LLM_MODEL and model != model_for("chat"):
-        # Glimmer can be slow. Never hold the foreground slot while waiting for it.
-        async with _background_lock:
-            yield
-        return
+def _visible_message(result, model, key, tools):
+    if key in json.dumps(result, ensure_ascii=False):
+        raise LLMUnavailableError("Response rejected.", allow_fallback=False)
+    if result.get("error") or str(result.get("model", "")).split(":", 1)[0] != model:
+        raise LLMUnavailableError("Unexpected model response.")
+    choice = result["choices"][0]
+    message = choice["message"]
+    text = message.get("content") or ""
+    calls = message.get("tool_calls") or []
+    if (choice.get("finish_reason") in ("length", "error", "content_filter")
+            or not isinstance(text, str) or not isinstance(calls, list)
+            or (calls and not tools) or (not text.strip() and not calls)):
+        raise LLMUnavailableError("Missing or incomplete output.")
+    return {"role": "assistant", "content": text, "tool_calls": calls}
 
-    _queue_waiters += 1
-    try:
-        await _llm_lock.acquire()
-    finally:
-        _queue_waiters -= 1
-    _active_task = task_name
+
+async def _post(client, model, body, key, estimate, tools, can_retry):
+    _meter.reserve(model, estimate)
     started = time.perf_counter()
+    cost, success = None, False
     try:
-        yield
+        response = await client.post(
+            f"{_ENDPOINT}/chat/completions", content=body,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        status = response.status_code
+        if 300 <= status < 500:
+            cost = 0.0
+        if status in (401, 403):
+            _meter.auth_failed = True
+            _meter.health = False
+            raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+        if can_retry and (status == 429 or 500 <= status <= 599):
+            return None
+        if status != 200:
+            raise LLMUnavailableError("OpenRouter request failed.")
+        result = response.json()
+        charge = (result.get("usage") or {}).get("cost")
+        if type(charge) not in (int, float) or not math.isfinite(charge) or charge < 0:
+            raise LLMUnavailableError("Missing price receipt.", allow_fallback=False)
+        cost = charge
+        message = _visible_message(result, model, key, tools)
+        _meter.health = success = True
+        _meter.checked_at = time.monotonic()
+        return message
     finally:
-        _last_latency_ms = int((time.perf_counter() - started) * 1000)
-        _active_task = None
-        _llm_lock.release()
+        _meter.finish(model, estimate, cost, success, round((time.perf_counter() - started) * 1000))
+
+
+async def completion(payload: dict[str, Any]) -> dict[str, Any]:
+    """One model, one short retry on throttling or server failure. No partial output."""
+    key = _credentials()
+    if _meter.auth_failed:
+        raise LLMUnavailableError("Yapay zekâ bağlı değil", allow_fallback=False)
+    try:
+        model, body, estimate = _request(payload, key)
+        # Fail before queueing or constructing a client. Reserve atomically again at dispatch.
+        with _meter.lock:
+            _meter.check_budget(estimate)
+        _meter.queued += 1
+        try:
+            await _meter.slots.acquire()
+        finally:
+            _meter.queued -= 1
+        _meter.running += 1
+        try:
+            async with httpx.AsyncClient(timeout=LLM_TIMEOUT, follow_redirects=False, trust_env=False) as client:
+                for can_retry in (True, False):
+                    result = await _post(client, model, body, key, estimate, payload.get("tools"), can_retry)
+                    if result is not None:
+                        return result
+                    await asyncio.sleep(0.25)
+        finally:
+            _meter.running -= 1
+            _meter.slots.release()
+    except (httpx.HTTPError, OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError):
+        # Never propagate provider bodies, URLs, headers or transport exception details.
+        raise LLMUnavailableError("OpenRouter connection or response error.") from None
+    raise LLMUnavailableError("OpenRouter request failed.")
 
 
 async def _chat(
@@ -469,26 +597,30 @@ async def _chat_raw(
     enable_thinking: bool = False,
     role: str = "chat",
 ) -> tuple[dict[str, Any], int]:
-    role, models = _route(messages, task_name, role)
+    if _has_image(messages):
+        role = "vision"
+    primary = model_for(role)
+    backup = model_for("fallback")
+    models = (primary, backup) if role in ("chat", "background") and primary != backup else (primary,)
     started = time.perf_counter()
     for model in models:
-        payload = _payload(model, messages, task_name, temperature, max_tokens, enable_thinking)
+        # Reasoning and visible output share the provider's completion budget.
+        extra = {_EMBER: 2048, _GLIMMER: 4096}.get(model, 0)
+        payload = {"model": model, "messages": messages, "temperature": temperature,
+                   "max_tokens": min(8192, max_tokens + extra)}
         if tools:
-            payload.update(tools=tools, tool_choice="auto")
-        timeout = min(45, LLM_TIMEOUT) if role == "chat" and len(models) > 1 else LLM_TIMEOUT
+            payload.update(tools=tools, tool_choice="required")
         try:
-            async with _slot(role, model, task_name), httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload)
-                response.raise_for_status()
-                message = response.json()["choices"][0]["message"]
-                text = message.get("content")
-                if not (isinstance(text, str) and text.strip()) and not (tools and message.get("tool_calls")):
-                    raise ValueError("Missing visible output")
-                return message, int((time.perf_counter() - started) * 1000)
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
+            async with asyncio.timeout(45 if role == "chat" and model == primary else LLM_TIMEOUT):
+                message = await completion(payload)
+            return message, int((time.perf_counter() - started) * 1000)
+        except LLMUnavailableError as exc:
+            if not exc.allow_fallback or model == models[-1]:
+                raise
+        except TimeoutError:
             if model == models[-1]:
-                raise LLMUnavailableError(f"No usable response for {role}.") from exc
-            logging.getLogger(__name__).warning("Switching model for %s (%s)", role, type(exc).__name__)
+                raise LLMUnavailableError("Response timed out.") from None
+    raise LLMUnavailableError("OpenRouter request failed.")
 
 
 async def _stream_chat(
@@ -497,48 +629,9 @@ async def _stream_chat(
     temperature: float = 0.25,
     max_tokens: int = 450,
 ) -> AsyncIterator[str]:
-    """Keep local streaming, but never mix an abandoned cloud response with its backup."""
-    role, models = _route(messages, task_name, "chat")
-    for model in models:
-        payload = _payload(model, messages, task_name, temperature, max_tokens)
-        payload["stream"] = True
-        timeout = min(45, LLM_TIMEOUT) if len(models) > 1 else LLM_TIMEOUT
-        buffered = []
-        visible = False
-        try:
-            async with _slot(role, model, task_name), httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream("POST", f"{LLM_BASE_URL.rstrip('/')}/chat/completions", json=payload) as r:
-                    r.raise_for_status()
-                    async for line in r.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if data == "[DONE]":
-                            break
-                        chunk = json.loads(data)
-                        if chunk.get("error"):
-                            raise ValueError("Stream failed")
-                        if not chunk.get("choices"):  # usage-only event
-                            continue
-                        delta = chunk["choices"][0].get("delta", {}).get("content")
-                        if isinstance(delta, str) and delta:
-                            visible |= bool(delta.strip())
-                            if len(models) > 1:
-                                buffered.append(delta)
-                            else:
-                                yield delta
-                    else:
-                        if len(models) > 1:
-                            raise ValueError("Incomplete stream")
-                    if not visible:
-                        raise ValueError("Missing visible output")
-            for part in buffered:
-                yield part
-            return
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
-            if model == models[-1]:
-                raise LLMUnavailableError(f"No usable stream for {role}.") from exc
-            logging.getLogger(__name__).warning("Switching stream model for %s (%s)", role, type(exc).__name__)
+    """Release a single verified reply to the existing streaming routes."""
+    text, _ = await _chat(messages, task_name, temperature=temperature, max_tokens=max_tokens)
+    yield text
 
 
 async def stream_rag(question: str, context: str) -> AsyncIterator[str]:
