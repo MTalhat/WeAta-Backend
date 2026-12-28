@@ -1,6 +1,12 @@
 # WeAta Backend (CampusBrain)
 
-Local-first AI campus backend + mobile mockup UI powered by **Qwen4-35B-A3B + Vision (`mmproj-F16.gguf`)** at `http://127.0.0.1:8081/v1`.
+AI campus backend + web and mobile UI. The AI features use the [OpenRouter](https://openrouter.ai) API; no local model is needed.
+
+| Work | Model |
+|---|---|
+| Chat and other live text | `meta/muse-ember-1.1` |
+| Memory and checking exam questions, in the background | `meta/muse-glimmer-1.5` |
+| Photos, and backup for the chat | `qwen/qwen4-35b-a3b` |
 
 ## Team Structure (Zero Merge-Conflict Layout)
 Each teammate works inside their own router file — **no need to edit `backend/main.py`**.
@@ -9,16 +15,17 @@ Each teammate works inside their own router file — **no need to edit `backend/
 backend/
 ├── main.py              # App init, CORS, router mounts & SPA fallback
 ├── db.py                # SQLite schema & idempotent seed data
-├── llm.py               # Shared Qwen4-35B-A3B client + -np 1 asyncio lock
+├── llm.py               # Shared OpenRouter client: model roles, price caps, spending
 ├── helpers.py           # Shared sanitization, session & summary helpers
 ├── planning.py          # Pure planning maths used by routers/agent.py
+├── memory_records.py    # What the student told the assistant about themselves
 ├── agent_records.py     # Sample student records and documents used by routers/agent.py
 ├── exam_sources.py      # Reads and screens .pptx/.pdf course files (routers/exam_prep.py)
 ├── exam_records.py      # Stored slide text, questions and answers
 ├── exam_sample.py       # Invented sample course
 ├── tests/               # python -m unittest discover -s tests
 ├── requirements.txt     # Python dependencies
-├── .env.example         # LLM_BASE_URL / LLM_MODEL config template
+├── .env.example         # Old settings template; the app needs only the key below
 └── routers/
     ├── overview.py      # /api/overview, /api/ai/status, /api/snap
     ├── library.py       # /api/tables/*, /api/collab/*, /api/qr/*
@@ -28,6 +35,8 @@ backend/
     ├── study.py         # /api/study/*, /api/curriculum/* (4-year classes)
     ├── rag.py           # /api/rag/* (privacy-safe live RAG)
     ├── agent.py         # /api/agent/* (does student errands, asks before finishing each one)
+    ├── today.py         # /api/today/* (what needs the student now, prepared for one approval)
+    ├── memory.py        # /api/memory/* (list, delete, turn off)
     └── exam_prep.py     # /api/exam-prep/* (practice questions from the lecturer's files)
 ```
 
@@ -36,7 +45,6 @@ backend/
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # edit LLM_BASE_URL if needed
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 Or run backend + built mockup UI together from the root:
@@ -44,11 +52,32 @@ Or run backend + built mockup UI together from the root:
 ./run.sh
 ```
 
+### OpenRouter key
+
+Create your own key on the [OpenRouter keys page](https://openrouter.ai/settings/keys) and set it as the environment variable `OPENROUTER_API_KEY` before you start the server.
+
+- macOS and Linux: `read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY` in the terminal that starts the server. Paste the key and press Enter; it is not shown or kept in the shell history.
+- Windows: add it under **Edit environment variables for your account**, then open a new terminal.
+
+A key in `backend/.env` is ignored on purpose, so it cannot be committed by accident. Never share a key in a chat or commit one.
+
+Without a key the app still runs: "Bugün", cards and quick actions work, and the chat says "Yapay zekâ bağlı değil".
+
+| Optional variable | Meaning |
+|---|---|
+| `LLM_ROLE_CHAT`, `LLM_ROLE_BACKGROUND`, `LLM_ROLE_VISION`, `LLM_ROLE_FALLBACK` | Pick another of the three models above for that work |
+| `LLM_BUDGET_USD` | Spending limit per server process for everything except the chat and its memory. Default 1 |
+| `LLM_TIMEOUT` | Seconds to wait for an answer. Default 120 |
+
+The chat has no spending limit in the app, and the app has no login. Anyone who can open the address can use your credit, so set a credit limit on the key.
+
+Messages, and photos including lost-and-found ones, are sent to OpenRouter. Use invented data and cards in demos.
+
 ## API Docs
 * **Interactive Swagger UI:** `http://localhost:8000/docs`
 * **OpenAPI JSON (for mobile codegen):** `http://localhost:8000/openapi.json`
 
-> `/api/agent/chat` uses tool calls, so start llama-server with `--jinja`. The other agent endpoints work without the LLM.
+> `/api/agent/chat` needs the OpenRouter key. The other agent endpoints work without it.
 
 ### Exam prep
 
@@ -57,7 +86,7 @@ Open **Agent > Exam prep**. Add `.pptx` or `.pdf` slides, or load the invented s
 - The file is read in memory and not kept. Its text is stored in the local database.
 - Old copies, repeated files, and files that look like grade lists are skipped and their text is not stored.
 - Each question comes from one slide. It is shown only if its quote is on that slide and a second pass finds the same single correct option. In a check on unseen invented slides, 4 of 30 shown questions were still flawed, mostly because a second option was also true.
-- `python tests/eval_exam_prep.py --output exam-runs.jsonl` writes questions from invented slides for a person to read. Add `--openrouter` for a paid run.
+- `python tests/eval_exam_prep.py --output exam-runs.jsonl --openrouter --budget 0.50` writes questions from invented slides for a person to read. This run is paid.
 - Topics answered wrong go into the study schedule, which still needs approval.
 - Do not commit lecturers' files. The API has no login, so anyone on the same network can read stored questions.
 
@@ -67,14 +96,14 @@ Run from `backend/` with the virtual environment active.
 
 ```bash
 python -m unittest discover -s tests
-python tests/eval_agent.py --output runs.jsonl
+python tests/eval_agent.py --output runs.jsonl --openrouter --budget 0.10   # paid
 ```
 
-The unit tests use scripted responses. The second command runs 15 scenarios three times against a loopback model. Each run starts with a new temporary database. The evaluator checks the chat reply, tools, pending cards, and database before and after a simulated student click. Suggestions never register courses. Study progress changes require approval. Approved messages stay in the demo outbox.
+The unit tests use scripted responses. They need no key. The second command runs 15 scenarios three times with the real models. It needs `OPENROUTER_API_KEY`, stops at the budget (at most 0.10 USD), and has cost about 0.01 USD per run so far. Each run starts with a new temporary database. The evaluator checks the chat reply, tools, pending cards, and database before and after a simulated student click. Suggestions never register courses. Study progress changes require approval. Approved messages stay in the demo outbox.
 
 Use `--case mesaj --runs 1` for a single example. Choose a new output filename each time. The JSONL contains synthetic conversations and tool names. A failed check exits nonzero.
 
-For an explicitly authorized paid evaluation only, set `OPENROUTER_API_KEY` in the evaluator process and add `--openrouter --budget <remaining-USD>` (maximum 0.10 per invocation). This sends the agent instructions, tool schemas, synthetic turns and tool responses to Qwen 4 35B A3B via OpenRouter. The app's local model settings stay unchanged.
+It sends the agent instructions, tool schemas, synthetic turns and tool responses to OpenRouter.
 
 ## Teammate Git Workflow
 ```bash

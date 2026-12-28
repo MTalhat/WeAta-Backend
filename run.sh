@@ -11,11 +11,11 @@ if [ -z "${LOCAL_IP}" ]; then
   LOCAL_IP="localhost"
 fi
 
-LLM_HEALTH_URL="http://127.0.0.1:8081/health"
-if curl -sf --max-time 2 "${LLM_HEALTH_URL}" >/dev/null 2>&1; then
-  LLM_STATUS="ONLINE (${LLM_HEALTH_URL})"
+# Only says whether a key is set. Never print the key itself.
+if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+  LLM_STATUS="OpenRouter key set"
 else
-  LLM_STATUS="OFFLINE / UNREACHABLE (${LLM_HEALTH_URL})"
+  LLM_STATUS="OFF, OPENROUTER_API_KEY is not set (see README.md)"
 fi
 
 echo ""
@@ -26,7 +26,7 @@ echo "  Laptop URL         : http://localhost:8000"
 echo "  Phone LAN URL      : http://${LOCAL_IP}:8000"
 echo "  Printable QR Sheet : http://${LOCAL_IP}:8000/api/qr-sheet"
 echo "  Swagger Docs       : http://localhost:8000/docs"
-echo "  Local LLM (Qwen4)  : ${LLM_STATUS}"
+echo "  AI                 : ${LLM_STATUS}"
 echo "============================================================"
 echo ""
 
