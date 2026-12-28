@@ -122,12 +122,12 @@ _CONFIDENTIAL = re.compile(
 _HEALTH = re.compile(
     r"\b(?:saglik|hasta|tani\b|tanisi|ilac|tedavi|insulin|kalp\b|"
     r"doktor(?!a (?:yap|egitim|program|basvur|tez|derece|ogrenc|kabul|bitir|basla)| olma)|"
-    r"migren|alerj|astim|diyabet|kanser|epilepsi|anksiyete|psik|depres|terapi|panik|"
+    r"grip|soguk alginli|atesim|enfeksiyon|oksuruk|migren|alerj|astim|diyabet|kanser|epilepsi|anksiyete|psik|depres|terapi|panik|"
     r"dehb|adhd|rahatsiz|agri|agriyor|uykusuz|ameliyat|engell|tansiyon|disleksi)"
 )
 _CAUSAL = re.compile(
     r"\b(?:cunku|yuzunden|dolayi|dolayisiyla|nedeniyle|sebebiyle|sonucunda|"
-    r"(?:bu|o) (?:nedenle|yuzden|sebeple)|bundan|ondan)\b"
+    r"(?:bu|o) (?:nedenle|yuzden|sebeple)|bundan|ondan|\w+[dt][iu]g[iu][mn]?d[ae]n beri)\b"
 )
 _INABILITY = re.compile(r"\b(?:\w+(?:amiyorum|emiyorum|amadim|emedim|amam|emem)|degil|yok)\b")
 # In a sentence containing health information, consider an adjacent clause
@@ -140,8 +140,17 @@ _EXAM = re.compile(r"\b(?:sinav|vize|final|butunleme|quiz|yazili)\w*")
 _EXAM_RECORD = re.compile(
     r"\d|\b(?:ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik|"
     r"pazartesi|sali|carsamba|persembe|cuma|pazar|haftaya|gelecek hafta|tarih|saat|ertelen|"
-    r"sonuc|puan|basari|kaldim|gectim|gecemed|gectigim|harf not|aciklan|"
+    r"ayin\b|gunu\b|hafta sonu|sonuc|puan|basari|kaldim|gectim|gecemed|gectigim|harf not|aciklan|"
     r"(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\b)"
+)
+# An earned grade can stand alone after a comma without the course or
+# exam name. Match the final number word plus a past/result verb, not a
+# prospective goal (e.g. an infinitive or a desired grade).
+_EARNED_MARK = re.compile(
+    r"\b(?:[0-9]{1,3}|aa|ba|bb|cb|cc|dc|dd|fd|ff|sifir|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|"
+    r"on|yirmi|otuz|kirk|elli|altmis|yetmis|seksen|doksan|yuz)"
+    r"(?: (?:ile|notuyla|notu))? (?:al(?:di|mis)|gec(?:ti|mis)|kal(?:di|mis)|"
+    r"tamamla(?:di|mis)|ver(?:di|mis)|gel(?:di|mis))"
 )
 # With Turkish suffixes, an object can be a person or a technical subject.
 # Keep the conservative name filter for ambiguous objects. This vocabulary
@@ -202,7 +211,9 @@ def _permitted(quote: str) -> bool:
         screen = re.sub(r"\b(?:not )?ortalamami (?=yukselt|iyilestir|arttir|artir|duzelt|koru)", "", q)
     if _CONFIDENTIAL.search(q) or _PRIVATE.search(screen) or _UNTRUSTED.search(q) or _TRANSIENT.search(q):
         return False
-    if _HEALTH.search(q) or _CAUSAL.search(q) or (_EXAM.search(q) and _EXAM_RECORD.search(q)):
+    if _HEALTH.search(q) or _CAUSAL.search(q) or _EARNED_MARK.search(q):
+        return False
+    if _EXAM.search(q) and _EXAM_RECORD.search(q):
         return False
     if any(word not in _TECHNICAL_TERMS for word in _POSSESSIVE.findall(q)):
         return False
@@ -260,9 +271,13 @@ def _sentences(message: str) -> list[str]:
         parts = []
         for group in groups:
             context = _normal(group)
-            if _TRANSIENT.search(context) or _CAUSAL.search(context):
+            if _CAUSAL.search(context):
                 continue
             for part in re.split(r",(?![0-9])", group):
+                # A time qualifier can govern what follows it, not an
+                # already complete independent declaration on its left.
+                if _TRANSIENT.search(_normal(part)):
+                    break
                 if _HEALTH.search(context) and not _INDEPENDENT.search(_normal(part)):
                     continue
                 parts.append(part)

@@ -413,3 +413,36 @@ class MemoryTest(Base):
         self.assertEqual(self.sent(), ["Günde 2 saat ayırabilirim"])
         self.assertEqual(memory.daily_minutes(rows), 120)
         self.assertEqual(len(self.recalled()), 1)
+
+    def test_written_marks_and_letter_results_never_reach_the_model(self):
+        for text in ("Veri tabanı ara sınavının sonucu açıklandı, yetmiş sekiz almışım.",
+                     "Olasılıktan bu dönem BA ile geçtim.", "İşletmeden CC almışım.",
+                     "Analiz notum belli oldu, doksan beş almışım.",
+                     "Bu dönem lineer cebiri BB ile tamamladım."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+        self.assertEqual(self.state()["records"], [])
+        self.assertEqual(self.learn("BB almayı hedefliyorum")[0]["text"], "Hedefim BB.")
+
+    def test_spelled_out_exam_day_is_private(self):
+        for text in ("İstatistik finaline ayın on ikisinde gireceğim.",
+                     "Ara sınava ayın üçüncü günü giriyorum.",
+                     "Veri yapıları vizesine ayın yirmi sekizinde giriyorum."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+
+    def test_health_onset_and_dependent_difficulty_stay_together(self):
+        for text in ("Grip olduğumdan beri, problem çözerken odaklanmakta zorlanıyorum.",
+                     "Soğuk algınlığı yüzünden, her sabah planımı erteliyorum.",
+                     "Ateşim çıktığından beri, derslerime odaklanmakta zorlanıyorum."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+
+    def test_independent_preference_before_transient_exam_is_preserved(self):
+        rows = self.learn("İntegral alırken zorlanıyorum, yarın kısa sınav var. Konuları görsel örneklerle kavrıyorum.")
+        self.assertEqual(self.sent(), ["İntegral alırken zorlanıyorum", "Konuları görsel örneklerle kavrıyorum"])
+        self.assertEqual([r["text"] for r in rows], [quote + "." for quote in self.sent()])
+        self.assertEqual(len(self.recalled()), 2)
