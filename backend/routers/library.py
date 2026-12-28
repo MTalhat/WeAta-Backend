@@ -10,15 +10,16 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import qrcode
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from db import dict_row, dict_rows, get_conn, iso_now, iso_offset, utc_now
 from helpers import expire_stale_sessions, fetch_tables_with_state, notify_seat_watchers, parse_iso
+from persona import student, use_student
 from realtime import hub
 
-router = APIRouter(tags=["Library & QR Tables"])
+router = APIRouter(tags=["Library & QR Tables"], dependencies=[Depends(use_student)])
 
 
 class CheckInBody(BaseModel):
@@ -325,10 +326,10 @@ async def api_table_checkin(table_id: str, body: CheckInBody):
         cur = conn.execute(
             """
             INSERT INTO table_sessions
-                (table_id, status, duration_min, started_at, ends_at, break_until, collab_enabled, course_tag, collab_note, distraction_count, away_seconds, session_token, owner_alias)
-            VALUES (?, 'focus', ?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?)
+                (table_id, status, duration_min, started_at, ends_at, break_until, collab_enabled, course_tag, collab_note, distraction_count, away_seconds, session_token, owner_alias, student)
+            VALUES (?, 'focus', ?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
-            (tid, body.duration_min, iso_now(), iso_offset(minutes=body.duration_min), collab, (body.course_tag or "General Study").strip(), collab_note, token, owner_alias),
+            (tid, body.duration_min, iso_now(), iso_offset(minutes=body.duration_min), collab, (body.course_tag or "General Study").strip(), collab_note, token, owner_alias, student()),
         )
         conn.commit()
         sess = dict_row(
@@ -406,10 +407,10 @@ async def api_table_action(table_id: str, body: SessionActionBody):
                 score = max(40, 100 - int(sess["distraction_count"]) * 6 - int(sess["away_seconds"]) // 20)
                 conn.execute(
                     """
-                    INSERT INTO study_logs (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
-                    VALUES (?,?,?,?,?,?,?,?,?)
+                    INSERT INTO study_logs (student, course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
                     """,
-                    (sess["course_tag"] or "General Study", tid, table["zone"], logged_min, sess["distraction_count"], sess["away_seconds"], score, "pomodoro", iso_now()),
+                    (sess["student"] or "", sess["course_tag"] or "General Study", tid, table["zone"], logged_min, sess["distraction_count"], sess["away_seconds"], score, "pomodoro", iso_now()),
                 )
         else:
             raise HTTPException(400, f"Unknown action: {body.action}")
@@ -459,10 +460,10 @@ async def api_reclaim_table(table_id: str, body: ReclaimBody):
                 score = max(40, 100 - int(old["distraction_count"]) * 6 - int(old["away_seconds"]) // 20)
                 conn.execute(
                     """
-                    INSERT INTO study_logs (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
-                    VALUES (?,?,?,?,?,?,?,?,?)
+                    INSERT INTO study_logs (student, course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
                     """,
-                    (old["course_tag"] or "General Study", tid, table["zone"], min(elapsed, old["duration_min"]), old["distraction_count"], old["away_seconds"], score, "pomodoro", iso_now()),
+                    (old["student"] or "", old["course_tag"] or "General Study", tid, table["zone"], min(elapsed, old["duration_min"]), old["distraction_count"], old["away_seconds"], score, "pomodoro", iso_now()),
                 )
         # Do not alert watchers on reclaim — the desk is immediately re-occupied by the reclaimer.
         collab = 1 if (body.collab_enabled and table["zone"] == "campus") else 0
@@ -472,10 +473,10 @@ async def api_reclaim_table(table_id: str, body: ReclaimBody):
         cur = conn.execute(
             """
             INSERT INTO table_sessions
-                (table_id, status, duration_min, started_at, ends_at, break_until, collab_enabled, course_tag, collab_note, distraction_count, away_seconds, session_token, owner_alias)
-            VALUES (?, 'focus', ?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?)
+                (table_id, status, duration_min, started_at, ends_at, break_until, collab_enabled, course_tag, collab_note, distraction_count, away_seconds, session_token, owner_alias, student)
+            VALUES (?, 'focus', ?, ?, ?, NULL, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
-            (tid, body.duration_min, iso_now(), iso_offset(minutes=body.duration_min), collab, (body.course_tag or "General Study").strip(), collab_note, token, owner_alias),
+            (tid, body.duration_min, iso_now(), iso_offset(minutes=body.duration_min), collab, (body.course_tag or "General Study").strip(), collab_note, token, owner_alias, student()),
         )
         conn.commit()
         sess = dict_row(

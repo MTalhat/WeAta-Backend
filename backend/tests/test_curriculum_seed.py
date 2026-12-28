@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import db
-from routers import study
+from routers import overview, study
 
 
 class CurriculumSeedTest(unittest.TestCase):
@@ -19,6 +19,7 @@ class CurriculumSeedTest(unittest.TestCase):
         db.init_db()
         app = FastAPI()
         app.include_router(study.router)
+        app.include_router(overview.router)
         self.api = self.enterContext(TestClient(app))
 
     def test_all_four_faculties_seeded_and_switchable(self):
@@ -47,6 +48,51 @@ class CurriculumSeedTest(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.json()["current_courses"]), 5)
+
+    def test_profiles_and_study_logs_isolated_per_user(self):
+        s24 = {"X-User-Id": "phone-s24"}
+        a25 = {"X-User-Id": "phone-a25"}
+
+        # Each phone picks a different department/year/semester.
+        r1 = self.api.put(
+            "/api/curriculum/profile",
+            headers=s24,
+            json={"major": "Yapay Zeka Mühendisliği", "current_year": 3, "current_semester": 5},
+        )
+        r2 = self.api.put(
+            "/api/curriculum/profile",
+            headers=a25,
+            json={"major": "Endüstri Mühendisliği", "current_year": 1, "current_semester": 1},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+
+        # Reading back each phone returns only its own profile.
+        c1 = self.api.get("/api/curriculum", headers=s24).json()
+        c2 = self.api.get("/api/curriculum", headers=a25).json()
+        self.assertEqual(c1["profile"]["major"], "Yapay Zeka Mühendisliği")
+        self.assertEqual(c1["profile"]["current_semester"], 5)
+        self.assertEqual(c2["profile"]["major"], "Endüstri Mühendisliği")
+        self.assertEqual(c2["profile"]["current_semester"], 1)
+
+        # Study logs are isolated across summary and overview.
+        self.assertEqual(
+            self.api.post("/api/study/logs", headers=s24, json={"course": "MYZ301", "minutes": 60}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.api.post("/api/study/logs", headers=a25, json={"course": "MEN101", "minutes": 120}).status_code,
+            200,
+        )
+        s1 = self.api.get("/api/study/summary", headers=s24).json()
+        s2 = self.api.get("/api/study/summary", headers=a25).json()
+        self.assertEqual(s1["total_minutes"], 60)
+        self.assertEqual(s2["total_minutes"], 120)
+
+        o1 = self.api.get("/api/overview", headers=s24).json()
+        o2 = self.api.get("/api/overview", headers=a25).json()
+        self.assertEqual(o1["study"]["weekly_hours"], 1.0)
+        self.assertEqual(o2["study"]["weekly_hours"], 2.0)
 
 
 if __name__ == "__main__":

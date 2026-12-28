@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 
 from db import dict_row, dict_rows, get_conn, iso_now, iso_offset
 from helpers import (
@@ -17,8 +17,9 @@ from helpers import (
     save_safe_image_async,
 )
 from llm import analyze_snap, check_llm_health, get_ai_status, model_for
+from persona import use_student
 
-router = APIRouter(tags=["Overview & Snap"])
+router = APIRouter(tags=["Overview & Snap"], dependencies=[Depends(use_student)])
 
 
 @router.get("/api/ai/status")

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import UploadNotice from '../components/UploadNotice'
 import { BookMarked, Calendar, Eye, Flame, Loader2, Plus, Sparkles, Trash2, Upload } from 'lucide-react'
-import { apiForm, apiJson } from '../api'
+import { apiForm, myJson, studentHeaders } from '../api'
 import MarkdownText from '../components/MarkdownText'
 
 export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
@@ -43,7 +43,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
       const fd = new FormData()
       fd.append('file', file)
       fd.append('filter_active_semester', String(filterActiveSem))
-      await apiForm('/api/study/finals/import', fd)
+      await apiForm('/api/study/finals/import', fd, studentHeaders())
       await load()
     } catch (err: any) {
       setImportErr(err.message || 'Import failed')
@@ -55,8 +55,8 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
   const load = async () => {
     const [res, curr] = await Promise.all([
-      apiJson('/api/study/summary'),
-      apiJson('/api/curriculum'),
+      myJson('/api/study/summary'),
+      myJson('/api/curriculum'),
     ])
     setData(res)
     setCurriculum(curr)
@@ -68,7 +68,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
   const updateSemester = async (sem: number) => {
     const year = Math.ceil(sem / 2)
-    await apiJson('/api/curriculum/profile', {
+    await myJson('/api/curriculum/profile', {
       method: 'PUT',
       body: JSON.stringify({
         major: curriculum?.profile?.major || 'Bilgisayar Mühendisliği',
@@ -80,7 +80,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
   }
 
   const updateFaculty = async (faculty: string) => {
-    await apiJson('/api/curriculum/profile', {
+    await myJson('/api/curriculum/profile', {
       method: 'PUT',
       body: JSON.stringify({
         major: faculty,
@@ -93,7 +93,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
 
   const addCourse = async (e: React.FormEvent) => {
     e.preventDefault()
-    await apiJson('/api/curriculum/courses', {
+    await myJson('/api/curriculum/courses', {
       method: 'POST',
       body: JSON.stringify({ code: cCode, name: cName, year: cYear, semester: cSem, credits: cCredits }),
     })
@@ -102,7 +102,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
   }
 
   const importBulk = async () => {
-    await apiJson('/api/curriculum/bulk', {
+    await myJson('/api/curriculum/bulk', {
       method: 'POST',
       body: JSON.stringify({ text: bulkText }),
     })
@@ -111,13 +111,13 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
   }
 
   const deleteCourse = async (id: number) => {
-    await apiJson(`/api/curriculum/courses/${id}`, { method: 'DELETE' })
+    await myJson(`/api/curriculum/courses/${id}`, { method: 'DELETE' })
     await load()
   }
 
   const addFinal = async (e: React.FormEvent) => {
     e.preventDefault()
-    await apiJson('/api/study/finals', {
+    await myJson('/api/study/finals', {
       method: 'POST',
       body: JSON.stringify({ course, exam_date: examDate, exam_time: examTime, difficulty, confidence, notes }),
     })
@@ -126,7 +126,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
   }
 
   const removeFinal = async (id: number) => {
-    await apiJson(`/api/study/finals/${id}`, { method: 'DELETE' })
+    await myJson(`/api/study/finals/${id}`, { method: 'DELETE' })
     await load()
   }
 
@@ -138,7 +138,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
     try {
       const res = await fetch('/api/study/plan/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...studentHeaders() },
         body: JSON.stringify({ question }),
       })
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)

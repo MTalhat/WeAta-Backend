@@ -200,6 +200,15 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 UNIQUE(table_id, watcher_id)
             );
+
+            CREATE TABLE IF NOT EXISTS student_profiles (
+                student TEXT PRIMARY KEY,
+                student_name TEXT NOT NULL DEFAULT 'Student',
+                major TEXT NOT NULL DEFAULT 'Bilgisayar Mühendisliği',
+                current_year INTEGER NOT NULL DEFAULT 2 CHECK (current_year BETWEEN 1 AND 4),
+                current_semester INTEGER NOT NULL DEFAULT 3 CHECK (current_semester BETWEEN 1 AND 8),
+                updated_at TEXT NOT NULL
+            );
             """
         )
         conn.commit()
@@ -230,6 +239,11 @@ def _migrate_curriculum_columns(conn: sqlite3.Connection) -> None:
     sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(table_sessions)").fetchall()}
     if "owner_alias" not in sess_cols:
         conn.execute("ALTER TABLE table_sessions ADD COLUMN owner_alias TEXT")
+    if "student" not in sess_cols:
+        conn.execute("ALTER TABLE table_sessions ADD COLUMN student TEXT NOT NULL DEFAULT ''")
+    log_cols = {r[1] for r in conn.execute("PRAGMA table_info(study_logs)").fetchall()}
+    if "student" not in log_cols:
+        conn.execute("ALTER TABLE study_logs ADD COLUMN student TEXT NOT NULL DEFAULT ''")
     tbl_cols = {r[1] for r in conn.execute("PRAGMA table_info(tables)").fetchall()}
     if "qr_code" not in tbl_cols:
         conn.execute("ALTER TABLE tables ADD COLUMN qr_code TEXT")

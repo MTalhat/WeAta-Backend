@@ -13,6 +13,7 @@ from PIL import Image
 
 from db import UPLOADS_DIR, dict_row, dict_rows, iso_now, utc_now
 from llm import resize_image_bytes
+from persona import student
 
 SENSITIVE_CATEGORIES = {"id_card", "bank_card", "passport", "license", "student_id", "drivers_license"}
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
@@ -113,7 +114,7 @@ def expire_stale_sessions(conn) -> list[dict[str, Any]]:
     now_iso = iso_now()
     rows = conn.execute(
         """
-        SELECT id, table_id, duration_min, course_tag, distraction_count, away_seconds, status, started_at
+        SELECT id, table_id, duration_min, course_tag, distraction_count, away_seconds, status, started_at, student
         FROM table_sessions
         WHERE status IN ('focus', 'break') AND ends_at <= ?
         """,
@@ -129,10 +130,10 @@ def expire_stale_sessions(conn) -> list[dict[str, Any]]:
             score = max(40, 100 - int(r["distraction_count"]) * 6 - int(r["away_seconds"]) // 20)
             conn.execute(
                 """
-                INSERT INTO study_logs (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                INSERT INTO study_logs (student, course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """,
-                (r["course_tag"] or "General Study", r["table_id"], zone, r["duration_min"], r["distraction_count"], r["away_seconds"], score, "pomodoro", now_iso),
+                (r["student"] or "", r["course_tag"] or "General Study", r["table_id"], zone, r["duration_min"], r["distraction_count"], r["away_seconds"], score, "pomodoro", now_iso),
             )
         if table:
             expired_events.append({
@@ -256,16 +257,23 @@ def auto_match_sensitive(conn, found_id: int, owner_name: str | None, last4: str
     return created
 
 
-def fetch_curriculum(conn, faculty: str | None = None) -> dict[str, Any]:
+def fetch_curriculum(conn, faculty: str | None = None, student_id: str | None = None) -> dict[str, Any]:
     from db import FACULTIES
 
-    prof = dict_row(conn.execute("SELECT * FROM student_profile WHERE id = 1").fetchone()) or {
-        "id": 1,
-        "student_name": "Student",
-        "major": "Bilgisayar Mühendisliği",
-        "current_year": 2,
-        "current_semester": 3,
-    }
+    sid = student_id if student_id is not None else student()
+    prof = dict_row(conn.execute("SELECT * FROM student_profiles WHERE student = ?", (sid,)).fetchone())
+    if not prof and sid == "":
+        prof = dict_row(conn.execute("SELECT * FROM student_profile WHERE id = 1").fetchone())
+    if not prof:
+        prof = {
+            "id": 1,
+            "student": sid,
+            "student_name": "Student",
+            "major": "Bilgisayar Mühendisliği",
+            "current_year": 2,
+            "current_semester": 3,
+        }
+    prof.setdefault("id", 1)
     active_faculty = faculty or prof.get("major") or "Bilgisayar Mühendisliği"
     courses = dict_rows(
         conn.execute(
@@ -283,13 +291,14 @@ def fetch_curriculum(conn, faculty: str | None = None) -> dict[str, Any]:
     }
 
 
-def compute_study_summary(conn) -> dict[str, Any]:
+def compute_study_summary(conn, student_id: str | None = None) -> dict[str, Any]:
+    sid = student_id if student_id is not None else student()
     now = utc_now()
     seven_days_ago = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
     logs = dict_rows(
         conn.execute(
-            "SELECT * FROM study_logs WHERE logged_at >= ? ORDER BY logged_at DESC",
-            (seven_days_ago.isoformat(),),
+            "SELECT * FROM study_logs WHERE student = ? AND logged_at >= ? ORDER BY logged_at DESC",
+            (sid, seven_days_ago.isoformat()),
         ).fetchall()
     )
     daily: dict[str, dict[str, Any]] = {}
@@ -336,7 +345,7 @@ def compute_study_summary(conn) -> dict[str, Any]:
         else:
             break
 
-    curr = fetch_curriculum(conn)
+    curr = fetch_curriculum(conn, student_id=sid)
     return {
         "total_minutes": total_min,
         "total_hours": round(total_min / 60.0, 1),

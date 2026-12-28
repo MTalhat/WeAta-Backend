@@ -63,7 +63,7 @@ const _quick = Duration(seconds: 20);
 /// Allow extra time for requests that use an AI service.
 const _slow = Duration(seconds: 130);
 
-const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep', '/api/today'];
+const _personal = ['/api/agent', '/api/clubs', '/api/exam-prep', '/api/today', '/api/curriculum', '/api/study', '/api/overview', '/api/tables'];
 
 Future<Json> api(String path, {String method = 'GET', Object? body, Map<String, String>? headers, bool usesModel = false}) {
   return _guard(() async {

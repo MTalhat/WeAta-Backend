@@ -7,15 +7,16 @@ import re
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from db import FACULTIES, dict_row, dict_rows, get_conn, iso_now, utc_now
 from helpers import compute_study_summary, fetch_curriculum
 from llm import LLMUnavailableError, generate_study_plan, run_finals_single_shot, stream_study_plan
+from persona import student, use_student
 
-router = APIRouter(tags=["Study Assistant & Curriculum"])
+router = APIRouter(tags=["Study Assistant & Curriculum"], dependencies=[Depends(use_student)])
 
 
 class FinalCreateBody(BaseModel):
@@ -441,10 +442,10 @@ def api_add_study_log(body: StudyLogBody):
     try:
         cur = conn.execute(
             """
-            INSERT INTO study_logs (course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
-            VALUES (?,NULL,NULL,?,?,?,?,'manual',?)
+            INSERT INTO study_logs (student, course, table_id, zone, minutes, distraction_count, away_seconds, focus_score, source, logged_at)
+            VALUES (?,?,NULL,NULL,?,?,?,?,'manual',?)
             """,
-            (body.course.strip(), body.minutes, body.distraction_count, body.away_seconds, score, iso_now()),
+            (student(), body.course.strip(), body.minutes, body.distraction_count, body.away_seconds, score, iso_now()),
         )
         conn.commit()
         return {"log": dict_row(conn.execute("SELECT * FROM study_logs WHERE id=?", (cur.lastrowid,)).fetchone())}
@@ -528,26 +529,45 @@ def api_list_faculties():
 
 @router.put("/api/curriculum/profile")
 def api_update_profile(body: ProfileUpdateBody):
+    sid = student()
     conn = get_conn()
     try:
-        existing = dict_row(conn.execute("SELECT * FROM student_profile WHERE id=1").fetchone()) or {}
+        existing = dict_row(conn.execute("SELECT * FROM student_profiles WHERE student=?", (sid,)).fetchone())
+        if not existing and sid == "":
+            existing = dict_row(conn.execute("SELECT * FROM student_profile WHERE id=1").fetchone())
+        existing = existing or {}
         name = (body.student_name or existing.get("student_name") or "Student").strip()
         major = (body.major or existing.get("major") or "Bilgisayar Mühendisliği").strip()
+        now = iso_now()
         conn.execute(
             """
-            INSERT INTO student_profile (id, student_name, major, current_year, current_semester, updated_at)
-            VALUES (1, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
+            INSERT INTO student_profiles (student, student_name, major, current_year, current_semester, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(student) DO UPDATE SET
                 student_name=excluded.student_name,
                 major=excluded.major,
                 current_year=excluded.current_year,
                 current_semester=excluded.current_semester,
                 updated_at=excluded.updated_at
             """,
-            (name, major, body.current_year, body.current_semester, iso_now()),
+            (sid, name, major, body.current_year, body.current_semester, now),
         )
+        if sid == "":
+            conn.execute(
+                """
+                INSERT INTO student_profile (id, student_name, major, current_year, current_semester, updated_at)
+                VALUES (1, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    student_name=excluded.student_name,
+                    major=excluded.major,
+                    current_year=excluded.current_year,
+                    current_semester=excluded.current_semester,
+                    updated_at=excluded.updated_at
+                """,
+                (name, major, body.current_year, body.current_semester, now),
+            )
         conn.commit()
-        return fetch_curriculum(conn, faculty=major)
+        return fetch_curriculum(conn, faculty=major, student_id=sid)
     finally:
         conn.close()
 
@@ -557,7 +577,7 @@ def api_add_course(body: CourseCreateBody):
     sem, term = _resolve_sem_term(body.year, body.semester, body.term)
     conn = get_conn()
     try:
-        prof = dict_row(conn.execute("SELECT major FROM student_profile WHERE id=1").fetchone()) or {}
+        prof = fetch_curriculum(conn)["profile"]
         faculty = (body.faculty or prof.get("major") or "Bilgisayar Mühendisliği").strip()
         cur = conn.execute(
             """
@@ -576,7 +596,7 @@ def api_add_course(body: CourseCreateBody):
 def api_bulk_courses(body: CourseBulkBody):
     conn = get_conn()
     try:
-        prof = dict_row(conn.execute("SELECT major FROM student_profile WHERE id=1").fetchone()) or {}
+        prof = fetch_curriculum(conn)["profile"]
         faculty = (body.faculty or prof.get("major") or "Bilgisayar Mühendisliği").strip()
         to_insert: list[tuple] = []
         if body.courses:

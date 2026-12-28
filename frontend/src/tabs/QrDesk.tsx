@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Bell, BellOff, Coffee, Eye, Lock, LogOut, Play, Plus, ScanLine, Shield, Users } from 'lucide-react'
-import { apiJson, getActiveUser, getWatcherId, playChime, useRealtime } from '../api'
+import { apiJson, getActiveUser, getWatcherId, myJson, playChime, studentHeaders, useRealtime } from '../api'
 import QrScannerModal from '../components/QrScannerModal'
 
 interface Props {
@@ -84,7 +84,7 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
     try {
       const [data, curr] = await Promise.all([
         apiJson(`/api/tables/${tableId}?watcher_id=${encodeURIComponent(wid)}`, { headers }),
-        apiJson('/api/curriculum').catch(() => null),
+        myJson('/api/curriculum').catch(() => null),
       ])
       setLoadError(null)
       setTable(data.table)
@@ -209,7 +209,7 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
       }
       const resp = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...studentHeaders() },
         body: JSON.stringify(payload),
       })
       if (!resp.ok) {
@@ -254,7 +254,7 @@ export default function QrDesk({ tableId, viaScan = false, qrCode = null, onMark
     }
     setError(null)
     try {
-      await apiJson(`/api/tables/${tableId}/action`, {
+      await myJson(`/api/tables/${tableId}/action`, {
         method: 'POST',
         body: JSON.stringify({ action, session_token: myToken, ...extra }),
       })

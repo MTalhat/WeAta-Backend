@@ -10,7 +10,7 @@ import {
   Search,
   User,
 } from 'lucide-react'
-import { apiJson, getActiveUser, setActiveUser, useRealtime } from './api'
+import { getActiveUser, myJson, setActiveUser, useRealtime } from './api'
 import SnapModal from './components/SnapModal'
 import TodayPanel from './components/TodayPanel'
 import LibraryTab from './tabs/LibraryTab'
@@ -54,7 +54,7 @@ export default function App() {
     setUser(clean)
     const sem = (profYear - 1) * 2 + (profTerm === 'Spring' ? 2 : 1)
     try {
-      await apiJson('/api/curriculum/profile', {
+      await myJson('/api/curriculum/profile', {
         method: 'PUT',
         body: JSON.stringify({ student_name: clean, major: profMajor, current_year: profYear, current_semester: sem }),
       })
@@ -90,7 +90,7 @@ export default function App() {
 
   const loadOverview = async () => {
     try {
-      const data = await apiJson('/api/overview')
+      const data = await myJson('/api/overview')
       setOverview(data)
     } catch {
       // backend warming up
@@ -101,7 +101,7 @@ export default function App() {
     loadOverview()
     const iv = setInterval(loadOverview, 25000)
     return () => clearInterval(iv)
-  }, [])
+  }, [user])
 
   const [liveAlert, setLiveAlert] = useState<{ title: string; body: string; tab: TabId } | null>(null)
 
