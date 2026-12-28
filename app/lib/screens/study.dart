@@ -179,7 +179,19 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
       Tabs(value: year, options: {0: 'This semester (${now.length})', for (var y = 1; y <= 4; y++) y: 'Year $y'}, onChanged: (y) => setState(() => year = y)),
       for (final x in year == 0 ? now : all.where((x) => x['year'] == year))
         Row(key: ValueKey('c${x['id']}'), children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [small('${x['code']} · ${x['name']}', tone: Tone.neutral, weight: FontWeight.w600), small('Sem ${x['semester']} (${x['term']}) · ${x['credits']} cr')])),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Flexible(child: small('${x['code']} · ${x['name']}', tone: Tone.neutral, weight: FontWeight.w600)),
+                if (x['grade'] != null && '${x['grade']}'.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Pill('${x['grade']}', tone: '${x['grade']}' == 'FF' ? Tone.danger : Tone.success),
+                ],
+              ]),
+              if (x['instructor'] != null && '${x['instructor']}'.isNotEmpty) small('${x['instructor']}'),
+              small('Sem ${x['semester']} (${x['term']}) · ${x['credits']} cr'),
+            ]),
+          ),
           IconButton(tooltip: tr('Delete ${x['name']}'), onPressed: () => send('/api/curriculum/courses/${x['id']}', 'DELETE'), icon: const Icon(Icons.delete_outline, size: 20)),
         ]),
     ]);

@@ -207,6 +207,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends LoaderState<HomeScreen> {
   Json? data;
+  Json? curriculum;
 
   @override
   Duration get every => const Duration(seconds: 12);
@@ -214,7 +215,77 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
   @override
   Future<void> load() async {
     final next = await api('/api/overview');
-    update(() => data = next);
+    Json? curr;
+    try {
+      curr = await api('/api/curriculum');
+    } on ApiError {
+      curr = null;
+    }
+    update(() {
+      data = next;
+      if (curr != null) curriculum = curr;
+    });
+  }
+
+  Future<void> _pickAcademicProfile() async {
+    final curr = curriculum;
+    if (curr == null) return;
+    final faculties = (curr['faculties'] is List)
+        ? (curr['faculties'] as List).map((e) => '$e').toList()
+        : const <String>[
+            'Bilgisayar Mühendisliği',
+            'Endüstri Mühendisliği',
+            'Yazılım Mühendisliği',
+            'Yapay Zeka Mühendisliği',
+          ];
+    String major = '${curr['active_faculty'] ?? curr['profile']?['major'] ?? faculties.first}';
+    if (!faculties.contains(major)) major = faculties.first;
+    final savedSem = (curr['profile']?['current_semester'] as num?)?.toInt() ?? 3;
+    int year = ((savedSem - 1) ~/ 2 + 1).clamp(1, 4);
+    bool spring = savedSem % 2 == 0;
+
+    final saved = await sheet<bool>(
+      context,
+      'Academic Profile',
+      (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final sem = (year - 1) * 2 + (spring ? 2 : 1);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: spaced([
+              Pick(
+                value: major,
+                options: {for (final f in faculties) f: f},
+                label: 'Faculty / Major',
+                onChanged: (v) => setLocal(() => major = v),
+              ),
+              Pick(
+                value: year,
+                options: {for (var y = 1; y <= 4; y++) y: '$y. Sınıf'},
+                label: 'Year',
+                onChanged: (v) => setLocal(() => year = v),
+              ),
+              Tabs(
+                value: spring ? 1 : 0,
+                options: const {0: 'Güz', 1: 'Bahar'},
+                onChanged: (v) => setLocal(() => spring = v == 1),
+              ),
+              small('$sem. Yarıyıl'),
+              Btn('Save', () async {
+                final next = await api(
+                  '/api/curriculum/profile',
+                  method: 'PUT',
+                  body: {'major': major, 'current_year': year, 'current_semester': sem},
+                );
+                if (mounted) setState(() => curriculum = next);
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              }),
+            ], 12),
+          );
+        },
+      ),
+    );
+    if (saved == true) await load();
   }
 
   @override
@@ -234,6 +305,11 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
       (AppTab.clubs, 'Clubs & Events', 'Directory'),
       (AppTab.settings, 'Settings', badge('Ayarlar & dil', (d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
     ];
+    final curr = curriculum;
+    final profSem = (curr?['profile']?['current_semester'] as num?)?.toInt() ?? 3;
+    final profYear = ((profSem - 1) ~/ 2 + 1).clamp(1, 4);
+    final profTerm = profSem % 2 == 0 ? 'Bahar' : 'Güz';
+    final profMajor = '${curr?['active_faculty'] ?? curr?['profile']?['major'] ?? 'Bilgisayar Mühendisliği'}';
     return page(title: 'Your whole campus, one app.', children: [
       _HomeBannerCard(
         icon: AppTab.agent.icon,
@@ -253,6 +329,28 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
                   : const SizedBox.shrink(),
             ),
           ]),
+        ),
+      if (curr != null)
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: _pickAcademicProfile,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(children: [
+              Icon(Icons.school_outlined, size: 16, color: context.colors.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '$profMajor · $profYear. Sınıf · $profSem. Yarıyıl ($profTerm)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: context.colors.text),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.edit_outlined, size: 15, color: context.colors.muted),
+            ]),
+          ),
         ),
     ]);
   }

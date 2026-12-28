@@ -43,14 +43,25 @@ export default function App() {
   const [user, setUser] = useState<string | null>(() => getActiveUser())
   const [userModal, setUserModal] = useState(() => !getActiveUser())
   const [customName, setCustomName] = useState('')
+  const [profMajor, setProfMajor] = useState('Bilgisayar Mühendisliği')
+  const [profYear, setProfYear] = useState(2)
+  const [profTerm, setProfTerm] = useState<'Fall' | 'Spring'>('Fall')
 
-  const pickUser = (name: string) => {
+  const pickUser = async (name: string) => {
     const clean = name.trim()
     if (!clean) return
     setActiveUser(clean)
     setUser(clean)
+    const sem = (profYear - 1) * 2 + (profTerm === 'Spring' ? 2 : 1)
+    try {
+      await apiJson('/api/curriculum/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ student_name: clean, major: profMajor, current_year: profYear, current_semester: sem }),
+      })
+    } catch { /* ignore if offline */ }
     setUserModal(false)
     setCustomName('')
+    loadOverview()
   }
 
   // The name can also change in another browser tab. Every screen listens to the same event.
@@ -386,6 +397,36 @@ export default function App() {
                 placeholder="Your name"
                 className="w-full rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none px-3.5 py-2.5 text-sm"
               />
+              <select
+                aria-label="Department"
+                value={profMajor}
+                onChange={(e) => setProfMajor(e.target.value)}
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none px-3 py-2 text-xs text-slate-100"
+              >
+                <option value="Bilgisayar Mühendisliği">Bilgisayar Mühendisliği</option>
+                <option value="Yapay Zeka Mühendisliği">Yapay Zeka Mühendisliği</option>
+                <option value="Endüstri Mühendisliği">Endüstri Mühendisliği</option>
+                <option value="Yazılım Mühendisliği">Yazılım Mühendisliği</option>
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="Year"
+                  value={profYear}
+                  onChange={(e) => setProfYear(Number(e.target.value))}
+                  className="rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none px-3 py-2 text-xs text-slate-100"
+                >
+                  {[1, 2, 3, 4].map((y) => <option key={y} value={y}>{y}. Sınıf</option>)}
+                </select>
+                <select
+                  aria-label="Semester"
+                  value={profTerm}
+                  onChange={(e) => setProfTerm(e.target.value as 'Fall' | 'Spring')}
+                  className="rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none px-3 py-2 text-xs text-slate-100"
+                >
+                  <option value="Fall">Güz</option>
+                  <option value="Spring">Bahar</option>
+                </select>
+              </div>
               <button type="submit" disabled={!customName.trim()} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm">
                 Continue
               </button>

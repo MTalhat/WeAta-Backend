@@ -362,7 +362,7 @@ export default function StudyTab({ onGoLibrary }: { onGoLibrary: () => void }) {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-mono text-emerald-300 font-semibold">{c.code}</span>
                       {c.grade && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200">{c.grade}</span>
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${c.grade === 'FF' ? 'bg-rose-500/20 text-rose-200' : 'bg-emerald-500/20 text-emerald-200'}`}>{c.grade}</span>
                       )}
                     </div>
                     <div className="font-semibold text-white mt-0.5">{c.name}</div>

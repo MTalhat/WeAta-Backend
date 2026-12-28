@@ -296,6 +296,167 @@ REAL_MBM_COURSES = [
     ("Bilgisayar Mühendisliği", "MUH109", "Staj", 4, 8, "Spring", 6.0, None, None),
 ]
 
+REAL_MYZ_COURSES = [
+    # 1. Yarıyıl (Year 1, Fall)
+    ("Yapay Zeka Mühendisliği", "FMT151", "Matematik I", 1, 1, "Fall", 6.0, "Prof.Dr. Halit ORHAN", "AA"),
+    ("Yapay Zeka Mühendisliği", "MYZ103", "Algoritma ve Programlamaya Giriş", 1, 1, "Fall", 6.0, "Dr. Öğr. Üyesi Mustafa Furkan KESKENLER", "AA"),
+    ("Yapay Zeka Mühendisliği", "YDZ101", "Yabancı Dil I", 1, 1, "Fall", 2.0, "Öğr.Gör. Mualla GÜRCÜOĞLU", "AA"),
+    ("Yapay Zeka Mühendisliği", "FFZ121", "Fizik I", 1, 1, "Fall", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "BA"),
+    ("Yapay Zeka Mühendisliği", "FMT161", "Lineer Cebir", 1, 1, "Fall", 5.0, "Prof.Dr. İnci GÜLTEKİN", "BB"),
+    ("Yapay Zeka Mühendisliği", "MYZ101", "Yapay Zekâ Mühendisliğine Giriş", 1, 1, "Fall", 3.0, "Prof.Dr. İbrahim Yücel ÖZBEK", "BB"),
+    ("Yapay Zeka Mühendisliği", "MYZ105", "Yapay Zekâ, Etik ve Hukuk", 1, 1, "Fall", 2.0, "Dr. Öğr. Üyesi Abdulkadir NACAR", "CC"),
+    # 2. Yarıyıl (Year 1, Spring)
+    ("Yapay Zeka Mühendisliği", "MYZ104", "Veri Biliminin Temelleri", 1, 2, "Spring", 3.0, "Dr. Öğr. Üyesi Mustafa Furkan KESKENLER", "BA"),
+    ("Yapay Zeka Mühendisliği", "FFZ122", "Fizik II", 1, 2, "Spring", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "BB"),
+    ("Yapay Zeka Mühendisliği", "YDZ102", "Yabancı Dil II", 1, 2, "Spring", 2.0, "Öğr.Gör. Mualla GÜRCÜOĞLU", "BB"),
+    ("Yapay Zeka Mühendisliği", "FMT170", "Ayrık Matematik", 1, 2, "Spring", 5.0, "Doç.Dr. Mesut KARABACAK", "CB"),
+    ("Yapay Zeka Mühendisliği", "FMT152", "Matematik II", 1, 2, "Spring", 6.0, "Prof.Dr. Halit ORHAN", "FF"),
+    ("Yapay Zeka Mühendisliği", "MYZ102", "Nesneye Yönelik Programlama", 1, 2, "Spring", 5.0, "Dr. Öğr. Üyesi Resul TUGAY", "FF"),
+    ("Yapay Zeka Mühendisliği", "MYZ1-110", "Bilişim ve Kariyer Planlama", 1, 2, "Spring", 3.0, "Dr. Öğr. Üyesi Resul TUGAY", "CC"),
+    # 3. Yarıyıl (Year 2, Fall)
+    ("Yapay Zeka Mühendisliği", "AIT101", "Atatürk İlkeleri ve İnkılap Tarihi I", 2, 3, "Fall", 2.0, "Dr. Öğr. Üyesi Elif AKTAŞ", None),
+    ("Yapay Zeka Mühendisliği", "MYZ201", "Makine Öğrenmesi için Matematik", 2, 3, "Fall", 6.0, "Doç.Dr. Emin Argun ORAL", None),
+    ("Yapay Zeka Mühendisliği", "MYZ203", "Denetimli Öğrenmenin Temelleri", 2, 3, "Fall", 6.0, "Doç.Dr. Gülşah TÜMÜKLÜ ÖZYER", None),
+    ("Yapay Zeka Mühendisliği", "MYZ205", "Olasılık ve İstatistiksel Çıkarım", 2, 3, "Fall", 6.0, "Prof.Dr. İbrahim Yücel ÖZBEK", None),
+    ("Yapay Zeka Mühendisliği", "MYZ207", "Veri Yapıları ve Algoritmalar", 2, 3, "Fall", 5.0, "Dr. Öğr. Üyesi Resul TUGAY", None),
+    ("Yapay Zeka Mühendisliği", "TDZ101", "Türk Dili I", 2, 3, "Fall", 2.0, "Öğr.Gör.Dr. Dilek AKAN BUDAK", None),
+    ("Yapay Zeka Mühendisliği", "MYZ2-209", "İşletim Sistemi Teknolojileri", 2, 3, "Fall", 3.0, "Dr. Öğr. Üyesi Mustafa Furkan KESKENLER", None),
+    # 4. Yarıyıl (Year 2, Spring)
+    ("Yapay Zeka Mühendisliği", "AIT102", "Atatürk İlkeleri ve İnkılap Tarihi II", 2, 4, "Spring", 2.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ202", "Veri Biliminde Frekans Uzayı Dönüşümleri", 2, 4, "Spring", 6.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ204", "Yapay Sinir Ağları", 2, 4, "Spring", 6.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ206", "Denetimsiz Öğrenme", 2, 4, "Spring", 5.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ208", "Optimizasyon Teknikleri", 2, 4, "Spring", 6.0, None, None),
+    ("Yapay Zeka Mühendisliği", "TDZ102", "Türk Dili II", 2, 4, "Spring", 2.0, None, None),
+    # 5. Yarıyıl (Year 3, Fall)
+    ("Yapay Zeka Mühendisliği", "MYZ301", "Derin Öğrenmeye Giriş", 3, 5, "Fall", 6.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ303", "Olasılıksal Makine Öğrenmesi", 3, 5, "Fall", 4.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ305", "Sayısal Tasarım", 3, 5, "Fall", 6.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ307", "Sinyal ve Görüntü Analitiği", 3, 5, "Fall", 4.0, None, None),
+    ("Yapay Zeka Mühendisliği", "MYZ309", "Otonom Sistemler ve Kontrol", 3, 5, "Fall", 4.0, None, None),
+]
+
+REAL_MEN_COURSES = [
+    # 1. Yarıyıl (Year 1, Fall)
+    ("Endüstri Mühendisliği", "YDZ101", "Yabancı Dil I", 1, 1, "Fall", 2.0, "Öğr.Gör. Samet DÖNMEZ", "BA"),
+    ("Endüstri Mühendisliği", "FKM123", "Kimya", 1, 1, "Fall", 6.0, "Prof.Dr. Elif ŞENKUYTU", "BB"),
+    ("Endüstri Mühendisliği", "MUH101", "Teknik Resim", 1, 1, "Fall", 3.0, "Doç.Dr. Mustafa Engin KOCADAĞİSTAN", "BB"),
+    ("Endüstri Mühendisliği", "MUH102", "Bilgisayar Programlama", 1, 1, "Fall", 3.0, "Dr. Öğr. Üyesi Özge ALBAYRAK ÜNAL", "BB"),
+    ("Endüstri Mühendisliği", "FFZ121", "Fizik I", 1, 1, "Fall", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "CB"),
+    ("Endüstri Mühendisliği", "FMT151", "Matematik I", 1, 1, "Fall", 6.0, "Prof.Dr. Halit ORHAN", "CB"),
+    ("Endüstri Mühendisliği", "MEN101", "Endüstri Mühendisliğine Giriş", 1, 1, "Fall", 2.0, "Prof.Dr. Elif KILIÇ DELİCE", "CB"),
+    ("Endüstri Mühendisliği", "AIT101", "Atatürk İlkeleri ve İnkılap Tarihi I", 1, 1, "Fall", 2.0, "Prof.Dr. Erkan CEVİZLİLER", "CC"),
+    # 2. Yarıyıl (Year 1, Spring)
+    ("Endüstri Mühendisliği", "MEN104", "Bilgisayar Programlama II", 1, 2, "Spring", 5.0, "Doç.Dr. Betül TURANOĞLU ŞİRİN", "BA"),
+    ("Endüstri Mühendisliği", "FFZ122", "Fizik II", 1, 2, "Spring", 6.0, "Prof.Dr. Mutlu KUNDAKÇI", "BB"),
+    ("Endüstri Mühendisliği", "YDZ102", "Yabancı Dil II", 1, 2, "Spring", 2.0, "Öğr.Gör.Dr. Yılmaz YAZICI", "BB"),
+    ("Endüstri Mühendisliği", "AIT102", "Atatürk İlkeleri ve İnkılap Tarihi II", 1, 2, "Spring", 2.0, "Prof.Dr. Recep Murat GEÇİKLİ", "CB"),
+    ("Endüstri Mühendisliği", "IKT103", "Genel Ekonomi", 1, 2, "Spring", 4.0, "Dr. Öğr. Üyesi Sinem ATICI USTALAR", "CB"),
+    ("Endüstri Mühendisliği", "FMT152", "Matematik II", 1, 2, "Spring", 6.0, "Prof.Dr. Halit ORHAN", "FF"),
+    ("Endüstri Mühendisliği", "MEN102", "Olasılığa Giriş", 1, 2, "Spring", 5.0, "Prof.Dr. Muhammed Emre KESKİN", "FF"),
+    # 3. Yarıyıl (Year 2, Fall)
+    ("Endüstri Mühendisliği", "FMT171", "Diferansiyel Denklemler", 2, 3, "Fall", 5.0, "Prof.Dr. Halit ORHAN", None),
+    ("Endüstri Mühendisliği", "MEN201", "Mühendislik İstatistiği I", 2, 3, "Fall", 4.0, "Prof.Dr. Cafer ÇELİK", None),
+    ("Endüstri Mühendisliği", "MEN203", "Maliyet Muhasebesi", 2, 3, "Fall", 5.0, "Prof.Dr. Fatih Coşkun ERTAŞ", None),
+    ("Endüstri Mühendisliği", "MEN205", "İnsan Kaynakları Yönetimi", 2, 3, "Fall", 5.0, "Dr. Öğr. Üyesi Erdem AKSAKAL", None),
+    ("Endüstri Mühendisliği", "MEN207", "Yönetim ve Organizasyon", 2, 3, "Fall", 5.0, "Dr. Öğr. Üyesi Yeşim OK", None),
+    ("Endüstri Mühendisliği", "MUH104", "Malzeme Bilimi", 2, 3, "Fall", 4.0, "Doç.Dr. Taha Çağrı ŞENOCAK", None),
+    ("Endüstri Mühendisliği", "TDZ101", "Türk Dili I", 2, 3, "Fall", 2.0, "Öğr.Gör. Muhammed Yusuf Nur NİŞLİ", None),
+    # 4. Yarıyıl (Year 2, Spring)
+    ("Endüstri Mühendisliği", "FMT178", "Sayısal Yöntemler", 2, 4, "Spring", 4.0, None, None),
+    ("Endüstri Mühendisliği", "MEN202", "Ergonomi", 2, 4, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN204", "Endüstri Mühendisliği Matematik Uygulamaları", 2, 4, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN206", "Mühendislik İstatistiği II", 2, 4, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN208", "Yöneylem Araştırması I", 2, 4, "Spring", 3.0, None, None),
+    ("Endüstri Mühendisliği", "MEN210", "Sistem Analizi", 2, 4, "Spring", 3.0, None, None),
+    ("Endüstri Mühendisliği", "MEN212", "Üretim Yöntemleri", 2, 4, "Spring", 3.0, None, None),
+    ("Endüstri Mühendisliği", "TDZ102", "Türk Dili II", 2, 4, "Spring", 2.0, None, None),
+    # 5. Yarıyıl (Year 3, Fall)
+    ("Endüstri Mühendisliği", "MEN301", "Yöneylem Araştırması II", 3, 5, "Fall", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN303", "İstatistiksel Kalite Kontrolü", 3, 5, "Fall", 4.0, None, None),
+    ("Endüstri Mühendisliği", "MEN305", "Benzetim", 3, 5, "Fall", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN307", "İş Etüdü", 3, 5, "Fall", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN309", "Mühendislik Ekonomisi", 3, 5, "Fall", 5.0, None, None),
+    # 6. Yarıyıl (Year 3, Spring)
+    ("Endüstri Mühendisliği", "MEN302", "Yöneylem Araştırması III", 3, 6, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN304", "Üretim Sistemleri", 3, 6, "Spring", 4.0, None, None),
+    ("Endüstri Mühendisliği", "MEN306", "Tesis Tasarımı ve Planlaması", 3, 6, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN308", "Kalite Mühendisliğine Giriş", 3, 6, "Spring", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN310", "Üretim Planlama ve Kontrol", 3, 6, "Spring", 5.0, None, None),
+    # 7. Yarıyıl (Year 4, Fall)
+    ("Endüstri Mühendisliği", "ISG101", "İş Sağlığı ve Güvenliği I", 4, 7, "Fall", 2.0, None, None),
+    ("Endüstri Mühendisliği", "MEN401", "Yönetim Bilgi Sistemleri", 4, 7, "Fall", 5.0, None, None),
+    ("Endüstri Mühendisliği", "MEN403", "Tedarik Zinciri Yönetimi", 4, 7, "Fall", 6.0, None, None),
+    ("Endüstri Mühendisliği", "MEN405", "Olasılıksal Süreçlere Giriş", 4, 7, "Fall", 6.0, None, None),
+    ("Endüstri Mühendisliği", "MUH107", "Seçmeli Tasarım I", 4, 7, "Fall", 5.0, None, None),
+    # 8. Yarıyıl (Year 4, Spring)
+    ("Endüstri Mühendisliği", "MEN402", "Endüstri Mühendisliği Laboratuvarı", 4, 8, "Spring", 3.0, None, None),
+    ("Endüstri Mühendisliği", "MEN404", "Endüstri Mühendisliği Uygulamaları", 4, 8, "Spring", 6.0, None, None),
+    ("Endüstri Mühendisliği", "MEN444", "İşletmede Mesleki Eğitim", 4, 8, "Spring", 30.0, None, None),
+    ("Endüstri Mühendisliği", "MUH108", "Seçmeli Tasarım II", 4, 8, "Spring", 6.0, None, None),
+    ("Endüstri Mühendisliği", "MUH109", "Staj", 4, 8, "Spring", 6.0, None, None),
+]
+
+REAL_MYM_COURSES = [
+    # 1. Yarıyıl (Year 1, Fall)
+    ("Yazılım Mühendisliği", "FFZ121", "Fizik I", 1, 1, "Fall", 6.0, "Prof.Dr. Kübra ÇINAR DEMİR", "AA"),
+    ("Yazılım Mühendisliği", "MYM103", "Algoritma ve Programlamaya Giriş", 1, 1, "Fall", 6.0, "Dr. Öğr. Üyesi Esra ODABAŞ YILDIRIM", "AA"),
+    ("Yazılım Mühendisliği", "FKM123", "Kimya", 1, 1, "Fall", 6.0, "Prof.Dr. Osman Nuri ATA", "BA"),
+    ("Yazılım Mühendisliği", "MYM101", "Yazılım Mühendisliğine Giriş", 1, 1, "Fall", 2.0, "Dr. Öğr. Üyesi Muhammed Fatih ALAEDDİNOĞLU", "BA"),
+    ("Yazılım Mühendisliği", "MYM105", "Bilişim Teknolojilerine Giriş", 1, 1, "Fall", 2.0, "Doç.Dr. Yasemin GÜLTEPE", "BB"),
+    ("Yazılım Mühendisliği", "YDZ101", "Yabancı Dil I", 1, 1, "Fall", 2.0, None, "BB"),
+    ("Yazılım Mühendisliği", "FMT151", "Matematik I", 1, 1, "Fall", 6.0, "Prof.Dr. Nejmi CENGİZ", "CB"),
+    # 2. Yarıyıl (Year 1, Spring)
+    ("Yazılım Mühendisliği", "FFZ122", "Fizik II", 1, 2, "Spring", 6.0, "Prof.Dr. Kübra ÇINAR DEMİR", "BA"),
+    ("Yazılım Mühendisliği", "FST102", "Olasılık ve İstatistik", 1, 2, "Spring", 4.0, "Prof.Dr. Hanefi BAYRAKTAR", "BA"),
+    ("Yazılım Mühendisliği", "MYM102", "Nesneye Yönelik Programlama", 1, 2, "Spring", 5.0, "Dr. Öğr. Üyesi Şeyma YÜCEL ALTAY", "BB"),
+    ("Yazılım Mühendisliği", "YDZ102", "Yabancı Dil II", 1, 2, "Spring", 2.0, None, "BB"),
+    ("Yazılım Mühendisliği", "FMT152", "Matematik II", 1, 2, "Spring", 6.0, "Dr. Öğr. Üyesi Merve ÖZKAN DEMİRCİ", "CC"),
+    ("Yazılım Mühendisliği", "FMT170", "Ayrık Matematik", 1, 2, "Spring", 5.0, "Doç.Dr. Mesut KARABACAK", "FF"),
+    ("Yazılım Mühendisliği", "MYM104", "Web Teknolojileri", 1, 2, "Spring", 2.0, "Dr. Öğr. Üyesi Şeyma YÜCEL ALTAY", "FF"),
+    # 3. Yarıyıl (Year 2, Fall)
+    ("Yazılım Mühendisliği", "AIT101", "Atatürk İlkeleri ve İnkılap Tarihi I", 2, 3, "Fall", 2.0, "Prof.Dr. Erkan CEVİZLİLER", None),
+    ("Yazılım Mühendisliği", "FMT171", "Diferansiyel Denklemler", 2, 3, "Fall", 5.0, "Doç.Dr. Sıdıka Şule ŞENER KILIÇ", None),
+    ("Yazılım Mühendisliği", "MYM201", "Yazılım Gereksinimleri ve Analizi", 2, 3, "Fall", 4.0, "Prof.Dr. Yüksel GÖKTAŞ", None),
+    ("Yazılım Mühendisliği", "MYM203", "Veri Yapıları", 2, 3, "Fall", 6.0, "Dr. Öğr. Üyesi Abdullah Ammar KARCIOĞLU", None),
+    ("Yazılım Mühendisliği", "MYM205", "Bilgisayar Organizasyonu ve Mimarisi", 2, 3, "Fall", 4.0, "Dr. Öğr. Üyesi Muhammed Fatih ALAEDDİNOĞLU", None),
+    ("Yazılım Mühendisliği", "MYM207", "Görsel Programlama", 2, 3, "Fall", 4.0, "Dr. Öğr. Üyesi Şeyma YÜCEL ALTAY", None),
+    ("Yazılım Mühendisliği", "TDZ101", "Türk Dili I", 2, 3, "Fall", 2.0, "Öğr.Gör. Ferit AYYILDIZ", None),
+    ("Yazılım Mühendisliği", "MYM1-251", "Veri Bilimi", 2, 3, "Fall", 3.0, "Dr. Öğr. Üyesi Esra ODABAŞ YILDIRIM", None),
+    # 4. Yarıyıl (Year 2, Spring)
+    ("Yazılım Mühendisliği", "AIT102", "Atatürk İlkeleri ve İnkılap Tarihi II", 2, 4, "Spring", 2.0, None, None),
+    ("Yazılım Mühendisliği", "FMT162", "Lineer Cebir", 2, 4, "Spring", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM202", "Web Programlama", 2, 4, "Spring", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM204", "İşletim Sistemleri", 2, 4, "Spring", 4.0, None, None),
+    ("Yazılım Mühendisliği", "MYM206", "Yazılım Mimarisi ve Tasarımı", 2, 4, "Spring", 4.0, None, None),
+    ("Yazılım Mühendisliği", "MYM208", "İnsan Bilgisayar Etkileşimi", 2, 4, "Spring", 5.0, None, None),
+    ("Yazılım Mühendisliği", "TDZ102", "Türk Dili II", 2, 4, "Spring", 2.0, None, None),
+    # 5. Yarıyıl (Year 3, Fall)
+    ("Yazılım Mühendisliği", "MYM301", "Yazılım Doğrulama ve Geçerleme", 3, 5, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM303", "Veritabanı Yönetim Sistemleri", 3, 5, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM305", "Veri İletişimi ve Bilgisayar Ağları", 3, 5, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM307", "Mobil Programlama", 3, 5, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM309", "Yazılım Güvenliği", 3, 5, "Fall", 4.0, None, None),
+    # 6. Yarıyıl (Year 3, Spring)
+    ("Yazılım Mühendisliği", "MYM302", "Yazılım Proje Yönetimi", 3, 6, "Spring", 6.0, None, None),
+    ("Yazılım Mühendisliği", "MYM304", "İleri Programlama", 3, 6, "Spring", 4.0, None, None),
+    ("Yazılım Mühendisliği", "MYM306", "Algoritma Tasarımı ve Analizi", 3, 6, "Spring", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM308", "Bulut Bilişimi ve Sanallaştırma", 3, 6, "Spring", 4.0, None, None),
+    ("Yazılım Mühendisliği", "MYM310", "Oyun Tasarımı ve Programlama", 3, 6, "Spring", 5.0, None, None),
+    # 7. Yarıyıl (Year 4, Fall)
+    ("Yazılım Mühendisliği", "ISG101", "İş Sağlığı ve Güvenliği I", 4, 7, "Fall", 2.0, None, None),
+    ("Yazılım Mühendisliği", "MUH107", "Seçmeli Tasarım I", 4, 7, "Fall", 6.0, None, None),
+    ("Yazılım Mühendisliği", "MYM401", "Siber Güvenlik", 4, 7, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM403", "Sanal ve Artırılmış Gerçeklik", 4, 7, "Fall", 5.0, None, None),
+    ("Yazılım Mühendisliği", "MYM405", "Makine Öğrenmesi", 4, 7, "Fall", 6.0, None, None),
+    # 8. Yarıyıl (Year 4, Spring)
+    ("Yazılım Mühendisliği", "MUH108", "Seçmeli Tasarım II", 4, 8, "Spring", 6.0, None, None),
+    ("Yazılım Mühendisliği", "MUH109", "Staj", 4, 8, "Spring", 6.0, None, None),
+    ("Yazılım Mühendisliği", "MYM402", "Yazılım Mühendisliği Laboratuvarı", 4, 8, "Spring", 3.0, None, None),
+    ("Yazılım Mühendisliği", "MYM404", "Yazılım Mühendisliği Uygulamaları", 4, 8, "Spring", 6.0, None, None),
+    ("Yazılım Mühendisliği", "MYM444", "İşletmede Mesleki Eğitim", 4, 8, "Spring", 30.0, None, None),
+]
+
 
 def _seed_curriculum_if_empty(conn: sqlite3.Connection) -> None:
     prof_count = conn.execute("SELECT COUNT(*) FROM student_profile").fetchone()[0]
@@ -322,6 +483,19 @@ def _seed_curriculum_if_empty(conn: sqlite3.Connection) -> None:
             """,
             [(*c, iso_now()) for c in REAL_MBM_COURSES],
         )
+    for faculty_name, rows in (
+        ("Yapay Zeka Mühendisliği", REAL_MYZ_COURSES),
+        ("Endüstri Mühendisliği", REAL_MEN_COURSES),
+        ("Yazılım Mühendisliği", REAL_MYM_COURSES),
+    ):
+        if conn.execute("SELECT COUNT(*) FROM curriculum_courses WHERE faculty=?", (faculty_name,)).fetchone()[0] == 0:
+            conn.executemany(
+                """
+                INSERT INTO curriculum_courses (faculty, code, name, year, semester, term, credits, instructor, grade, created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                """,
+                [(*c, iso_now()) for c in rows],
+            )
     conn.commit()
 
 
