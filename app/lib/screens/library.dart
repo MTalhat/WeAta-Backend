@@ -86,6 +86,7 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     final floors = {for (final t in tables) t['floor'] as int}.toList()..sort();
     final list = tables.where(shown).toList();
     return page(
@@ -103,12 +104,53 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
               Btn('Close', () => setState(() => opened.remove(a)), tone: Tone.neutral, tonal: true),
             ]),
           ]),
-        Tabs(value: filter, options: {'all': 'All (${tables.length})', 'library': 'Library (${free('library')} free)', 'campus': 'Campus (${free('campus')} free)'}, onChanged: (v) => setState(() => filter = v)),
-        Row(children: [
-          Expanded(child: Pick(value: floor ?? _everyFloor, options: {_everyFloor: 'All floors', for (final f in floors) f: 'Floor $f'}, onChanged: (v) => setState(() => floor = v == _everyFloor ? null : v))),
-          const SizedBox(width: 10),
-          Expanded(child: FilterChip(label: Text(tr('Power outlet'), overflow: TextOverflow.ellipsis, style: TextStyle(color: outletOnly ? context.colors.onPrimary : context.colors.muted)), selected: outletOnly, onSelected: (v) => setState(() => outletOnly = v))),
-        ]),
+        Tabs(
+          value: filter,
+          options: {'all': 'All (${tables.length})', 'library': 'Library (${free('library')} free)', 'campus': 'Campus (${free('campus')} free)'},
+          onChanged: (v) => setState(() => filter = v),
+        ),
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(
+              flex: 3,
+              child: Pick(
+                value: floor ?? _everyFloor,
+                options: {_everyFloor: 'All floors', for (final f in floors) f: 'Floor $f'},
+                onChanged: (v) => setState(() => floor = v == _everyFloor ? null : v),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: Material(
+                color: outletOnly ? c.primary : c.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: outletOnly ? c.primary : c.line),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => setState(() => outletOnly = !outletOnly),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.power_outlined, size: 17, color: outletOnly ? c.onPrimary : c.muted),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          tr('Power outlet'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: outletOnly ? c.onPrimary : c.muted),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ),
         if (tables.isNotEmpty && list.isEmpty) Center(child: small('No desk matches these filters.')),
         ...list.map(_desk),
       ],
@@ -116,19 +158,39 @@ class _LibraryScreenState extends LoaderState<LibraryScreen> with LiveRefresh {
   }
 
   Widget _desk(Json t) {
+    final c = context.colors;
     final id = '${t['id']}', lib = t['zone'] == 'library', s = t['session'] as Json?, own = mine.contains(id);
     final collab = s != null && truthy(s['collab_enabled']), onBreak = s?['status'] == 'break';
-    return Panel(key: ValueKey(id), children: [
-      Row(children: [
-        Expanded(child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [small(id, tone: Tone.neutral, weight: FontWeight.w700), Pill(lib ? 'Focus only' : 'Collab allowed', tone: lib ? Tone.primary : Tone.info), if (own) const Pill('Your desk', tone: Tone.success)])),
-        if (truthy(t['has_outlet'])) Tooltip(message: tr('Power outlet'), child: Icon(Icons.power_outlined, size: 20, color: context.colors.muted)),
+    return Panel(key: ValueKey(id), tone: own ? Tone.success : null, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(8)),
+          child: Text(id, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c.primary)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: s == null
+                ? const Pill('Available now', tone: Tone.success)
+                : Pill(
+                    onBreak ? 'On break · ${s['break_minutes_left']}m' : 'Occupied · free in ${s['minutes_left']}m',
+                    tone: onBreak ? Tone.info : Tone.warning,
+                    icon: Icons.schedule,
+                  ),
+          ),
+        ),
       ]),
-      strong('${t['label']}'),
-      small('${t['building']} · Floor ${t['floor']} · ${t['capacity']} ${t['capacity'] == 1 ? 'seat' : 'seats'}'),
-      Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        s == null
-            ? const Pill('Available now', tone: Tone.success)
-            : Pill(onBreak ? 'On break · ${s['break_minutes_left']}m' : 'Occupied · free in ${s['minutes_left']}m', tone: onBreak ? Tone.info : Tone.warning, icon: Icons.schedule),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        strong('${t['label']}', size: 15.5),
+        const SizedBox(height: 2),
+        small('${t['building']} · Floor ${t['floor']} · ${t['capacity']} ${t['capacity'] == 1 ? 'seat' : 'seats'}'),
+      ]),
+      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Pill(lib ? 'Focus only' : 'Collab allowed', tone: lib ? Tone.primary : Tone.info),
+        if (own) const Pill('Your desk', tone: Tone.success),
+        if (truthy(t['has_outlet'])) const Pill('Power outlet', icon: Icons.power_outlined),
         if ((t['watcher_count'] ?? 0) > 0) small('${t['watcher_count']} waiting'),
       ]),
       if (s?['course_tag'] != null) small([s!['course_tag'], ?s['owner_alias']].join(' · '), tone: Tone.neutral),

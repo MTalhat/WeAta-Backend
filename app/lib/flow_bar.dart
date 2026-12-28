@@ -6,7 +6,8 @@ import 'ui.dart';
 
 typedef FlowItem = ({String label, IconData icon, bool selected, VoidCallback onTap});
 
-/// Bottom bar with three places. [home] stays in the middle; [others] flow past it, one step per swipe or arrow.
+/// Bottom bar with three places: [home] stays fixed in the center while [others]
+/// flow smoothly around it and switch tabs immediately on swipe or arrow tap.
 class FlowBar extends StatefulWidget {
   const FlowBar({super.key, required this.home, required this.others});
   final FlowItem home;
@@ -17,68 +18,71 @@ class FlowBar extends StatefulWidget {
 }
 
 class _FlowBarState extends State<FlowBar> with SingleTickerProviderStateMixin {
-  static const _arrow = 30.0, _height = 58.0;
+  static const _arrow = 28.0, _height = 56.0;
 
-  /// Index of the item on the left. The one on its right is index + 1. Runs in a ring, so any number is fine.
-  late final _position = AnimationController.unbounded(vsync: this);
+  /// Continuous ring index of the feature in the left slot; right slot is `_pos + 1`.
+  late final _pos = AnimationController.unbounded(vsync: this);
   double _slot = 100;
+  double _dragDx = 0;
 
   int get _count => widget.others.length;
   int get _selected => widget.others.indexWhere((x) => x.selected);
 
+  int _mod(int i) => _count == 0 ? 0 : ((i % _count) + _count) % _count;
+
+  /// Shortest signed delta from [from] to ring index [target].
+  double _shortestTo(double from, int target) {
+    final cur = from % _count;
+    var diff = target - cur;
+    if (diff > _count / 2) diff -= _count;
+    if (diff < -_count / 2) diff += _count;
+    return from + diff;
+  }
+
   @override
   void initState() {
     super.initState();
-    if (_selected > 1) _position.value = _selected.toDouble();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _hint());
+    if (_selected > 1) _pos.value = _selected.toDouble();
   }
 
   @override
   void didUpdateWidget(FlowBar old) {
     super.didUpdateWidget(old);
-    // A page opened from somewhere else must be visible in the bar.
-    final i = _selected;
-    if (i < 0 || i == old.others.indexWhere((x) => x.selected)) return;
-    final now = _position.value.round(), left = (i - now) % _count;
-    if (left <= 1) return;
-    final forward = left - 1, back = _count - left;
-    _go(now + (forward <= back ? forward : -back));
+    final sel = _selected;
+    if (sel < 0 || _count == 0) return;
+    final left = _mod(_pos.value.round());
+    final right = _mod(left + 1);
+    if (sel != left && sel != right) {
+      _slideTo(_shortestTo(_pos.value, sel));
+    }
   }
 
   @override
   void dispose() {
-    _position.dispose();
+    _pos.dispose();
     super.dispose();
   }
 
-  /// A small nudge on opening shows that the bar moves.
-  Future<void> _hint() async {
-    if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
-    final at = _position.value;
-    try {
-      await _position.animateTo(at + .22, duration: const Duration(milliseconds: 380), curve: Curves.easeOut).orCancel;
-      await _position.animateTo(at, duration: const Duration(milliseconds: 380), curve: Curves.easeInOut).orCancel;
-    } on TickerCanceled {
-      // The user already moved the bar or left the screen.
-    }
-  }
+  void _slideTo(double goal) => _pos.animateTo(
+        goal,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
 
-  void _go(int target) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _position.value = target.toDouble();
-    } else {
-      _position.animateTo(target.toDouble(), duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
-    }
-  }
-
-  void _drag(DragUpdateDetails d) {
-    _position.stop();
-    _position.value -= d.primaryDelta! / (_slot * 1.5);
-  }
-
-  void _release(DragEndDetails d) {
-    final v = d.primaryVelocity ?? 0, at = _position.value;
-    _go(v < -250 ? at.ceil() : v > 250 ? at.floor() : at.round());
+  /// Steps the ring by [delta] (+1 next / -1 previous) and switches to that feature.
+  void _switchBy(int delta) {
+    if (_count == 0) return;
+    final base = _pos.value.round();
+    final nextSlot = base + delta;
+    final targetIdx = _selected < 0
+        ? _mod(delta > 0 ? nextSlot : base - 1)
+        : _mod(_selected + delta);
+    // Keep target visible on screen: advance ring by delta so arrows & swipes always move slots.
+    final goalLeft = _mod(nextSlot) == targetIdx || _mod(nextSlot + 1) == targetIdx
+        ? nextSlot.toDouble()
+        : _shortestTo(_pos.value, targetIdx);
+    _slideTo(goalLeft);
+    widget.others[targetIdx].onTap();
   }
 
   @override
@@ -86,59 +90,116 @@ class _FlowBarState extends State<FlowBar> with SingleTickerProviderStateMixin {
     final c = context.colors;
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 6, 24, 8),
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340),
-            child: Container(
-              decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(28), border: Border.all(color: c.line), boxShadow: c.cardShadow),
-              padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragUpdate: _drag,
-                onHorizontalDragEnd: _release,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Row(children: [
-                    _step(Icons.chevron_left, 'Previous features', -1),
-                    Expanded(child: SizedBox(height: _height, child: LayoutBuilder(builder: (context, box) {
-                      _slot = box.maxWidth / 3;
-                      return AnimatedBuilder(animation: _position, builder: (context, _) => _places(c));
-                    }))),
-                    _step(Icons.chevron_right, 'More features', 1),
-                  ]),
-                  const SizedBox(height: 4),
-                  AnimatedBuilder(animation: _position, builder: (context, _) => _dots(c)),
-                ]),
-              ),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: c.line),
+          boxShadow: c.cardShadow,
+        ),
+        child: AnimatedBuilder(
+          animation: _pos,
+          builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              height: _height,
+              child: Row(children: [
+                _arrowButton(c, Icons.chevron_left, 'Previous features', () => _switchBy(-1)),
+                Expanded(
+                  child: LayoutBuilder(builder: (context, box) {
+                    _slot = box.maxWidth / 3;
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) {
+                        _dragDx = 0;
+                        _pos.stop();
+                      },
+                      onHorizontalDragUpdate: (d) {
+                        _dragDx += d.delta.dx;
+                        if (_slot > 0) _pos.value -= d.delta.dx / _slot;
+                      },
+                      onHorizontalDragEnd: (d) {
+                        final v = d.primaryVelocity ?? 0;
+                        var steps = _slot > 0 ? (-_dragDx / _slot).round() : 0;
+                        if (steps == 0) {
+                          if (v < -140 || _dragDx < -22) {
+                            steps = 1;
+                          } else if (v > 140 || _dragDx > 22) {
+                            steps = -1;
+                          }
+                        }
+                        if (steps != 0) {
+                          // Switch relative to current drag landing slot.
+                          final landed = _pos.value.round();
+                          final target = _selected < 0
+                              ? _mod(landed)
+                              : _mod(_selected + steps);
+                          final goal = _mod(landed) == target || _mod(landed + 1) == target
+                              ? landed.toDouble()
+                              : _shortestTo(_pos.value, target);
+                          _slideTo(goal);
+                          widget.others[target].onTap();
+                        } else {
+                          _slideTo(_pos.value.roundToDouble());
+                        }
+                      },
+                      child: _track(c),
+                    );
+                  }),
+                ),
+                _arrowButton(c, Icons.chevron_right, 'More features', () => _switchBy(1)),
+              ]),
             ),
-          ),
+            if (_count > 2) ...[
+              const SizedBox(height: 4),
+              _dots(c),
+            ],
+          ]),
         ),
       ),
     );
   }
 
-  Widget _step(IconData icon, String label, int by) => SizedBox(
-        width: _arrow,
-        height: _height,
-        child: IconButton(padding: EdgeInsets.zero, tooltip: tr(label), onPressed: () => _go(_position.value.round() + by), icon: Icon(icon, size: 22, color: context.colors.tone(Tone.primary).text)),
+  Widget _arrowButton(AppColors c, IconData icon, String tip, VoidCallback onTap) => Tooltip(
+        message: tr(tip),
+        child: InkResponse(
+          onTap: onTap,
+          radius: 18,
+          child: SizedBox(width: _arrow, height: _height, child: Icon(icon, size: 20, color: c.muted)),
+        ),
       );
 
-  Widget _places(AppColors c) {
-    final moving = <Widget>[];
-    for (final (i, item) in widget.others.indexed) {
-      double d = (i - _position.value) % _count; // 0: left place, 1: right place, between: behind home
-      if (d > _count - 1) d -= _count;
-      if (d <= -1 || d >= 2) continue;
-      final double x = d < 0 ? d * _slot : d <= 1 ? d * 2 * _slot : (d + 1) * _slot;
-      final seen = d < 0 ? 1 + d : d <= 1 ? (2 * d - 1).abs() : 2 - d;
-      moving.add(Positioned(left: x, width: _slot, top: 0, bottom: 0, child: Opacity(opacity: seen.clamp(0, 1).toDouble(), child: _place(c, item))));
-    }
+  /// Maps ring coordinate [x] (0 = left slot, 1 = right slot) to pixel offset, skipping the center slot.
+  double _xFor(double slotCoord) {
+    if (slotCoord <= 0) return slotCoord * _slot;
+    if (slotCoord <= 1) return slotCoord * 2 * _slot;
+    return (slotCoord + 1) * _slot;
+  }
+
+  Widget _track(AppColors c) {
+    final pos = _pos.value;
+    final base = pos.floor();
+    final frac = pos - base;
+    // Render only the slots currently visible (2 at rest, 3 while sliding).
+    final offsets = frac.abs() < 0.001 ? const [0, 1] : const [0, 1, 2];
     return ClipRect(
       child: Stack(children: [
-        ...moving,
-        Positioned(left: _slot, width: _slot, top: 0, bottom: 0, child: ColoredBox(color: c.surface, child: _place(c, widget.home))),
+        for (final k in offsets)
+          Positioned(
+            left: _xFor(k - frac),
+            width: _slot,
+            top: 0,
+            bottom: 0,
+            child: _place(c, widget.others[_mod(base + k)]),
+          ),
+        Positioned(
+          left: _slot,
+          width: _slot,
+          top: 0,
+          bottom: 0,
+          child: ColoredBox(color: c.surface, child: _place(c, widget.home)),
+        ),
       ]),
     );
   }
@@ -149,33 +210,62 @@ class _FlowBarState extends State<FlowBar> with SingleTickerProviderStateMixin {
         child: InkWell(
           onTap: item.onTap,
           borderRadius: BorderRadius.circular(16),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Container(
-              width: 52,
-              height: 30,
-              decoration: BoxDecoration(color: item.selected ? c.primary : null, borderRadius: BorderRadius.circular(15)),
-              child: Icon(item.icon, size: 22, color: item.selected ? c.activeIcon : c.muted),
-            ),
-            const SizedBox(height: 3),
-            Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(tr(item.label), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: item.selected ? c.tone(Tone.primary).text : c.muted)))),
-          ]),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 48,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: item.selected ? c.primary : null,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(item.icon, size: 20, color: item.selected ? c.activeIcon : c.muted),
+              ),
+              const SizedBox(height: 3),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    tr(item.label),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: item.selected ? FontWeight.w700 : FontWeight.w500,
+                      color: item.selected ? c.tone(Tone.primary).text : c.muted,
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          ),
         ),
       );
 
-  /// One dot per feature. The two that are in view are longer.
-  Widget _dots(AppColors c) => ExcludeSemantics(
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < _count; i++)
-            Builder(builder: (_) {
-              final double d = (i - _position.value) % _count;
-              final double near = max(0.0, 1 - min(min(d, _count - d), (d - 1).abs()));
-              return Container(
-                width: 5 + 7 * near,
-                height: 5,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                decoration: BoxDecoration(color: Color.lerp(c.muted.withValues(alpha: .35), Brand.gold, near), borderRadius: BorderRadius.circular(3)),
-              );
-            }),
-        ]),
-      );
+  Widget _dots(AppColors c) {
+    final pos = ((_pos.value % _count) + _count) % _count;
+    final sel = _selected;
+    return ExcludeSemantics(
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        for (var i = 0; i < _count; i++)
+          Builder(builder: (_) {
+            final double d = (i - pos) % _count;
+            final double near = max(0.0, 1.0 - min(min(d, _count - d), (d - 1.0).abs()));
+            final isSel = i == sel;
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: isSel ? 14.0 : (5.0 + 5.0 * near),
+              height: 4,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: isSel ? Brand.gold : Color.lerp(c.muted.withValues(alpha: .28), c.muted.withValues(alpha: .65), near),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            );
+          }),
+      ]),
+    );
+  }
 }

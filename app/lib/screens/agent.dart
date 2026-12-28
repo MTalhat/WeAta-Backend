@@ -178,17 +178,19 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
               children: spaced([
-                Row(children: [
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      strong('Campus Agent', size: 21, weight: FontWeight.w700),
-                      const SizedBox(height: 2),
-                      small('Timetables, exams, clubs & errands — every write asks your approval first.'),
-                    ]),
+                Center(
+                  child: Text(
+                    tr('Campus Agent'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: context.colors.text),
                   ),
-                  if (messages.isNotEmpty) Btn('Clear', chat.busy ? null : chat.clear, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
-                ]),
-                if (error != null) Notice(error!, tone: Tone.danger),
+                ),
+                if (messages.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Btn('Clear', chat.busy ? null : chat.clear, tone: Tone.neutral, tonal: true, icon: Icons.delete_outline),
+                  ),
+                if (error != null) errorBanner(error!, onRetry: refresh),
                 if (loose.isNotEmpty) ...[
                   waiting > 0 ? small('Pending approvals ($waiting)', tone: Tone.warning, weight: FontWeight.w600) : small('Actions', weight: FontWeight.w600),
                   for (final a in loose) ActionCard(chat, a, key: ValueKey('${a['id']}')),

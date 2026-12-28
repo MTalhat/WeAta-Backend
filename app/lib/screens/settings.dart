@@ -13,11 +13,13 @@ class SettingsScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
       children: spaced([
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          strong('Settings', size: 21, weight: FontWeight.w700),
-          const SizedBox(height: 2),
-          small('Choose how WeATA looks and speaks.'),
-        ]),
+        Center(
+          child: Text(
+            tr('Settings'),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: c.text),
+          ),
+        ),
         Panel(children: [
           section('Language'),
           for (final e in _languages.entries)

@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api.dart';
 import 'flow_bar.dart';
+import 'logo.dart';
 import 'screens/agent.dart';
 import 'screens/clubs.dart';
 import 'screens/complaints.dart';
@@ -99,13 +100,7 @@ class _ShellState extends State<Shell> {
         appBar: HeaderBar(
           title: 'WeATA',
           subtitle: 'Atatürk Üniversitesi',
-          leading: Container(
-            width: 40,
-            height: 40,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: Brand.night, border: Border.all(color: Brand.gold, width: 2)),
-            child: const Text('W', style: TextStyle(color: Brand.onHeader, fontWeight: FontWeight.w900, fontSize: 17)),
-          ),
+          leading: const WeAtaLogo(size: 42),
           action: Btn('Snap', snap, gold: true, icon: Icons.photo_camera_outlined),
         ),
         body: KeyedSubtree(key: ValueKey(widget.code), child: switch (tab) {
@@ -169,38 +164,128 @@ class _HomeScreenState extends LoaderState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final d = data;
-    String badge(String Function(Json) text) => d == null ? '…' : text(d);
-    final tiles = [
-      (AppTab.agent, 'Campus Agent', 'Timetable, errands & approvals in chat', 'Approval-gated AI'),
-      (AppTab.clubs, 'Clubs & Events', 'Browse clubs, join & RSVP with approval', 'Directory'),
-      (AppTab.examPrep, 'Exam Prep', 'Verified quiz questions from lecture slides', 'Slide practice'),
-      (AppTab.library, 'Library & Seats', 'Free desks, focus timer and collab', badge((d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
-      (AppTab.yogunluk, 'Yoğunluk', 'Videodan canlı yoğunluk analizi', badge((d) {
+    String badge(String fallback, String Function(Json) text) => d == null ? fallback : text(d);
+    final gridTiles = [
+      (AppTab.library, 'Library & Seats', badge('QR & boş masalar', (d) => '${d['library']['free_library']} lib · ${d['library']['free_campus']} campus free')),
+      (AppTab.yogunluk, 'Yoğunluk', badge('Canlı yoğunluk', (d) {
         final y = d['yogunluk'] ?? d['meal'];
         return 'Quietest: ~${y['best_wait_min']} min (${y['best_venue'] ?? 'Campus'})';
       })),
-      (AppTab.rag, 'Ask Campus', 'Questions about live campus data', badge((d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
-      (AppTab.lostFound, 'Kayıp Eşya', 'Gizli havuz · yalnızca eşleşen kişi görür', badge((d) => '${d['lost_found']['active']} gizli kayıt')),
-      (AppTab.complaints, 'Campus Reports', 'Report a problem and follow it', badge((d) => '${d['complaints']['open']} open · ${d['complaints']['urgent']} urgent')),
-      (AppTab.study, 'Study Assistant', 'Weekly log, finals and planner', badge((d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
+      (AppTab.lostFound, 'Kayıp Eşya', badge('Gizli eşleştirme', (d) => '${d['lost_found']['active']} gizli kayıt')),
+      (AppTab.complaints, 'Campus Reports', badge('Kampüs bildirimleri', (d) => '${d['complaints']['open']} open · ${d['complaints']['urgent']} urgent')),
+      (AppTab.study, 'Study Assistant', badge('Haftalık takip', (d) => '${d['study']['weekly_hours']}h wk · ${d['study']['avg_focus']}% focus')),
+      (AppTab.examPrep, 'Exam Prep', 'Slide practice'),
+      (AppTab.clubs, 'Clubs & Events', 'Directory'),
+      (AppTab.rag, 'Ask Campus', badge('Kampüse sor', (d) => truthy(d['ai']?['online']) ? 'Local model ready' : 'Local model offline')),
     ];
-    return page(title: 'Your whole campus, one app.', subtitle: 'Seats, food, lost items, reports and study in one place.', children: [
-      section('Quick access', size: 16),
-      for (final (tab, title, text, info) in tiles)
-        Panel(onTap: () => widget.onOpen(tab), children: [
-          Row(children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: context.colors.soft, borderRadius: BorderRadius.circular(12)),
-              child: Icon(tab.icon, size: 22, color: context.colors.primary),
-            ),
+    return page(title: 'Your whole campus, one app.', children: [
+      _HomeBannerCard(
+        icon: AppTab.agent.icon,
+        title: 'Campus Agent',
+        subtitle: 'Timetable, errands & approvals in chat',
+        onTap: () => widget.onOpen(AppTab.agent),
+      ),
+      section('Quick access', size: 15),
+      for (var i = 0; i < gridTiles.length; i += 2)
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(child: _HomeGridTile(tab: gridTiles[i].$1, title: gridTiles[i].$2, meta: gridTiles[i].$3, onTap: () => widget.onOpen(gridTiles[i].$1))),
             const SizedBox(width: 10),
-            Expanded(child: Align(alignment: Alignment.centerRight, child: Pill(info))),
+            Expanded(
+              child: i + 1 < gridTiles.length
+                  ? _HomeGridTile(tab: gridTiles[i + 1].$1, title: gridTiles[i + 1].$2, meta: gridTiles[i + 1].$3, onTap: () => widget.onOpen(gridTiles[i + 1].$1))
+                  : const SizedBox.shrink(),
+            ),
           ]),
-          strong(title, size: 17),
-          small(text),
-        ]),
+        ),
     ]);
+  }
+}
+
+class _HomeBannerCard extends StatelessWidget {
+  const _HomeBannerCard({required this.icon, required this.title, required this.subtitle, required this.onTap});
+  final IconData icon;
+  final String title, subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors, radius = BorderRadius.circular(14);
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: radius, boxShadow: c.cardShadow),
+      child: Material(
+        color: c.surface,
+        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: c.tone(Tone.primary).base.withValues(alpha: .35))),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, size: 21, color: c.primary),
+              ),
+              const SizedBox(height: 8),
+              Text(tr(title), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text)),
+              const SizedBox(height: 2),
+              Text(tr(subtitle), textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.muted, height: 1.25)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeGridTile extends StatelessWidget {
+  const _HomeGridTile({required this.tab, required this.title, required this.meta, required this.onTap});
+  final AppTab tab;
+  final String title, meta;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors, radius = BorderRadius.circular(14);
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: radius, boxShadow: c.cardShadow),
+      child: Material(
+        color: c.surface,
+        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: c.line)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.center, children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(color: c.soft, borderRadius: BorderRadius.circular(11)),
+                child: Icon(tab.icon, size: 20, color: c.primary),
+              ),
+              const SizedBox(height: 9),
+              Text(
+                tr(title),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.text, height: 1.2),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr(meta),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.25),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }

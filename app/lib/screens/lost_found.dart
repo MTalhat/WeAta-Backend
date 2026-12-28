@@ -175,17 +175,25 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> with LiveRefres
     final f = side('found_item'), l = side('lost_item'), mine = lostByMe(m);
     final id = m['id'] as int, over = m['status'] == 'RESOLVED', left = m['custody_type'] == 'DROPPED_OFF';
     final score = (m['score'] as num? ?? 0).round(), title = '${f['public_title'] ?? 'Match #$id'}';
-    return Panel(key: ValueKey('m$id'), children: [
-      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Pill('$score% match', tone: score >= 80 ? Tone.success : Tone.warning),
-        Pill(itemCategories[f['category']] ?? '${f['category_label']}'),
-        if (over) const Pill('Returned', tone: Tone.success, icon: Icons.check),
+    return Panel(key: ValueKey('m$id'), tone: over ? null : Tone.success, children: [
+      Row(children: [
+        Expanded(
+          child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Pill('$score% match', tone: score >= 80 ? Tone.success : Tone.warning),
+            Pill(itemCategories[f['category']] ?? '${f['category_label']}'),
+            if (over) const Pill('Returned', tone: Tone.success, icon: Icons.check),
+          ]),
+        ),
+        const SizedBox(width: 8),
         small(timeAgo(m['created_at'])),
       ]),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (f['image_path'] != null) PhotoThumb('${f['image_path']}', size: 76),
+        if (f['image_path'] != null) ...[
+          PhotoThumb('${f['image_path']}', size: 72),
+          const SizedBox(width: 10),
+        ],
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: spaced([
-          strong(title),
+          strong(title, size: 15.5),
           small('Found: ${f['location_text']} · ${f['reporter_alias']}'),
           small('Lost: ${l['public_title']} · ${l['location_text']}'),
         ], 3))),
@@ -207,7 +215,25 @@ class _LostFoundScreenState extends LoaderState<LostFoundScreen> with LiveRefres
   }
 
   List<Widget> _mine() => [
-        if (stats != null) small('Waiting in the private pool: ${stats!['open_found_count'] ?? 0} found, ${stats!['open_lost_count'] ?? 0} lost'),
+        if (stats != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: context.colors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: context.colors.line),
+            ),
+            child: Row(children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(color: context.colors.soft, borderRadius: BorderRadius.circular(8)),
+                child: Icon(Icons.lock_outline, size: 16, color: context.colors.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: small('Waiting in the private pool: ${stats!['open_found_count'] ?? 0} found, ${stats!['open_lost_count'] ?? 0} lost', tone: Tone.neutral)),
+            ]),
+          ),
         if (items.isEmpty) const Notice('You have no private listings yet. Other people\'s listings are not shown here.', tone: Tone.neutral),
         ...items.map(_item),
       ];
