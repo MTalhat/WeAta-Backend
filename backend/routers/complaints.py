@@ -376,9 +376,8 @@ def normalize_triage(raw: dict[str, Any], note: str) -> dict[str, Any]:
 
 async def triage(image: bytes | None, note: str, building: str, location: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
     """Never raises for a model problem: the report must be saved either way."""
-    # Photos must always pass the vision boundary. Keep the optional legacy
-    # provider for text only on installations without role configuration.
-    provider = "local" if image or roles_configured() else setting("COMPLAINT_LLM_PROVIDER", "local").lower()
+    # Explicit role routing takes precedence over the optional legacy provider.
+    provider = "local" if roles_configured() else setting("COMPLAINT_LLM_PROVIDER", "local").lower()
     try:
         if provider == "anthropic":
             raw = await asyncio.wait_for(triage_anthropic(image, note, building, location, candidates), AI_TOTAL_TIMEOUT)

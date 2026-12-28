@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
+import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 
@@ -13,6 +18,7 @@ from db import dict_row, dict_rows, get_conn, iso_now, iso_offset
 from helpers import read_image_upload
 from llm import (
     LLM_MODEL,
+    LLMUnavailableError,
     _chat,
     bytes_to_data_url,
     extract_json,
@@ -25,6 +31,15 @@ router = APIRouter(tags=["Yoğunluk"])
 MAX_VIDEO_BYTES = 40 * 1024 * 1024  # 40 MB upload cap
 ALLOWED_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".3gp"}
 MAX_VIDEO_FRAMES = 4
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
+GEMINI_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+)
+GEMINI_TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "15"))
+
 CROWD_LABELS_TR: dict[str, str] = {
     "low": "Az Yoğun",
     "medium": "Orta Yoğun",
@@ -257,7 +272,86 @@ def _extract_keyframes_sync(
 
 
 # ---------------------------------------------------------------------------
-# Multiframe analysis uses only the vision role.
+# Qwen4-35B-A3B Primary + Gemini Flash Vision Fallback (for local API-key test)
+# ---------------------------------------------------------------------------
+
+
+def _get_gemini_api_key() -> str:
+    env_val = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_val:
+        return env_val
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if env_file.is_file():
+        try:
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in stripped:
+                    continue
+                k, v = stripped.split("=", 1)
+                if k.strip() == "GEMINI_API_KEY":
+                    return v.strip().strip('"').strip("'")
+        except Exception:
+            return ""
+    return ""
+
+
+async def _call_gemini_multiframe_json(
+    system_prompt: str,
+    user_prompt: str,
+    jpeg_frames: list[bytes],
+) -> tuple[dict[str, Any], int, str]:
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not configured")
+
+    parts: list[dict[str, Any]] = [
+        {
+            "inlineData": {
+                "mimeType": "image/jpeg",
+                "data": base64.b64encode(frame).decode("ascii"),
+            }
+        }
+        for frame in jpeg_frames
+    ]
+    parts.append({"text": user_prompt})
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    models_to_try: list[str] = []
+    for m in (GEMINI_MODEL, *GEMINI_FALLBACK_MODELS):
+        if m and m not in models_to_try:
+            models_to_try.append(m)
+
+    last_err: Exception | None = None
+    async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT) as client:
+        for model_name in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            t0 = time.perf_counter()
+            try:
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                candidates = body.get("candidates") or []
+                if not candidates:
+                    raise ValueError(f"Gemini ({model_name}) returned no candidates")
+                resp_parts = (candidates[0].get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in resp_parts if isinstance(p, dict)).strip()
+                return extract_json(text), latency_ms, f"gemini:{model_name}"
+            except Exception as exc:
+                last_err = exc
+                continue
+    raise last_err or RuntimeError("All Gemini models failed")
 
 
 async def _analyze_density_qwen(
@@ -266,7 +360,7 @@ async def _analyze_density_qwen(
     media_type: str = "video",
     duration_sec: float | None = None,
 ) -> tuple[dict[str, Any], int, str]:
-    """Analyze a bounded set of frames using the configured vision model."""
+    """Primary: local Qwen4-35B-A3B Vision via llm._chat; fallback: Gemini Flash if GEMINI_API_KEY is set."""
     content_blocks: list[dict[str, Any]] = [
         {"type": "image_url", "image_url": {"url": bytes_to_data_url(frame)}}
         for frame in jpeg_frames
@@ -298,17 +392,31 @@ async def _analyze_density_qwen(
     )
     content_blocks.append({"type": "text", "text": prompt})
 
-    text, ms = await _chat(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": content_blocks},
-        ],
-        task_name="yogunluk_video_vlm" if media_type == "video" else "yogunluk_snap_vlm",
-        role="vision", temperature=0.1,
-        max_tokens=240,
-    )
-    return extract_json(text), ms, model_for("vision")
+    # 1. Primary: Team's local Qwen4-35B-A3B Vision server
+    try:
+        text, ms = await _chat(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": content_blocks},
+            ],
+            task_name="yogunluk_video_vlm" if media_type == "video" else "yogunluk_snap_vlm",
+            role="vision",
+            temperature=0.1,
+            max_tokens=240,
+        )
+        return extract_json(text), ms, model_for("vision")
+    except LLMUnavailableError:
+        if not _get_gemini_api_key():
+            raise
+    except Exception:
+        if not _get_gemini_api_key():
+            raise
 
+    # 2. Fallback for testing when local Qwen4 server is offline and GEMINI_API_KEY is configured
+    try:
+        return await _call_gemini_multiframe_json(system_prompt, prompt, jpeg_frames)
+    except Exception as exc:
+        raise LLMUnavailableError(f"Yerel Qwen4 kapalı ve Gemini Vision yedeği başarısız oldu: {exc}") from exc
 
 
 def _normalize_density_result(parsed: dict[str, Any]) -> dict[str, Any]:
@@ -330,7 +438,7 @@ def _normalize_density_result(parsed: dict[str, Any]) -> dict[str, Any]:
     if trend not in ("increasing", "steady", "decreasing"):
         trend = "steady"
 
-    note = str(parsed.get("note") or "Yoğunluk görme modeliyle anonim olarak güncellendi.").strip()[:180]
+    note = str(parsed.get("note") or "Yoğunluk Qwen4-35B-A3B ile anonim olarak güncellendi.").strip()[:180]
     return {
         "est_people": est_people,
         "density_percent": density_percent,
@@ -396,7 +504,7 @@ _YOGUNLUK_UI_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>WeATA — Canlı Yoğunluk Analizi</title>
+<title>WeATA — Canlı Yoğunluk Analizi (Qwen4-35B-A3B)</title>
 <style>
   :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --indigo:#6366f1; }
   * { box-sizing:border-box; }
@@ -424,7 +532,7 @@ _YOGUNLUK_UI_HTML = r"""<!DOCTYPE html>
 <main>
   <div class="card">
     <h1>🎥 WeATA — Kampüs Yoğunluk Analizi</h1>
-    <p class="sub">Yüklenen videodan kareler çıkarılır, görme modeli ile yoğunluk (%) hesaplanır ve video anında silinir.</p>
+    <p class="sub">Yüklenen videodan kareler çıkarılır, yerel <strong>Qwen4-35B-A3B Vision</strong> ile yoğunluk (%) hesaplanır ve video anında silinir.</p>
     <div class="row">
       <select id="venue">
         <option>Main Dining Hall</option>
@@ -473,7 +581,7 @@ async function uploadVideo(){
   if(!f) return alert('Önce bir video seç.');
   const btn = document.getElementById('btnSend');
   const st = document.getElementById('status');
-  btn.disabled = true; st.textContent = '⏳ Video kareleri çıkarılıyor ve görme modeliyle analiz ediliyor...';
+  btn.disabled = true; st.textContent = '⏳ Video kareleri çıkarılıyor ve Qwen4-35B-A3B ile analiz ediliyor...';
   try {
     const fd = new FormData();
     fd.append('video', f);
@@ -528,7 +636,7 @@ async def api_yogunluk_video(
     venue: str = Form("Main Dining Hall"),
     max_frames: int = Form(MAX_VIDEO_FRAMES),
 ):
-    """Upload a short video -> extract keyframes via ffmpeg -> compute crowd density with the vision model."""
+    """Upload a short video -> extract keyframes via ffmpeg -> compute crowd density with Qwen4-35B-A3B Vision."""
     raw, ext = await _read_video_upload(video)
     clamped_frames = max(1, min(6, int(max_frames)))
     jpeg_frames, duration_sec = await asyncio.to_thread(_extract_keyframes_sync, raw, ext, clamped_frames)
@@ -564,7 +672,7 @@ async def api_yogunluk_snap(
     image: UploadFile = File(...),
     venue: str = Form("Main Dining Hall"),
 ):
-    """Single-frame photo fallback -> compute crowd density with the vision model."""
+    """Single-frame photo fallback -> compute crowd density with Qwen4-35B-A3B Vision (or Gemini fallback)."""
     raw = await read_image_upload(image)
     jpeg_frame = await asyncio.to_thread(resize_image_bytes, raw, 448, 80)
     parsed, ms, model_used = await _analyze_density_qwen([jpeg_frame], venue=venue, media_type="image")

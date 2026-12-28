@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -30,11 +34,19 @@ from llm import (
     extract_json,
     lost_found_model,
     model_for,
+    roles_configured,
     resize_image_bytes,
 )
 from realtime import hub
 
 router = APIRouter(tags=["Lost & Found (Privacy-Aware P2P)"])
+
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
+GEMINI_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-flash-lite-latest",
+    "gemini-2.5-flash",
+)
+GEMINI_TIMEOUT = float(os.environ.get("GEMINI_TIMEOUT", "6"))
 
 # ---------------------------------------------------------------------------
 # Normalization Dictionaries (Turkish + English)
@@ -679,7 +691,91 @@ def _load_item_meta(conn, row: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# AI extraction uses the configured roles exclusively.
+# AI Extraction Layer: Gemini 2.5 Flash -> Local Qwen4 -> Deterministic Fallback
+# ---------------------------------------------------------------------------
+
+
+def _get_gemini_api_key() -> str:
+    env_val = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_val:
+        return env_val
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if env_file.is_file():
+        try:
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in stripped:
+                    continue
+                k, v = stripped.split("=", 1)
+                if k.strip() == "GEMINI_API_KEY":
+                    return v.strip().strip('"').strip("'")
+        except Exception:
+            return ""
+    return ""
+
+
+async def _call_gemini_json(
+    system_prompt: str,
+    user_prompt: str,
+    jpeg_bytes: bytes | None = None,
+) -> tuple[dict[str, Any], int, str]:
+    api_key = _get_gemini_api_key()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+
+    parts: list[dict[str, Any]] = []
+    if jpeg_bytes is not None:
+        parts.append({
+            "inlineData": {
+                "mimeType": "image/jpeg",
+                "data": base64.b64encode(jpeg_bytes).decode("ascii"),
+            }
+        })
+    parts.append({"text": user_prompt})
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    models_to_try: list[str] = []
+    for m in (GEMINI_MODEL, *GEMINI_FALLBACK_MODELS):
+        if m and m not in models_to_try:
+            models_to_try.append(m)
+
+    last_err: Exception | None = None
+    async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT) as client:
+        for model_name in models_to_try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            t0 = time.perf_counter()
+            try:
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                candidates = body.get("candidates") or []
+                if not candidates:
+                    raise ValueError(f"Gemini ({model_name}) returned no candidates")
+                resp_parts = (candidates[0].get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in resp_parts if isinstance(p, dict)).strip()
+                return extract_json(text), latency_ms, model_name
+            except httpx.HTTPStatusError as exc:
+                last_err = exc
+                if exc.response.status_code in (400, 401, 403):
+                    break
+                continue
+            except Exception as exc:
+                last_err = exc
+                continue
+    raise last_err or RuntimeError("All Gemini models failed")
 
 
 def _extract_from_text_fallback(text: str, category_hint: str | None = None) -> dict[str, Any]:
@@ -839,7 +935,7 @@ async def _analyze_found_image_structured(
         '"material": "string|null", "size": "kucuk|orta|buyuk|null", "distinctive_tags": ["tag1", "tag2"]}}'
     )
 
-    # Both prompts share the same opt-in for potentially identifying photos.
+    # 1. Use the configured vision role only for opted-in photos; default to LLM_MODEL.
     try:
         data_url = bytes_to_data_url(jpeg_bytes)
         text, ms = await _chat(
@@ -852,10 +948,25 @@ async def _analyze_found_image_structured(
         )
         parsed = extract_json(text)
         parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
-        return parsed, ms, lost_found_model()
+        return parsed, ms, lost_found_model() if roles_configured() else "local_qwen"
     except Exception:
         pass
 
+    # 2. Secondary cloud fallback ONLY if local Qwen4 failed and GEMINI_API_KEY is configured
+    if _get_gemini_api_key():
+        try:
+            parsed, ms, used_model = await _call_gemini_json(system_prompt, user_prompt, jpeg_bytes=jpeg_bytes)
+            ai_cat = _normalize_category(parsed.get("category"))
+            if ai_cat == "other" and fallback["category"] != "other":
+                parsed["category"] = fallback["category"]
+            else:
+                parsed["category"] = ai_cat
+            parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
+            return parsed, ms, f"gemini:{used_model}"
+        except Exception:
+            pass
+
+    # 3. Legacy helper fallback if structured local prompt failed
     try:
         parsed, ms = await analyze_found_item(raw_bytes, hint)
         inferred = _extract_from_text_fallback(
@@ -863,7 +974,7 @@ async def _analyze_found_image_structured(
             category_hint=parsed.get("category"),
         )
         parsed["attributes"] = inferred["attributes"]
-        return parsed, ms, lost_found_model()
+        return parsed, ms, lost_found_model() if roles_configured() else "local_qwen_basic"
     except Exception:
         return fallback, 0, "fallback_rules"
 
@@ -892,6 +1003,18 @@ async def _extract_lost_text_structured(
         '"size": "kucuk|orta|buyuk|null", "distinctive_tags": ["tag1", "tag2"]}}'
     )
 
+    if not roles_configured() and _get_gemini_api_key():
+        try:
+            parsed, ms, used_model = await _call_gemini_json(system_prompt, user_prompt)
+            parsed["attributes"] = _merge_attributes(fallback["attributes"], parsed.get("attributes") or {})
+            ai_cat = _normalize_category(parsed.get("category"))
+            parsed["category"] = fallback["category"] if (ai_cat == "other" and fallback["category"] != "other") else ai_cat
+            parsed["location_zone"] = _clean_opt_str(parsed.get("location_zone")) or fallback.get("location_zone")
+            parsed["building"] = _clean_opt_str(parsed.get("building")) or parsed.get("location_zone") or fallback.get("building")
+            return parsed, ms, f"gemini:{used_model}"
+        except Exception:
+            pass
+
     try:
         text, ms = await _chat(
             [
@@ -906,7 +1029,7 @@ async def _extract_lost_text_structured(
         parsed["category"] = _normalize_category(parsed.get("category") or fallback["category"])
         parsed["location_zone"] = _clean_opt_str(parsed.get("location_zone")) or fallback.get("location_zone")
         parsed["building"] = _clean_opt_str(parsed.get("building")) or parsed.get("location_zone") or fallback.get("building")
-        return parsed, ms, model_for("chat")
+        return parsed, ms, model_for("chat") if roles_configured() else "local_qwen"
     except Exception:
         return fallback, 0, "fallback_rules"
 
@@ -1693,13 +1816,13 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
   <section id="panel-lost" class="panel active">
     <div class="card">
       <h2>🔍 Eşyamı Kaybettim (LOST)</h2>
-      <p class="sub">Tek cümle yazıp YZ ile otomatik etiketle ya da hatırladığın alanları manuel doldur. Boş alanlar skoru düşürmez.</p>
+      <p class="sub">Tek cümle yazıp Gemini ile otomatik etiketle ya da hatırladığın alanları manuel doldur. Boş alanlar skoru düşürmez.</p>
 
       <div class="ai-box">
-        <label for="lostFreeText">Serbest Cümle (YZ Otomatik Doldur)</label>
+        <label for="lostFreeText">Serbest Cümle (Gemini AI Otomatik Doldur)</label>
         <textarea id="lostFreeText" placeholder="Örn: Mühendislik kantininde bordo püsküllü örgü atkımı unuttum"></textarea>
         <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <button id="btnExtractText" class="btn btn-primary btn-sm" onclick="extractLostText()">✨ YZ ile Otomatik Doldur</button>
+          <button id="btnExtractText" class="btn btn-primary btn-sm" onclick="extractLostText()">✨ Gemini ile Otomatik Doldur</button>
           <button class="btn btn-sm" onclick="fillExampleLost()">Örnek Cümle Yaz</button>
         </div>
         <div id="lostAiStatus" class="ai-status"></div>
@@ -1809,7 +1932,7 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
   <section id="panel-found" class="panel">
     <div class="card">
       <h2>📸 Eşya Buldum (FOUND)</h2>
-      <p class="sub">Fotoğraf yükleyip Görme modeli ile nitelikleri otomatik çıkar; kaydettiğinde açık kayıp ilanlarıyla anında tersine eşleşir.</p>
+      <p class="sub">Fotoğraf yükleyip Gemini Vision ile nitelikleri otomatik çıkar; kaydettiğinde açık kayıp ilanlarıyla anında tersine eşleşir.</p>
 
       <div class="ai-box">
         <div class="grid-2">
@@ -1821,7 +1944,7 @@ _DEMO_UI_HTML = r"""<!DOCTYPE html>
           <div>
             <label>Kısa İpucu / Not (Opsiyonel)</label>
             <textarea id="foundHint" placeholder="Örn: Siyah JBL bluetooth kulaklık, kılıflı"></textarea>
-            <button id="btnExtractImg" class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="extractFoundImage()">✨ Görme modeli ile Otomatik Doldur</button>
+            <button id="btnExtractImg" class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="extractFoundImage()">✨ Gemini Vision ile Otomatik Doldur</button>
           </div>
         </div>
         <div id="foundAiStatus" class="ai-status"></div>
@@ -2116,7 +2239,7 @@ async function extractLostText() {
   if (!text) return showToast('Önce bir cümle yaz.');
   const btn = document.getElementById('btnExtractText');
   const st = document.getElementById('lostAiStatus');
-  btn.disabled = true; st.textContent = '⏳ YZ analiz ediyor...';
+  btn.disabled = true; st.textContent = '⏳ Gemini analiz ediyor...';
   try {
     const r = await fetch('/api/lost-found/extract-text', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -2148,7 +2271,7 @@ async function extractFoundImage() {
   if (!file) return showToast('Önce bir fotoğraf seç.');
   const btn = document.getElementById('btnExtractImg');
   const st = document.getElementById('foundAiStatus');
-  btn.disabled = true; st.textContent = '⏳ Görme modeli fotoğrafı analiz ediyor...';
+  btn.disabled = true; st.textContent = '⏳ Gemini Vision fotoğrafı analiz ediyor...';
   try {
     const fd = new FormData();
     fd.append('image', file);

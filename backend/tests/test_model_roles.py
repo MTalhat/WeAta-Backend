@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -33,6 +33,12 @@ class RoleTests(unittest.IsolatedAsyncioTestCase):
         self.answers = []
         self.client = httpx.AsyncClient
         self.enterContext(patch.object(llm.httpx, "AsyncClient", self.mock_client))
+
+        # Never inspect host configuration or contact an external provider.
+        self.lost_config = self.enterContext(patch.object(lost_found, "_get_gemini_api_key", return_value="", create=True))
+        self.density_config = self.enterContext(patch.object(yogunluk, "_get_gemini_api_key", return_value="", create=True))
+        self.lost_gemini = self.enterContext(patch.object(lost_found, "_call_gemini_json", new_callable=AsyncMock, create=True))
+        self.density_gemini = self.enterContext(patch.object(yogunluk, "_call_gemini_multiframe_json", new_callable=AsyncMock, create=True))
 
     def mock_client(self, **kwargs):
         def respond(request):
@@ -150,3 +156,71 @@ class RoleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await exam_prep.write_question(slide)).answer, 0)
         self.assertEqual(self.models, [EMBER, GLIMMER])
         self.assertGreater(self.sent[1]["max_tokens"], 2048)
+
+    async def test_gemini_not_consulted_when_primary_vision_works(self):
+        self.lost_config.return_value = self.density_config.return_value = "fixture"
+        await lost_found._analyze_found_image_structured(b"photo", jpeg_bytes=b"jpeg")
+        await yogunluk._analyze_density_qwen([b"frame"], venue="B", media_type="video")
+        self.assertEqual(self.models, ["team-local", QWEN])
+        self.lost_config.assert_not_called()
+        self.density_config.assert_not_called()
+        self.lost_gemini.assert_not_awaited()
+        self.density_gemini.assert_not_awaited()
+
+    async def test_lost_image_falls_back_to_gemini_after_selected_vision_failure(self):
+        os.environ["LLM_LOST_FOUND_VISION"] = "1"
+        self.answers.append(httpx.Response(503))
+        self.lost_config.return_value = "fixture"
+        self.lost_gemini.return_value = ({"category": "wallet"}, 7, "test-vision")
+        with patch.object(lost_found, "analyze_found_item", side_effect=llm.LLMUnavailableError) as basic:
+            data, ms, name = await lost_found._analyze_found_image_structured(b"photo", jpeg_bytes=b"jpeg")
+        self.assertEqual(self.models, [QWEN])
+        self.lost_gemini.assert_awaited_once()
+        self.assertEqual(self.lost_gemini.await_args.kwargs["jpeg_bytes"], b"jpeg")
+        self.assertEqual((data["category"], ms, name), ("wallet", 7, "gemini:test-vision"))
+        basic.assert_not_awaited()
+
+    async def test_density_falls_back_to_gemini_after_selected_vision_failure(self):
+        self.answers.append(httpx.Response(503))
+        self.density_config.return_value = "fixture"
+        self.density_gemini.return_value = ({"est_people": 5}, 11, "gemini:test-vision")
+        frames = [b"frame1", b"frame2"]
+        result = await yogunluk._analyze_density_qwen(frames, venue="B", media_type="video")
+        self.assertEqual(self.models, [QWEN])
+        self.density_gemini.assert_awaited_once()
+        self.assertEqual(self.density_gemini.await_args.args[-1], frames)
+        self.assertEqual(result, self.density_gemini.return_value)
+
+    async def test_no_gemini_without_configuration_and_legacy_lost_helper_kept(self):
+        self.answers.extend([httpx.Response(503), httpx.Response(503)])
+        with patch.object(lost_found, "analyze_found_item", return_value=({"category": "wallet"}, 5)) as basic:
+            result = await lost_found._analyze_found_image_structured(b"photo", jpeg_bytes=b"jpeg")
+        self.assertEqual(result[0]["category"], "wallet")
+        basic.assert_awaited_once()
+        with self.assertRaises(llm.LLMUnavailableError):
+            await yogunluk._analyze_density_qwen([b"frame"], venue="B", media_type="image")
+        self.assertEqual(self.models, ["team-local", QWEN])
+        self.lost_config.assert_called_once()
+        self.density_config.assert_called_once()
+        self.lost_gemini.assert_not_awaited()
+        self.density_gemini.assert_not_awaited()
+
+    async def test_unconfigured_roles_keep_team_text_and_complaint_provider(self):
+        for name in ROLES:
+            os.environ.pop(name)
+        self.lost_config.return_value = "fixture"
+        self.lost_gemini.return_value = ({"category": "bag"}, 9, "test-text")
+        with patch.object(complaints, "setting", return_value="anthropic"), \
+             patch.object(complaints, "triage_anthropic", return_value={"title": "demo"}) as original:
+            await complaints.triage(b"photo", "desk", "", "", [])
+            result = await lost_found._extract_lost_text_structured("çanta")
+        self.lost_gemini.assert_awaited_once()
+        self.assertEqual(result[2], "gemini:test-text")
+        original.assert_awaited_once()
+        self.assertEqual(self.models, [])
+
+    async def test_configured_lost_item_text_uses_chat_role(self):
+        self.lost_config.return_value = "fixture"
+        await lost_found._extract_lost_text_structured("Kalemliğim kayıp")
+        self.assertEqual(self.models, [EMBER])
+        self.lost_gemini.assert_not_awaited()
