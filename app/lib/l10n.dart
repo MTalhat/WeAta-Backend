@@ -945,4 +945,7 @@ const _pairs = <(String, String)>[
   ('Is there a free desk in the library?', 'Kütüphanede boş masa var mı?'),
   ('How long is the cafeteria queue?', 'Yemekhanede sıra ne kadar?'),
   ('How crowded is the campus?', 'Kampüs ne kadar yoğun?'),
+  ('Delete', 'Sil'),
+  ('Remembered', 'Hatırladım'),
+  ('Could not save the change. Please try again.', 'Değişiklik kaydedilemedi. Yeniden dene.'),
 ];

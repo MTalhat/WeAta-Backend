@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api.dart';
@@ -8,6 +10,9 @@ class ChatMessage {
   ChatMessage(this.role, this.text, [this.results = const []]);
   final String role, text;
   List<Json> results;
+
+  /// What the assistant saved about the student from this turn.
+  final remembered = <Json>[];
 }
 
 String? cardId(Json result) => result['action'] is Json ? '${result['action']['id']}' : null;
@@ -31,6 +36,9 @@ class AgentChat extends ChangeNotifier {
   String? error;
   int _round = 0;
 
+  /// Goes up when a record was saved or deleted in the chat, so the memory panel can reload.
+  int memoryVersion = 0;
+
   Set<String> get _shown => {for (final m in messages) for (final r in m.results) ?cardId(r)};
   List<Json> get looseCards => [for (final id in loose) ?cards[id]];
 
@@ -45,6 +53,34 @@ class AgentChat extends ChangeNotifier {
     loose
       ..addAll([for (final a in cards.values) if (a['status'] == 'pending') '${a['id']}'])
       ..removeAll(_shown);
+    notifyListeners();
+  }
+
+  /// Deletes one saved record from the line under its answer.
+  Future<void> forget(Json r) async {
+    r.remove('problem');
+    try {
+      await api('/api/memory/${r['id']}', method: 'DELETE');
+    } on ApiError catch (e) {
+      if (e.status != 404) { // 404: already deleted, or replaced by a newer record
+        r['problem'] = 'Could not save the change. Please try again.';
+        notifyListeners();
+        return;
+      }
+    }
+    for (final m in messages) {
+      m.remembered.removeWhere((x) => x['id'] == r['id']);
+    }
+    memoryVersion++;
+    notifyListeners();
+  }
+
+  /// The student changed the memory in the panel: records that are gone or off leave the chat too.
+  void keepMemory(Json d) {
+    final kept = {if (truthy(d['enabled'])) for (final r in listOf(d['records'])) r['id']};
+    for (final m in messages) {
+      m.remembered.removeWhere((r) => !kept.contains(r['id']));
+    }
     notifyListeners();
   }
 
@@ -91,22 +127,40 @@ class AgentChat extends ChangeNotifier {
     final said = [for (final m in messages) if (m.text.isNotEmpty) {'role': m.role, 'content': m.text}];
     return _turn(text, () async {
       final body = {'message': text, 'history': said.skip(said.length > 10 ? said.length - 10 : 0).toList(), 'language': language.value};
-      ChatMessage? answer;
+      final answered = Completer<ChatMessage?>();
       var failed = false;
-      await for (final e in apiLines('/api/agent/chat/stream', body)) {
-        switch (e['type']) {
-          case 'error':
-            failed = true;
-          case 'status':
-            status = '${e['text'] ?? (truthy(e['ok']) ? 'Checking your records…' : 'Verifying the result…')}';
-          case 'delta':
-            partial += '${e['text']}';
-          case 'answer':
-            final reply = '${e['reply'] ?? ''}'.trim();
-            answer = ChatMessage('assistant', reply.isEmpty ? tr('Done — check the cards below.') : reply, [for (final r in listOf(e['actions'])) if (truthy(r['ok'])) r]);
+      Future<void> read() async {
+        ChatMessage? answer;
+        try {
+          await for (final e in apiLines('/api/agent/chat/stream', body)) {
+            switch (e['type']) {
+              case 'error':
+                failed = true;
+              case 'status':
+                status = '${e['text'] ?? (truthy(e['ok']) ? 'Checking your records…' : 'Verifying the result…')}';
+              case 'delta':
+                partial += '${e['text']}';
+              case 'answer':
+                final reply = '${e['reply'] ?? ''}'.trim();
+                answer = ChatMessage('assistant', reply.isEmpty ? tr('Done — check the cards below.') : reply, [for (final r in listOf(e['actions'])) if (truthy(r['ok'])) r]);
+                answered.complete(answer);
+              case 'memory':
+                answer?.remembered.addAll(listOf(e['records']));
+                memoryVersion++;
+            }
+            notifyListeners();
+          }
+          if (!answered.isCompleted) answered.complete(null);
+        } catch (e) {
+          // Once the answer is here, a lost connection only means that no memory line appears.
+          if (!answered.isCompleted) answered.completeError(e is ApiError ? e : ApiError('The answer was cut off. Check the waiting cards and ask again.'));
         }
-        notifyListeners();
       }
+
+      // The server keeps the line open after the answer, while it decides what to remember.
+      // The student does not wait for that.
+      unawaited(read());
+      final answer = await answered.future;
       if (answer != null) return answer;
       if (!failed) throw ApiError('The answer was cut off. Check the waiting cards and ask again.');
       // The server reports this only when it has done nothing, so running the tool cannot repeat an action.

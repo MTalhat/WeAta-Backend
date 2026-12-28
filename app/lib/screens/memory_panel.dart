@@ -24,8 +24,11 @@ String _kindLabel(String kind) => switch (kind) {
 
 /// Scoped, reversible study memories for the current student (`X-User-Id`).
 class MemoryPanel extends StatefulWidget {
-  const MemoryPanel({super.key, this.refreshTick = 0});
+  const MemoryPanel({super.key, this.refreshTick = 0, this.onChanged});
   final int refreshTick;
+
+  /// Called with the new state after the student deletes records or switches memory.
+  final ValueChanged<Json>? onChanged;
 
   @override
   State<MemoryPanel> createState() => _MemoryPanelState();
@@ -83,6 +86,7 @@ class _MemoryPanelState extends State<MemoryPanel> {
       final next = await api('/api/memory$path', method: method, body: body);
       if (mounted && mine == _latest) {
         setState(() => _data = next);
+        widget.onChanged?.call(next);
       }
     } on ApiError {
       await _reload();

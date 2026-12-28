@@ -19,6 +19,9 @@ void main() {
   late List<Json> answer; // lines of the next streamed reply
   late Map<String, Json> replies;
   Completer<void>? hold; // keeps the reply back
+  StreamController<List<int>>? line; // sends a reply piece by piece
+  late List<Json> memory; // what the server keeps
+  late bool remembers;
 
   Json message(String id, {String body = 'Merhaba hocam, görüşebilir miyiz?', String status = 'pending'}) {
     final payload = {'recipient': 'Danışman', 'subject': 'Görüşme', 'body': body};
@@ -43,6 +46,9 @@ void main() {
     answer = [];
     replies = {};
     hold = null;
+    line = null;
+    memory = [];
+    remembers = true;
     openLink = (url) async => opened.add(url);
     httpClient = MockClient.streaming((r, bytes) async {
       final text = await bytes.bytesToString(), path = r.url.path.replaceFirst('/api/agent/', '').replaceFirst('/api/', '');
@@ -50,7 +56,17 @@ void main() {
       calls.add((r.method, path, body));
       http.StreamedResponse send(Object o, [int code = 200]) => http.StreamedResponse(Stream.value(utf8.encode(o is String ? o : jsonEncode(o))), code);
       if (path == 'actions') return send({'provider': null, 'actions': cards.values.toList()});
-      if (path == 'memory') return send({'detail': 'not mocked'}, 404);
+      if (path == 'memory' || path.startsWith('memory/')) {
+        expect(r.headers['X-User-Id'], isNotEmpty); // without it everyone would share one memory
+        if (r.method == 'PUT') remembers = body['enabled'] as bool;
+        if (r.method == 'DELETE') {
+          final before = memory.length;
+          memory = [for (final m in memory) if (path != 'memory' && path != 'memory/${m['id']}') m];
+          if (path != 'memory' && memory.length == before) return send({'detail': 'gone'}, 404);
+        }
+        return send({'enabled': remembers, 'records': memory, 'limit': 24, 'full': false});
+      }
+      if (path == 'chat/stream' && line != null) return http.StreamedResponse(line!.stream, 200);
       if (path == 'chat/stream') {
         await hold?.future;
         for (final e in answer.where((e) => e['type'] == 'answer')) {
@@ -233,5 +249,75 @@ void main() {
     await t.tap(find.text('Campus'));
     await settle(t);
     expect(find.text('How long is the cafeteria queue?'), findsOneWidget);
+  });
+
+  void push(Json e) => line!.add(utf8.encode('${jsonEncode(e)}\n'));
+
+  testWidgets('the answer does not wait for the memory, which can be deleted under it', (t) async {
+    await start(t);
+    line = StreamController<List<int>>();
+    await ask(t, 'Akşamları daha iyi çalışıyorum');
+    says('Güzel, not ettim.').forEach(push);
+    await settle(t);
+    expect(agentChat.busy, isFalse); // the line is still open
+    expect(find.textContaining('Güzel, not ettim.', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Remembered'), findsNothing);
+
+    memory = [{'id': 4, 'kind': 'tercih', 'text': 'Akşamları daha iyi çalışıyorum.', 'source': 'x', 'created_at': '2026-12-28T10:00:00+00:00'}];
+    push({'type': 'memory', 'records': [{'id': 4, 'kind': 'tercih', 'text': 'Akşamları daha iyi çalışıyorum.'}]});
+    await t.runAsync(() => line!.close());
+    await settle(t);
+    expect(find.text('Remembered: Akşamları daha iyi çalışıyorum.'), findsOneWidget);
+    await t.tap(find.text('Delete'));
+    await settle(t);
+    expect(calls.map((c) => '${c.$1} ${c.$2}'), contains('DELETE memory/4'));
+    expect(memory, isEmpty);
+    expect(find.textContaining('Remembered'), findsNothing);
+  });
+
+  testWidgets('a connection lost after the answer does not take the answer away', (t) async {
+    await start(t);
+    line = StreamController<List<int>>();
+    await ask(t, 'Akşamları daha iyi çalışıyorum');
+    says('Güzel, not ettim.').forEach(push);
+    await settle(t);
+    line!.addError(http.ClientException('lost'));
+    await t.runAsync(() => line!.close());
+    await settle(t);
+    expect(find.textContaining('Güzel, not ettim.', findRichText: true), findsOneWidget);
+    expect(agentChat.error, isNull);
+
+    line = StreamController<List<int>>(); // lost before the answer: the student is told
+    await ask(t, 'Bir daha');
+    line!.addError(http.ClientException('lost'));
+    await t.runAsync(() => line!.close());
+    await settle(t);
+    expect(agentChat.busy, isFalse);
+    expect(agentChat.error, isNotNull);
+  });
+
+  testWidgets('the memory panel and the lines in the chat stay the same', (t) async {
+    await start(t);
+    answer = [
+      ...says('Tamam.'),
+      {'type': 'memory', 'records': [for (final i in [1, 2]) {'id': i, 'kind': 'hedef', 'text': 'Hedef $i'}]},
+    ];
+    memory = [for (final i in [2, 1]) {'id': i, 'kind': 'hedef', 'text': 'Hedef $i', 'source': 'x', 'created_at': '2026-12-28T10:00:00+00:00'}];
+    await ask(t, 'iki hedefim var');
+    expect(find.textContaining('Remembered'), findsNWidgets(2));
+    expect(find.text('On · 2 items'), findsOneWidget); // the panel saw the new records
+
+    await t.tap(find.text('How does it know me?'));
+    await settle(t);
+    await t.tap(find.byTooltip('Delete record').first);
+    await settle(t);
+    expect(find.text('Remembered: Hedef 2'), findsNothing);
+    expect(find.text('Remembered: Hedef 1'), findsOneWidget);
+
+    memory = []; // deleted on another device: the line just goes
+    await t.tap(find.text('Delete'));
+    await settle(t);
+    expect(find.textContaining('Remembered'), findsNothing);
+    expect(find.text('On · 0 items'), findsOneWidget);
   });
 }

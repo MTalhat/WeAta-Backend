@@ -32,7 +32,7 @@ const _pages = {
 class _AgentScreenState extends LoaderState<AgentScreen> {
   final _input = TextEditingController(), _scroll = ScrollController();
   final chat = agentChat;
-  int _seen = 0;
+  int _seen = 0, _hints = 0;
   int _memoryTick = 0;
   bool _wasBusy = false;
   String? _area; // opened by the student; the start page shows the first one until then
@@ -64,6 +64,10 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
     update(() {});
     // Follow the conversation, but stay put when only a card changes.
     if (chat.messages.length > _seen || chat.busy || _wasBusy) _toEnd();
+    // The memory line comes after its answer. Show it if the student is still at the end.
+    final hints = chat.messages.fold(0, (n, m) => n + m.remembered.length);
+    if (hints > _hints && _scroll.hasClients && _scroll.position.extentAfter < 80) _toEnd();
+    _hints = hints;
     _seen = chat.messages.length;
     _wasBusy = chat.busy;
   }
@@ -124,6 +128,18 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
           child: mine ? Text(text, style: TextStyle(color: context.colors.onPrimary, fontSize: 13.5, height: 1.4)) : MarkdownBody(text),
         ),
       );
+
+  Widget _remembered(Json r) => Row(key: ValueKey('memory${r['id']}'), children: [
+        Icon(Icons.bookmark_added_outlined, size: 17, color: context.colors.muted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            small('${tr('Remembered')}: ${r['text']}', raw: true),
+            if (r['problem'] case final String problem) small(problem, tone: Tone.danger),
+          ]),
+        ),
+        TextButton(onPressed: () => chat.forget(r), child: Text(tr('Delete'))),
+      ]);
 
   Widget _question(Question q) => InkWell(
         onTap: chat.busy ? null : () => _ask(q),
@@ -191,7 +207,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                     style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: context.colors.text),
                   ),
                 ),
-                MemoryPanel(refreshTick: _memoryTick),
+                MemoryPanel(refreshTick: _memoryTick + chat.memoryVersion, onChanged: chat.keepMemory),
                 if (messages.isNotEmpty)
                   Align(
                     alignment: Alignment.centerRight,
@@ -211,6 +227,7 @@ class _AgentScreenState extends LoaderState<AgentScreen> {
                 for (final m in messages) ...[
                   if (m.text.isNotEmpty) _bubble(m.text, mine: m.role == 'user'),
                   for (final r in m.results) ?_result(r),
+                  for (final r in m.remembered) _remembered(r),
                 ],
                 if (chat.busy && chat.partial.isNotEmpty)
                   _bubble(chat.partial)
