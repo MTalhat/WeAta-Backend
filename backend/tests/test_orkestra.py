@@ -265,3 +265,11 @@ class OrchestraTest(Base):
         self.assertIn("prepare_study_schedule", offered)
         self.assertNotIn("prepare_registration", offered)
         self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+
+    def test_study_request_cannot_be_swapped_for_a_registration_draft(self):
+        bad = {"id": "wrong", "function": {"name": "prepare_registration", "arguments": "{}"}}
+        for prompt in ("Finale çalışmak için bir plan öner.", "Ders çalışmayı nasıl düzenlemeliyim?"):
+            with self.subTest(prompt=prompt):
+                events = self.chat(prompt, {"tool_calls": [bad]}, {"content": "Konu tekrarı ile başla."})
+                self.assertEqual(self.sql("SELECT COUNT(*) FROM agent_actions"), [(0,)])
+                self.assertFalse(any(a.get("action") for e in events for a in e.get("actions", [])))

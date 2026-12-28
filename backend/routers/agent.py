@@ -1747,7 +1747,14 @@ async def _chat_turn(body: ChatBody):
                     raw = function.get("arguments") or "{}"
                     if name == "prepare_study_schedule":
                         raw = _schedule_request(raw, question, preferences)
-                    result = _invoke(name, raw, cards if body.history else [])
+                    # Keep general advice open to all lookups. A model confusing a
+                    # first-turn study request with enrollment cannot create a draft.
+                    if (name == "prepare_registration" and not body.history
+                            and re.search(r"\b(?:calis|sinav|vize|final)\w*", question)
+                            and not re.search(r"\b(?:kayit|kayd|tasla|ekle|ders sec|enrol)\w*", question)):
+                        result = {"ok": False, "declined": True}
+                    else:
+                        result = _invoke(name, raw, cards if body.history else [])
                     if cards and result.get("intent") == "declined":
                         return response(_withdraw(english))
                     if not result.get("declined"):
