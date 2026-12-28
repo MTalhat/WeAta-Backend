@@ -120,11 +120,11 @@ class _MineViewState extends LoaderState<_MineView> {
     final list = reports;
     return page(title: 'Campus Reports', action: widget.tabs, children: [
       Panel(children: [
+        small("Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat.", tone: Tone.warning),
         PhotoBox(photo: photo, label: 'Add a photo (required)', onChanged: (p) => setState(() => photo = p)),
         Btn(spot == null ? 'Choose location on map' : 'Near ${spot!.place}', choose, tone: spot == null ? Tone.neutral : Tone.success, tonal: true, icon: Icons.location_on_outlined),
         Field(note, 'Describe the problem, e.g. floor or room (optional)', lines: 3, max: 1000),
         Btn(sending ? 'Sending…' : 'Send Report', photo == null || spot == null ? null : send, busy: sending),
-        small('Your text and photo are analysed locally by Qwen4-35B-A3B.'),
         if (sent != null) Notice(sent!),
       ]),
       if (list != null && list.isEmpty) Padding(padding: const EdgeInsets.all(20), child: Center(child: small('You have not sent a report yet.'))),

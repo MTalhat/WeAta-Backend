@@ -153,7 +153,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
   Widget _planner() => Panel(children: [
         section('Where should I start?'),
         Field(question, 'Your question', lines: 2),
-        Btn(planning ? 'Planning…' : 'Ask the local model', ask, busy: planning, icon: Icons.auto_awesome_outlined),
+        Btn(planning ? 'Planning…' : 'Ask AI', ask, busy: planning, icon: Icons.auto_awesome_outlined),
         if (plan != null) MarkdownBody(plan!),
       ]);
 
@@ -207,6 +207,7 @@ class _StudyScreenState extends LoaderState<StudyScreen> {
           onChanged: importing ? null : (v) => setState(() => filterActiveSem = v ?? true),
           title: small('Active semester only', tone: Tone.neutral),
         ),
+        small("Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat.", tone: Tone.warning),
         Btn(
           importing ? 'Importing…' : 'Import .xlsx / PDF / Img',
           importing ? null : importFinals,

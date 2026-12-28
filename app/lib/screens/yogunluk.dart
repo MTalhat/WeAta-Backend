@@ -68,11 +68,13 @@ class _YogunlukScreenState extends LoaderState<YogunlukScreen> {
   @override
   Widget build(BuildContext context) => page(
         title: 'Yoğunluk',
-        subtitle: 'Videodan Qwen4-35B-A3B ile canlı yoğunluk hesaplanır; video analiz sonrası silinir.',
+        subtitle: 'Yoğunluk seçilen video karelerinden hesaplanır. Video analizden sonra silinir.',
         children: [
           Panel(children: [
             Pick(value: venue, options: same(_densityVenues), onChanged: (v) => setState(() => venue = v)),
+            small("Videodan seçilen kareler incelenmek için OpenRouter'a gönderilir. Kimlik kartlarını ve kişisel bilgileri görüntüye alma.", tone: Tone.warning),
             Btn(busy ? 'Video analiz ediliyor…' : 'Video Yükle & Hesapla', uploadVideo, busy: busy, icon: Icons.videocam_outlined, tone: Tone.warning),
+            small("Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat.", tone: Tone.warning),
             Btn(busy ? 'Sayılıyor…' : 'Fotoğraf ile Ölç', snapPhoto, busy: busy, tonal: true, icon: Icons.photo_camera_outlined),
             if (message != null) Notice(message!),
           ]),

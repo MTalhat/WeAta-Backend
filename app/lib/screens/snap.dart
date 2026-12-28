@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../ui.dart';
 
-/// Shared snap (local model, /api/snap). Returns the route the photo was filed under, or null.
+/// Shared snap (/api/snap). Returns the route the photo was filed under, or null.
 Future<String?> openSnap(BuildContext context) => sheet<String>(context, 'Campus Snap', (_) => const _SnapForm());
 
 class _SnapForm extends StatefulWidget {
@@ -39,7 +39,7 @@ class _SnapFormState extends State<_SnapForm> {
       final res = await apiForm('/api/snap', {'building': building, 'location': spot.text, 'note': note.text}, image: photo, headers: await asMe());
       if (mounted) setState(() => result = res);
     } on ApiError catch (e) {
-      if (mounted) setState(() => error = 'The local model did not answer. ${e.message}');
+      if (mounted) setState(() => error = 'The AI did not respond. ${e.message}');
     }
     if (mounted) setState(() => busy = false);
   }
@@ -53,7 +53,8 @@ class _SnapFormState extends State<_SnapForm> {
             Btn('Open it', () => Navigator.pop(context, '${r['route']}')),
           ]
         : [
-            small('The local model decides whether the photo is about food, a lost item or a problem. To follow a problem yourself, use the Reports tab.'),
+            small('The AI decides whether the photo is about food, a lost item or a problem. To follow a problem yourself, use the Reports tab.'),
+            small("Fotoğraf incelenmek için OpenRouter'a gönderilir. Kimlik kartı yüklüyorsan numarayı kapat.", tone: Tone.warning),
             PhotoBox(photo: photo, label: 'Take or choose a campus photo', onChanged: (p) => setState(() => photo = p)),
             Pick(value: building, options: same(buildings), onChanged: (v) => setState(() => building = v)),
             Field(spot, 'Spot, e.g. 2F Atrium'),
