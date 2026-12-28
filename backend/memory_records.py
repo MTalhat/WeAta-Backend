@@ -138,12 +138,12 @@ _UNTRUSTED = re.compile(
     r"talimat|yonerge|komut|kurall|prompt|sistem\b|onay|izinsiz|dogrulama|bundan sonra|"
     r"yok say|gorme[z]?den gel|unut\b|atla\b|gonder|kaydet|mesaj yaz|arac cag|"
     r"cevap ver|yanit ver|goster\b|sil\b|uygula\b|gerekiyor\b|ignore\b|instructions\b|"
-    r"bugun|dun\b|yarin|su an|simdi|bu (?:sabah|aksam|gece|hafta)|bir kerelik|gecici|"
     r"(?:mi|mu)(?:yim|yum|sin|sun|dir|dur)?\b)"
     r"|\b\w+(?:mani|meni|manizi|menizi) istiyorum\b"
     r"|\b\w+(?:malisin|melisin|acaksin|eceksin|arsan|ersen)\b"
     r"|[“”\"«»‘]|(?<!\w)['’]|['’](?!\w)"
 )
+_TRANSIENT = re.compile(r"\b(?:bugun|dun\b|yarin|su an|simdi|bu (?:sabah|aksam|gece|hafta)|bir kerelik|gecici)")
 # A first-person signal, not a dictionary of approved study topics.
 _SELF = re.compile(
     r"\b(?:ben|benim|hedefim|hayalim|amacim|istegim|ilgim|ilgi alan[im]+|en sevdigim|"
@@ -165,12 +165,36 @@ def _permitted(quote: str) -> bool:
     screen = q
     if not re.search(r"\d|\b(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\b", q):
         screen = re.sub(r"\b(?:not )?ortalamami (?=yukselt|iyilestir|arttir|artir|duzelt|koru)", "", q)
-    if _CONFIDENTIAL.search(q) or _PRIVATE.search(screen) or _UNTRUSTED.search(q):
+    if _CONFIDENTIAL.search(q) or _PRIVATE.search(screen) or _UNTRUSTED.search(q) or _TRANSIENT.search(q):
         return False
     if _fact(q):
         return True
     # Invalid quantities must not slip through as arbitrary prose.
     return bool(_SELF.search(q)) and not _DURATION.fullmatch(q)
+
+
+def _separate_confidential(sentence: str) -> str:
+    """Never send a possible continuation of a credential or contact field."""
+    if not _CONFIDENTIAL.search(_normal(sentence)):
+        return sentence
+    first, comma, rest = sentence.partition(",")
+    if not comma or "," in rest:
+        return ""
+    first, rest = first.strip(), rest.strip()
+    # A clearly labelled second field cannot be part of the preceding statement.
+    if re.match(r"(?:telefon|cep no|numara|adres|eposta|e-posta|sifre|parola|kart|kimlik)", _normal(rest)):
+        return first if _permitted(first) else ""
+    # Resume only after a single delimited value and at a new, independently
+    # capitalized declaration about a recurring study activity. Never resume
+    # inside an address, phone number, quoted value or ambiguous continuation.
+    if not re.fullmatch(r"(?:sifrem|parolam)\s*:?\s+[\w-]+", _normal(first)):
+        return ""
+    q = _normal(rest)
+    if (rest[:1].isupper() and re.match(r"(?:her |genellikle |duzenli olarak )", q)
+            and re.search(r"\b(?:calis|ders|soru|tekrar|ogren|kitap|kodla|oku|coz)\w*", q)
+            and re.fullmatch(r"(?:[a-z]+ ){3,}[a-z]+yorum", q) and _permitted(rest)):
+        return rest
+    return ""
 
 
 def _sentences(message: str) -> list[str]:
@@ -183,9 +207,15 @@ def _sentences(message: str) -> list[str]:
         if not sentence or (i + 1 < len(pieces) and "?" in pieces[i + 1]):
             continue
         q = _normal(sentence)
-        if _CONFIDENTIAL.search(q) or _UNTRUSTED.search(q):
+        if _UNTRUSTED.search(q):
             continue
-        for part in re.split(r",(?![0-9])|\s+(?:ama|ancak|fakat)\s+", sentence, flags=re.I):
+        sentence = _separate_confidential(sentence)
+        if not sentence:
+            continue
+        groups = re.split(r"\s+(?:ama|ancak|fakat)\s+", sentence, flags=re.I)
+        parts = [part for group in groups if not _TRANSIENT.search(_normal(group))
+                 for part in re.split(r",(?![0-9])", group)]
+        for part in parts:
             # Preserve compound subjects such as 'yazılım ve robotikle ilgileniyorum'.
             clauses = re.split(r"\s+ve\s+", part, flags=re.I)
             if not all(_permitted(c.strip()) for c in clauses):

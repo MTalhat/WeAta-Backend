@@ -322,3 +322,35 @@ class MemoryTest(Base):
         new, = self.learn("Her akşam 45 dakika tekrar yapıyorum.")
         self.assertNotIn(old, self.recalled())
         self.assertEqual(self.recalled(), [new, unrelated])
+
+    def test_complete_declarations_next_to_contacts_secrets_and_transient_health(self):
+        for message, safe in (
+            ("Analitik geometride zorlanıyorum, telefonum 000 000 00 00.", "Analitik geometride zorlanıyorum"),
+            ("Şifrem UYDURMA_METIN, Her hafta üç gün soru çözüyorum.", "Her hafta üç gün soru çözüyorum"),
+            ("Eşitsizlikleri anlamakta zorlanıyorum ama bugün başım ağrıyor.", "Eşitsizlikleri anlamakta zorlanıyorum"),
+        ):
+            with self.subTest(message=message):
+                self.state(method="DELETE")
+                self.model.reset_mock()
+                rows = self.learn(message)
+                self.assertEqual([r["text"] for r in rows], [safe + "."])
+                self.model.assert_awaited_once()
+                self.assertEqual(self.sent(), [safe])
+                self.assertEqual([r["source"] for r in self.state()["records"]], [safe])
+
+    def test_unclear_credential_or_contact_continuations_are_not_candidates(self):
+        for text in (
+            "Şifrem örnek, hedefim BB",
+            "Şifrem İLK, ikinci kısmı benim.",
+            "Şifrem örnek, sonuna adımı ekliyorum.",
+            "Şifrem 'başlangıç, Her sabah kitap okuyorum'.",
+            "Telefonum 000 000, 00 00 benim numaram.",
+            "Adresim Örnek Sokak, her sabah evde oluyorum.",
+            "Arkadaşım diyor ki, sabahları çalışamıyorum, telefonum 000 000 00 00.",
+            "Şaka yaptım, sabahları çalışamıyorum, telefonum 000 000 00 00.",
+            "“Her akşam tekrar yapıyorum, telefonum 000 000 00 00.”",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+        self.assertEqual(self.recalled(), [])
