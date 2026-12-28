@@ -338,3 +338,39 @@ class OrchestraTest(Base):
                 self.assertEqual("PHYS102" in reply, "Kaldığım" in question)
                 if "Bugün" in question:
                     self.assertEqual(reply, agent._UNVERIFIED)
+
+    def test_recovered_transcript_table_is_limited_to_requested_data(self):
+        call = {"tool_calls": [{"id": "read", "function": {"name": "my_transcript", "arguments": "{}"}}]}
+        for question, average, failed in [
+            ("Which classes did I fail? Do not show my GPA.", False, True),
+            ("AGNO değerimi yazma, yalnızca kaldığım dersleri listele.", False, True),
+            ("İsim veya ders dökümü olmadan yalnızca genel not ortalamamı söyle.", True, False),
+            ("Başarısız olduğum dersler ve not ortalamam nedir?", True, True),
+            ("Yarın kütüphane açık mı?", False, False),
+        ]:
+            with self.subTest(question=question):
+                events = self.chat(question, call, TimeoutError(), TimeoutError())
+                answer = next(e for e in events if e["type"] == "answer")
+                for shown in (answer["reply"], json.dumps(answer, ensure_ascii=False)):
+                    self.assertEqual("PHYS102" in shown, failed)
+                    self.assertEqual("2.46" in shown, average)
+                    self.assertNotIn("CS101", shown)
+                self.assertNotIn("CS101", self.requests[-1]["messages"][-1]["content"])
+
+    def test_explicit_grade_privacy_survives_a_successful_tool_call(self):
+        call = {"tool_calls": [{"id": "read", "function": {"name": "my_transcript", "arguments": "{}"}}]}
+        events = self.chat("AGNO değerimi yazma, sadece kaldığım dersler hangileri?", call,
+                           {"content": "PHYS102 dersinden kaldın."})
+        self.assertIn("PHYS102", str(events))
+        self.assertNotIn("2.46", str(events))
+        self.assertNotIn("2.46", self.requests[-1]["messages"][-1]["content"])
+
+    def test_specific_grade_and_completed_course_questions_keep_the_lookup(self):
+        tool = {"id": "read", "function": {"name": "my_transcript", "arguments": '{"below":"CB"}'}}
+        for prompt in ("Hangi dersleri CB altında tamamladım?", "Geçen dönem bitirdiğim dersleri getir."):
+            with self.subTest(prompt=prompt):
+                events = self.chat(prompt, {"tool_calls": [tool]}, {"content": "Dersler tabloda."})
+                actions = next(e["actions"] for e in events if e["type"] == "answer")
+                self.assertTrue(actions[0]["ok"])
+                self.assertIn("CS101", str(actions[0]["rows"]))
+                self.assertIn("eşiğin altındaki dersler", self.requests[-1]["messages"][-1]["content"])

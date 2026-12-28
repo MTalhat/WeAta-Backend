@@ -1089,6 +1089,13 @@ def _record(name, result):
             row.update(result["slots"].get(row["Ders"].split()[0], {}))
             row["Sınırı aşacak en az ek tam saat"] = max(0, row["Kalan hak (saat)"] + 1)
     if name == "my_transcript":
+        if result.get("summary"):
+            # Aggregates over just the failed rows would misrepresent the entire semester.
+            if "gpa" in result:
+                view["AGNO"] = result["gpa"]
+            if result["include_failed"]:
+                view["tekrar"] = [row[1] for row in rows]
+            return view
         for row in view["rows"]:
             row["Sonuç"] = "Kaldı" if row["Harf notu"] == "FF" else "Geçti"
         view["rows"].sort(key=lambda row: records.POINTS[row["Harf notu"]], reverse=True)
@@ -1561,29 +1568,61 @@ def _supported(answer, actions, issues=None, said="", question=""):
     return True
 
 
-def _transcript_recovery(question, actions, english):
+def _transcript_fields(question, result, follow_up):
+    """Scope a transcript summary before it reaches either the model or the UI."""
+    if not result.get("ok") or result.get("gpa") is None:
+        return result
+    average = failed = denied = False
+    for clause in re.split(r"[,;.!?]|\b(?:ama|but|and|ve)\b", question):
+        has_avg = re.search(r"\b(?:agno\w*|gpa|(?:not )?ortalamam\w*|genel ortalama\w*)\b", clause)
+        has_ff = re.search(r"\b(?:kaldim|kaldig\w*|kalinan|basarisiz\w*|ff|fail(?:ed)?|retake\w*)\b", clause)
+        if re.search(r"\b(?:yazma|gosterme|belirtme|soyleme|paylasma|gizle|istemiyorum|"
+                     r"without|do not|don['’]t|hide|omit)\b", clause):
+            denied |= bool(has_avg or has_ff)
+            continue
+        average |= bool(has_avg)
+        failed |= bool(has_ff)
+
+    full = re.search(r"\b(?:transcript|transkript|harf|gec(ti|il)|aldigim|kredi|notlar|ders sonuc|"
+                     r"bitirdig|tamamladig|donem|grade|credit|passed|semester|[a-z]{2,8}\d{3})\w*"
+                     r"|\b(?:aa|ba|bb|cb|cc|dc|dd|fd)\b", question)
+    if not denied and ((not average and not failed and (full or follow_up))
+                       or (full and not re.search(r"\b(?:sadece|yalnizca|only)\b", question))):
+        return result
+    if not average and not failed:
+        return {"ok": False, "error": _UNVERIFIED}
+
+    rows = [r for r in result["rows"] if failed and r[3] == "FF"]
+    notes = []
+    if average:
+        notes.append(f'GPA {result["gpa"]}.')
+    if failed:
+        codes = ", ".join(r[1].split()[0] for r in rows)
+        notes.append(f"To retake: {codes or 'none'}.")
+    summary = table(result["title"], result["columns"], rows, " ".join(notes),
+                    ok=True, args={}, summary=True, include_failed=failed)
+    if average:
+        summary["gpa"] = result["gpa"]
+    return summary
+
+
+def _transcript_recovery(actions, english):
     """Keep requested facts visible when the explanation fails after a full lookup."""
-    if not actions or any(a["tool"] != "my_transcript" or not a["ok"] for a in actions):
+    if not actions or any(a["tool"] != "my_transcript" or not a.get("summary") for a in actions):
         return None
     transcript = actions[-1]
-    # A partial transcript has no overall average. Its rows cannot prove that
-    # no other courses need repeating. Never use a model reply or chat history.
-    if transcript.get("gpa") is None:
-        return None
     fields = []
-    if re.search(r"\b(?:agno\w*|gpa|genel (?:not )?ortalama\w*)\b", question):
+    if "gpa" in transcript:
         fields.append(("GPA " if english else "AGNO ") + str(transcript["gpa"]))
-    if re.search(r"\b(?:kaldim|kaldig\w*|kalinan|basarisiz\w*|ff|fail(?:ed)?|retake\w*)\b", question):
-        failed = [course for _, course, _, grade in transcript["rows"] if grade == "FF"]
+    if transcript["include_failed"]:
+        failed = [r[1] for r in transcript["rows"]]
         if failed:
             fields.append(("Failed courses — " if english else "Kalınan dersler — ") + ", ".join(failed))
         else:
             fields.append("No failed courses" if english else "Kalınan ders yok")
-    if not fields:
-        return None
     warning = "I couldn't verify the explanation." if english else "Modelin açıklamasını doğrulayamadım."
     summary = warning + "\n" + ".\n".join(fields) + "."
-    if _supported(summary, [transcript], question=question):
+    if _supported(summary, [transcript]):
         return summary
     return None
 
@@ -1720,6 +1759,8 @@ async def _chat_turn(body: ChatBody):
                         result = {"ok": False, "declined": True}
                     else:
                         result = _invoke(name, raw, cards if body.history else [])
+                    if name == "my_transcript":
+                        result = _transcript_fields(question, result, bool(body.history))
                     if cards and result.get("intent") == "declined":
                         return response(_withdraw(english))
                     if not result.get("declined"):
@@ -1759,7 +1800,7 @@ async def _chat_turn(body: ChatBody):
     for action in actions:
         if action.get("requirement"):
             return response("İşlem yapılmadı. " + action["requirement"])
-    if summary := _transcript_recovery(question, actions, english):
+    if summary := _transcript_recovery(actions, english):
         return response(summary)
     return response(_last_status() if not actions and _DONE_CLAIM.search(answer) else _UNVERIFIED)
 
