@@ -117,7 +117,7 @@ def _enrich_pulse(conn, row: dict[str, Any]) -> dict[str, Any]:
         out["frames_analyzed"] = 1
         out["duration_sec"] = None
         out["trend"] = "steady"
-        out["model_used"] = LLM_MODEL
+        out["model_used"] = model_for("vision")
     out["crowd_label"] = CROWD_LABELS_TR.get(crowd, crowd)
     out["trend_label"] = TREND_LABELS_TR.get(out["trend"], "Sabit")
     return out

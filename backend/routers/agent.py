@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -1723,7 +1724,7 @@ async def _chat_turn(body: ChatBody):
             tools = [t for t in tools if not t["function"]["name"].startswith("prepare_")]
             messages.append({"role": "system", "content": "Yanıt doğrulanamadı. " + " ".join(issues)
                              + " İlgili aracı yeniden çağırıp yalnız o sonucu kullan. Kısa ve doğrudan yanıt ver."})
-    except (llm.LLMUnavailableError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
+    except (llm.LLMUnavailableError, httpx.HTTPError, KeyError, IndexError, ValueError, StopAsyncIteration) as err:
         if any(a.get("action") for a in actions):
             return response(_card_status(actions, english))
         if not retry and not actions:
