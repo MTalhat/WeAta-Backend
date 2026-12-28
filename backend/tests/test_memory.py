@@ -268,3 +268,57 @@ class MemoryTest(Base):
         self.model_reply()
         self.assertEqual(self.learn("Hedefim BA. Günde bir saat çalışabilirim."), [])
         self.assertEqual(self.recalled(), [])
+
+    def test_independent_safe_clause_survives_private_sibling_in_both_orders(self):
+        for safe, private in (
+            ("Her akşam yarım saat tekrar yapıyorum", "devamsızlığım 4 saat"),
+            ("Kombinatorikte zorlanıyorum", "devamsızlığım 4 saat"),
+            ("her akşam kodluyorum", "Kalp yetmezliğim var"),
+            ("Fizikte zorlanıyorum", "İnsülin kullanıyorum"),
+        ):
+            for parts in ((safe, private), (private, safe)):
+                with self.subTest(parts=parts):
+                    self.state(method="DELETE")
+                    self.model.reset_mock()
+                    rows = self.learn(", ".join(parts) + ".")
+                    self.assertEqual([r["text"] for r in rows], [safe + "."])
+                    self.assertEqual(self.sent(), [safe])
+                    self.assertNotIn(private, str(self.model.await_args))
+                    self.assertNotIn(private, str(self.state()))
+
+    def test_names_other_students_and_medical_conditions_stay_local(self):
+        for text in ("Diğer öğrencinin ödevini kopyalamayı hedefliyorum.",
+                     "Ayşe'nin telefonuyla ilgileniyorum.", "Mert'in ders çalışmasına yardım ediyorum.",
+                     "Başkasının ödevlerini yapıyorum.", "İnsülin kullanıyorum.",
+                     "Doktora gidiyorum.", "Kalp yetmezliğim var.", "Ortalamam 3,1 oldu."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+        self.assertEqual(self.recalled(), [])
+
+    def test_comma_cannot_strip_attribution_quotation_or_hypothesis(self):
+        for text in ("Arkadaşım diyor ki, kombinatorikte zorlanıyorum.",
+                     "Mert’in dediğine göre, her akşam kodluyorum.",
+                     "Varsayalım ki, matematikte zorlanıyorum.",
+                     "“Matematikte zorlanıyorum, her akşam kodluyorum.”",
+                     "Bu sadece bir şaka, hedefim BB.",
+                     "Kombinatorikte zorlanıyorum, bunu o söyledi."):
+            with self.subTest(text=text):
+                self.assertEqual(self.learn(text), [])
+        self.model.assert_not_awaited()
+
+    def test_academic_intentions_are_not_a_diagnosis_or_earned_grade(self):
+        safe = ["Doktora yapmak istiyorum", "Mezuniyet ortalamamı yükseltmek istiyorum"]
+        rows = self.learn(". ".join(safe) + ".")
+        self.assertEqual([r["text"] for r in rows], [s + "." for s in safe])
+        self.assertEqual(self.sent(), safe)
+        self.model.reset_mock()
+        self.assertEqual(self.learn("3,10 olan mezuniyet ortalamamı yükseltmek istiyorum."), [])
+        self.model.assert_not_awaited()
+
+    def test_duration_change_keeps_other_activity(self):
+        old, = self.learn("Her akşam yarım saat tekrar yapıyorum.")
+        unrelated, = self.learn("Her akşam kodluyorum.")
+        new, = self.learn("Her akşam 45 dakika tekrar yapıyorum.")
+        self.assertNotIn(old, self.recalled())
+        self.assertEqual(self.recalled(), [new, unrelated])

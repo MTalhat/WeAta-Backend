@@ -112,18 +112,25 @@ def _fact(clause: str) -> tuple[str, str] | None:
 
 # Fail closed on private or attributed statements *before* the model call.
 # Match Turkish stems after accent folding. Do not log rejected fragments.
-_PRIVATE = re.compile(
+# Credentials and contact details can themselves contain punctuation, so a
+# comma cannot be used to isolate them. The same applies to attributed speech.
+_CONFIDENTIAL = re.compile(
     r"\b(?:sifre|parola|password|pin\b|guvenlik kod|kimlik|tckn|tc\b|kart|iban|cvv|"
-    r"telefon|cep no|numara|gsm|eposta|e-posta|adres|mahalle|sokak|cadde|apartman|"
-    r"oturuyorum|yasiyorum|evim|ikamet|saglik|hasta|tani\b|tanisi|ilac|tedavi|doktor|"
+    r"telefon|cep no|numara|gsm|eposta|e-posta|adres|mahalle|sokak|cadde|apartman)"
+    r"|(?:[0-9][\s.()/-]*){7}|[0-9]{4}|[@+/\\]"
+)
+_PRIVATE = re.compile(
+    r"\b(?:"
+    r"oturuyorum|yasiyorum|evim|ikamet|saglik|hasta|tani\b|tanisi|ilac|tedavi|insulin|kalp\b|"
+    r"doktor(?!a (?:yap|egitim|program|basvur|tez|derece|ogrenc|kabul|bitir|basla)| olma)|"
     r"migren|alerj|astim|diyabet|kanser|epilepsi|anksiyete|psik|depres|terapi|panik|"
     r"dehb|adhd|rahatsiz|agri|agriyor|uykusuz|ameliyat|engell|tansiyon|disleksi|"
-    r"arkadas|dostum|annem|babam|kardes|abim|agabey|ablam|esim|ailem|kuzen|sevgilim|"
-    r"hocam|ogretmenim|danismanim|komsum|onun\b|ogl[uu]m|kizim|"
+    r"ogrenci(?:nin|ye|yi|yle)|baskasi|birinin|diger kisi|arkadas|dostum|annem|babam|kardes|abim|agabey|ablam|esim|ailem|kuzen|sevgilim|"
+    r"hocam|ogretmenim|danismanim|komsum|onun\b|oglum|kizim|"
     r"notum|notu\b|notlarim|not ortalama|ortalamam|gpa|gano|agno|puan|devamsiz|"
     r"sinav|vize|final|butunleme|karne|transkript|aldim\b|aldigim not)"
     r"|\b(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\s+(?:geldi|aldim|dusmus|gelmis)\b"
-    r"|(?:[0-9][\s.()/-]*){7}|[0-9]{4}|[@+/\\]"
+    r"|\b\w+['’](?:n?[iu]n|[yn]?[ae]|[yn]?[iu]|[yn]?l[ae])\b"
 )
 _UNTRUSTED = re.compile(
     r"\b(?:saka|espri|farz|varsay|diyelim|sanirim|galiba|belki|muhtemelen|eger|"
@@ -154,7 +161,11 @@ def _permitted(quote: str) -> bool:
     if not re.fullmatch(r"[a-zA-ZçÇğĞıİöÖşŞüÜâÂîÎûÛ0-9 '’.,:-]{3,200}", quote):
         return False
     q = _normal(quote)
-    if _PRIVATE.search(q) or _UNTRUSTED.search(q):
+    # An unquantified intention to improve a GPA does not reveal a grade.
+    screen = q
+    if not re.search(r"\d|\b(?:aa|ba|bb|cb|cc|dc|dd|fd|ff)\b", q):
+        screen = re.sub(r"\b(?:not )?ortalamami (?=yukselt|iyilestir|arttir|artir|duzelt|koru)", "", q)
+    if _CONFIDENTIAL.search(q) or _PRIVATE.search(screen) or _UNTRUSTED.search(q):
         return False
     if _fact(q):
         return True
@@ -172,7 +183,7 @@ def _sentences(message: str) -> list[str]:
         if not sentence or (i + 1 < len(pieces) and "?" in pieces[i + 1]):
             continue
         q = _normal(sentence)
-        if _PRIVATE.search(q) or _UNTRUSTED.search(q):
+        if _CONFIDENTIAL.search(q) or _UNTRUSTED.search(q):
             continue
         for part in re.split(r",(?![0-9])|\s+(?:ama|ancak|fakat)\s+", sentence, flags=re.I):
             # Preserve compound subjects such as 'yazılım ve robotikle ilgileniyorum'.
@@ -228,10 +239,13 @@ def _key(kind: str, text: str) -> str:
         return "career"
     if re.search(r"\b(?:anlatim|yanit|cevap)\w*\b", q):
         return "style"
-    for period in _TIMES.values():
-        if q.startswith(fold(period) + " "):
-            return period
-    return q
+    if _fact(q):
+        for period in _TIMES.values():
+            if q.startswith(fold(period) + " "):
+                return period
+    # A changed duration replaces only the same activity at the same time.
+    return re.sub(r"\b(?:[0-9]{1,3}(?:[.,][0-9]+)?|yarim|bir bucuk|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on)"
+                  r" (?:dakika|dk|saat)\b", "<duration>", q)
 
 
 def _snapshot(sentences):
