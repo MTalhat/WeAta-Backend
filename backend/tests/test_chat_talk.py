@@ -62,6 +62,11 @@ class TalkTest(unittest.TestCase):
         self.assertEqual([r[1] for r in found["rows"]], ["Dağcılık Kulübü"])
         self.assertNotIn("arama", agent._record("search_clubs", found))
 
+    def test_every_course_near_the_limit_is_asked_for(self):
+        record = agent._record("my_attendance", agent._invoke("my_attendance", "{}", []))
+        self.assertEqual([c.split()[0] for c in record["sınıra_en_yakın"]], ["EE201", "STAT201"])
+        self.assertIn("her dersi", record["note"])
+
     def test_paragraphs_survive_when_a_sentence_is_removed(self):
         reply = self.chat("Merhaba", "Notun AA. Selam!\n\nBugün nasılsın?\n\n- Çay\n- Kahve")
         self.assertEqual(reply, "Selam!\n\nBugün nasılsın?\n\n- Çay\n- Kahve")

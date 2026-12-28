@@ -984,6 +984,8 @@ def _record(name, result):
         view["sınıra_en_yakın"] = [r[0] for r in sorted(rows, key=lambda r: r[3]) if r[3] <= 3]
         view["note"] = ("Kalan hak kadar ek saatle sınıra ulaşılır. Sınırı aşmak farklıdır. "
                         "Resmî devam kuralı veya kalma sonucu bu veride yok.")
+        if len(view["sınıra_en_yakın"]) > 1:
+            view["note"] += " Risk sorulursa yalnız birini değil, sınıra_en_yakın listesindeki her dersi kalan hakkıyla yaz."
         for row in view["rows"]:
             row.update(result["slots"].get(row["Ders"].split()[0], {}))
             row["Sınırı aşacak en az ek tam saat"] = max(0, row["Kalan hak (saat)"] + 1)
