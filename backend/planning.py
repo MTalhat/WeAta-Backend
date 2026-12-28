@@ -80,10 +80,13 @@ def build_study_schedule(exams: list[dict[str, Any]], today: date, daily_minutes
         open_exams = [e for e in load.values() if e["exam_day"] > day and e["course"] not in had and e.get("only_day", day) == day]
         open_exams.sort(key=lambda e: (e["exam_day"] != tomorrow, e["planned"], -e["weight"], e["exam_day"], e["id"]))
         picked = open_exams[:slots]
-        # Keep today's two quick sessions and simultaneous exam reviews. On future
-        # days, a full block can close a whole day's gap without repeating a course.
-        if len(picked) == 2 and day > today and picked[1]["exam_day"] != tomorrow:
-            if picked[1]["planned"] - picked[0]["planned"] >= left:
+        # Keep both last-day reviews. Today normally offers two quick sessions,
+        # but consecutive exams can have a full review day each, starting today.
+        if len(picked) == 2 and picked[1]["exam_day"] != tomorrow:
+            urgent, other = picked
+            consecutive = ("only_day" not in urgent and urgent["exam_day"] == tomorrow
+                           and other["exam_day"] == tomorrow + timedelta(days=1))
+            if (day > today or consecutive) and other["planned"] - urgent["planned"] >= left:
                 picked.pop()
         first = left if len(picked) == 1 else (left + 1) // 2
         for exam, minutes in zip(picked, (first, left - first)):

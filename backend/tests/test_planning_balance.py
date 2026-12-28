@@ -29,6 +29,19 @@ class ScheduleBalanceTest(TestCase):
         self.assertTrue(all(totals[f["id"]] >= 90 for f in finals), totals)
         self.assertEqual(plan, build_study_schedule(finals[::-1], TODAY, 90))
 
+    def test_back_to_back_exams_get_a_full_day_each_including_today(self):
+        finals = [exam(1, 1), exam(2, 2)]
+        plan = build_study_schedule(finals, TODAY, 90)
+        self.assertEqual([(s["day"], s["final_id"], s["minutes"]) for s in plan],
+                         [(TODAY.isoformat(), 1, 90), ((TODAY + timedelta(days=1)).isoformat(), 2, 90)])
+
+    def test_today_keeps_a_second_session_if_the_next_exam_is_not_back_to_back(self):
+        # A finished first block can still leave room today for one additional review.
+        finals = [exam(1, 1), exam(2, 4)]
+        plan = build_study_schedule(finals, TODAY, 100)
+        self.assertEqual([(s["final_id"], s["minutes"]) for s in plan if s["day"] == TODAY.isoformat()],
+                         [(1, 50), (2, 50)])
+
     def test_two_imminent_exams_keep_their_last_day_even_when_already_studied(self):
         finals = [exam(1, 2, 1, 5, 500), exam(2, 2), exam(3, 8, 5, 1)]
         plan = build_study_schedule(finals, TODAY, 75)
