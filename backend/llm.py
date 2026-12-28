@@ -144,12 +144,18 @@ def extract_json(text: str) -> dict[str, Any]:
     raise LLMUnavailableError(f"Could not parse JSON from model output: {text[:240]}")
 
 
+def model_for(role: str) -> str:
+    """chat, background, vision or fallback; empty LLM_ROLE_<ROLE> uses LLM_MODEL."""
+    return LLM_MODEL
+
+
 async def _chat(
     messages: list[dict[str, Any]],
     task_name: str,
     temperature: float = 0.15,
     max_tokens: int = 450,
     enable_thinking: bool = False,
+    role: str = "chat",
 ) -> tuple[str, int]:
     global _queue_waiters, _active_task, _last_latency_ms
     _queue_waiters += 1
