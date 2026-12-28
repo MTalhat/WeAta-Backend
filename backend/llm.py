@@ -539,9 +539,7 @@ async def analyze_complaint(image_bytes: bytes | None, note: str, building: str)
     return extract_json(text), ms
 
 
-# TASLAK — Bircan gözden geçirecek
 _CAMPUS_ROLE = "You are CampusBrain, a fast campus assistant."
-# TASLAK — Bircan gözden geçirecek
 _STUDY_ROLE = "You are a sharp, encouraging academic study planner."
 
 
