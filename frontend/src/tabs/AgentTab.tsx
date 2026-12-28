@@ -150,7 +150,7 @@ function ChatArchive({messages, locked}: {messages: Msg[]; locked: boolean}) {
   </details>
 }
 
-export default function AgentTab({ active, onPage }: { active: boolean; onPage: (page: Page) => void }) {
+export default function AgentTab({ active, onPage, aiOnline }: { active: boolean; onPage: (page: Page) => void; aiOnline?: boolean }) {
   const [clubs, setClubs] = useState(false)
   const [focus, setFocus] = useState('')
   const [revision, setRevision] = useState(0)
@@ -373,7 +373,7 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         <div>
           <h1 className="text-xl font-bold text-white">Kampüs asistanı</h1>
           <p className="text-sm text-slate-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {provider ? <strong className="text-amber-200 font-medium">Bulut bağlantısı · {provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
+            <ShieldCheck className="w-4 h-4 text-teal-300 shrink-0" /> Son adımı sen onaylarsın. {aiOnline && provider ? <strong className="text-amber-200 font-medium">{provider} · Yalnız demo verisi</strong> : "Demo verileri kullanılır."}
           </p>
         </div>
         {messages.length > 0 && (

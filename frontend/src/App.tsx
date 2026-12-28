@@ -162,7 +162,8 @@ export default function App() {
     window.history.replaceState({}, '', `/t/${tableId}${qs}`)
   }
 
-  const localQwen = overview?.ai?.model === 'Qwen4-35B-A3B'
+  const aiStatus = !overview ? 'Bağlantı kontrol ediliyor…'
+    : overview.ai?.online ? 'OpenRouter bağlı' : 'Yapay zekâ bağlı değil'
   const tiles = [
     {
       id: 'agent' as TabId,
@@ -171,7 +172,7 @@ export default function App() {
       icon: Bot,
       accent: 'from-teal-500/25 to-cyan-500/10 border-teal-500/30',
       iconColor: 'text-teal-300',
-      badge: !overview?.ai?.online ? 'AI Offline' : localQwen ? 'Local Qwen4 Ready' : 'Model hazır',
+      badge: aiStatus,
     },
     {
       id: 'library' as TabId,
@@ -185,7 +186,7 @@ export default function App() {
     {
       id: 'yogunluk' as TabId,
       title: 'Yoğunluk',
-      desc: 'Videodan Qwen4-35B-A3B görüntü işleme ile canlı yoğunluk',
+      desc: 'Fotoğraf ve video karelerinden yoğunluk tahmini',
       icon: Activity,
       accent: 'from-amber-500/25 to-orange-500/10 border-amber-500/30',
       iconColor: 'text-amber-300',
@@ -278,10 +279,7 @@ export default function App() {
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
             }`}>
               <span className={`w-1.5 h-1.5 rounded-full ${overview?.ai?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
-              {!overview?.ai?.online ? 'Model çevrimdışı' : localQwen ? 'Qwen 4 · Yerel'
-                : overview.ai.model === 'qwen/qwen4-35b-a3b' ? 'Qwen 4 · OpenRouter'
-                : overview.ai.model?.includes('/')
-                ? 'OpenRouter · Bulut' : 'Model bağlı'}
+              {aiStatus}
             </div>
             <button
               onClick={() => setSnapOpen(true)}
@@ -295,6 +293,11 @@ export default function App() {
 
       {/* Main Content */}
       <main className="max-w-6xl w-full mx-auto px-4 pt-6 flex-1">
+        {overview && !overview.ai?.online && (
+          <p role="status" className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 sm:hidden">
+            {aiStatus}. Bugün ve hızlı işlemleri kullanabilirsin.
+          </p>
+        )}
         {liveAlert && (
           <div className="mb-4 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 px-4 py-3 flex items-center justify-between gap-3">
             <div>
@@ -313,14 +316,10 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-                  {localQwen ? 'One local brain for your whole campus.' : 'Kampüsün tek ekranda.'}
+                  Kampüsün tek ekranda.
                 </h1>
                 <p className="text-sm text-slate-400 mt-1.5 max-w-2xl">
-                  {localQwen ? (
-                    <>Runs 100% on-device with <span className="text-slate-200 font-medium">Qwen4-35B-A3B + Vision</span>. Zero cloud bills, zero face leaks, automatic PII redaction for student IDs.</>
-                  ) : (
-                    <>Kayıtlarını incele, çalışma planını düzenle ve bekleyen işlemlerini onayla. Bağlı modele göre metin ve görseller bulutta işlenebilir. Yalnızca uydurma demo verisi kullan.</>
-                  )}
+                  Kayıtlarını incele, çalışma planını düzenle ve bekleyen işlemlerini onayla. Yapay zekâ özellikleri OpenRouter kullanır. Yalnızca uydurma demo verisi kullan.
                 </p>
               </div>
               <button
@@ -360,7 +359,7 @@ export default function App() {
         )}
 
         {tab === 'library' && (deskId ? <QrDesk tableId={deskId} viaScan={deskScanned} qrCode={deskCode} onMarkScanned={(c) => { setDeskScanned(true); if (c) setDeskCode(c) }} onBack={() => goTab('library')} /> : <LibraryTab onOpenDesk={(tid, _zone, viaScan, code) => openDesk(tid, Boolean(viaScan), code)} />)}
-        <div hidden={tab !== 'agent'}><AgentTab key={user || ''} active={tab === 'agent'} onPage={goTab} /></div>
+        <div hidden={tab !== 'agent'}><AgentTab key={user || ''} aiOnline={overview?.ai?.online} active={tab === 'agent'} onPage={goTab} /></div>
         {tab === 'yogunluk' && <YogunlukTab />}
         {tab === 'lost-found' && <LostFoundTab />}
         {tab === 'complaints' && <ComplaintsTab />}

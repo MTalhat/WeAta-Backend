@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import UploadNotice from '../components/UploadNotice'
 import { Activity, Camera, Film, Loader2, ShieldCheck, Users, Video } from 'lucide-react'
 import { apiForm, apiJson, compressImage, timeAgo, VENUES } from '../api'
 
@@ -109,16 +110,17 @@ export default function YogunlukTab() {
         <div>
           <h1 className="text-xl font-bold text-white">Canlı Yoğunluk Analizi</h1>
           <p className="text-xs text-slate-400">
-            Video yükle → kareler çıkarılır, yerel Qwen4-35B-A3B Vision yoğunluğu (%) hesaplar ve video anında silinir.
+            Fotoğraftan veya videodan seçilen karelerle yoğunluk yüzdesi tahmin edilir.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-1.5">
-          <ShieldCheck className="w-4 h-4" /> Yüz &amp; video saklanmaz
+          <ShieldCheck className="w-4 h-4" /> Yüzlerin görünmediği bir açı seç
         </div>
       </div>
 
       {/* Video & Photo Upload Bar */}
       <div className="card-glass rounded-2xl p-4 space-y-3">
+        <UploadNotice video />
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <select
             value={venue}

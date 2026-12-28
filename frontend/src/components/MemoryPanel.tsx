@@ -79,6 +79,9 @@ export default function MemoryPanel() {
         <ChevronDown className={`w-4 h-4 shrink-0 text-slate-400 ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       <div hidden={!expanded} id="memory-settings" className="px-4 pb-4 space-y-3">
+        <p className="text-xs leading-5 text-slate-300">
+          Mesajların yanıt almak için OpenRouter üzerinden modele gönderilir. Hafıza açıksa uygun ifadeler, tercihlerini ve hedeflerini belirlemek için ayrıca incelenir.
+        </p>
         {error && <p role="alert" className="text-rose-300">{error}{' '}
           <button type="button" onClick={reload} className="underline underline-offset-4">Yenile</button>
         </p>}
