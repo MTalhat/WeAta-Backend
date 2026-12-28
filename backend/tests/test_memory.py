@@ -136,3 +136,33 @@ class MemoryTest(Base):
             self.assertEqual(self.learn("Günde 2 saat çalışabilirim"), [])
             self.assertEqual(self.recalled(), old)
             self.assertEqual(self.state()["limit"], 1)
+
+    def test_latest_daily_minutes_replaces_old_value_even_at_capacity(self):
+        for limit in (24, 2):
+            with self.subTest(limit=limit), patch.object(memory, "LIMIT", limit):
+                self.state(method="DELETE")
+                goal, = self.learn("Hedefim BB")
+                old, = self.learn("Günde 60 dk çalışabilirim")
+                self.assertEqual(self.learn("Günde bir saat ayırabilirim"), [])
+                self.assertEqual(self.state()["full"], limit == 2)
+                new = self.learn("Günde 90 dk çalışabilirim")
+                self.assertEqual(memory.daily_minutes(new), 90)
+                self.assertEqual(self.recalled(), [*new, goal])
+                self.assertEqual(len(self.state()["records"]), 2)
+                self.assertEqual(self.call("Işıl", "DELETE", f"{self.url}/{old['id']}").status_code, 404)
+                self.assertEqual(self.recalled(), [*new, goal])
+
+    def test_change_goal_replaces_only_goal(self):
+        other, = self.learn("Sabahları çalışamıyorum")
+        self.learn("Hedefim BB")
+        goal, = self.learn("Hedefim BA")
+        self.assertEqual(self.recalled(), [goal, other])
+        self.assertEqual(len(self.state()["records"]), 2)
+
+    def test_decimal_hour_preserves_minute_precision(self):
+        self.assertEqual(memory.daily_minutes(self.learn("Günde 1,5 saat ayırabilirim.")), 90)
+        self.assertEqual(self.learn("Günde 1.5 saat ayırabilirim."), [])
+        self.assertEqual(memory.daily_minutes(self.learn("Günde 1,25 saat ayırabilirim.")), 75)
+        self.assertEqual(memory.daily_minutes(self.recalled()), 75)
+        self.assertEqual(self.learn("Günde 1,5 dakika ayırabilirim."), [])
+        self.assertEqual(self.learn("Günde 12,5 saat çalışabilirim."), [])

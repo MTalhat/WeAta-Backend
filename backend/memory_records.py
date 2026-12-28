@@ -69,7 +69,7 @@ _TIMES = {"sabah": "Sabahları", "aksam": "Akşamları", "gece": "Geceleri",
 _HOURS = {"yarim": 30, "bir": 60, "bir bucuk": 90, "iki": 120, "uc": 180, "dort": 240}
 _DURATION = re.compile(
     r"(?:ders calismak icin )?(?:gunde|gunluk|her gun|hergun) (?:ders calismaya |derslerime |en fazla )?"
-    r"([0-9]{1,3}|yarim|bir bucuk|bir|iki|uc|dort) (saat|dakika|dk) "
+    r"([0-9]{1,3}(?:[.,](?:25|50?|75))?|yarim|bir bucuk|bir|iki|uc|dort) (saat|dakika|dk) "
     r"(?:(?:ders )?calisabilirim|(?:zaman |vakit |sure )?ayirabilirim|vaktim var|zamanim var)"
 )
 _DAILY = re.compile(r"Günde ([0-9]{1,3}) dakika çalışabilirim\.")
@@ -80,6 +80,10 @@ def _fact(clause: str) -> tuple[str, str] | None:
         value, unit = m.groups()
         if value.isdigit():
             minutes = int(value) * (60 if unit == "saat" else 1)
+        elif unit == "saat" and value[0].isdigit():
+            # Quarter-hour increments are exact, independent of locale/rounding.
+            whole, fraction = value.replace(",", ".").split(".")
+            minutes = int(whole) * 60 + int(fraction.ljust(2, "0")) * 60 // 100
         elif unit == "saat":
             minutes = _HOURS[value]
         else:
@@ -111,7 +115,7 @@ def _fact(clause: str) -> tuple[str, str] | None:
 def _facts(message: str) -> list[tuple[str, str, str]]:
     if not re.fullmatch(r"[a-zA-ZçÇğĞıİöÖşŞüÜ0-9 .,!;\n]{1,320}", message):
         return []
-    clauses = re.split(r"[.,!;\n]+|\s+(?:ve|ama)\s+", message.strip().rstrip(".!"), flags=re.I)
+    clauses = re.split(r"[!;\n]+|[.,](?![0-9])|\s+(?:ve|ama)\s+", message.strip().rstrip(".!"), flags=re.I)
     facts = []
     for clause in clauses:
         fact = _fact(" ".join(fold(clause).split()).removeprefix("ben "))
@@ -141,15 +145,27 @@ def recall(conn) -> list[dict]:
     return result
 
 
+def _key(kind: str, text: str) -> str:
+    """Only one daily budget, target grade or preference per study period."""
+    if _DAILY.fullmatch(text):
+        return "daily"
+    if kind == "hedef":
+        return "grade"
+    return next((period for period in _TIMES.values() if text.startswith(period + " ")), text)
+
+
 def _snapshot(facts):
     with closing(db.get_conn()) as conn:
         enabled, generation = _settings(conn)
         if not enabled:
             return None
-        existing = {r["text"] for r in _rows(conn)}
-        if len(existing) >= LIMIT or all(text in existing for _, text, _ in facts):
-            return None
-        return generation
+        rows = _rows(conn)
+        values = {_key(r["kind"], r["text"]): r["text"] for r in rows}
+        for kind, text, _ in facts:
+            previous = values.get(_key(kind, text))
+            if previous != text and (previous is not None or len(rows) < LIMIT):
+                return generation
+        return None
 
 
 def _save(generation, selected):
@@ -158,16 +174,25 @@ def _save(generation, selected):
         conn.execute("BEGIN IMMEDIATE")
         if _settings(conn) != (True, generation):
             return []
-        remaining = LIMIT - len(_rows(conn))
-        for kind, text, source in selected:
-            if len(saved) >= remaining:
-                break
+        rows = _rows(conn)
+        remaining = LIMIT - len(rows)
+        updates = {_key(kind, text): (kind, text, source) for kind, text, source in selected}
+        for key, (kind, text, source) in updates.items():
+            previous = [r for r in rows if _key(r["kind"], r["text"]) == key]
+            if previous and previous[0]["text"] == text:
+                continue
+            if not previous and remaining <= 0:
+                continue
+            # A replacement uses its own slot, even at capacity. A new id keeps
+            # an older chat's Undo from deleting the student's newer choice.
+            conn.executemany("DELETE FROM memory_records WHERE student=? AND id=?",
+                             [(student(), r["id"]) for r in previous])
             cursor = conn.execute(
-                """INSERT OR IGNORE INTO memory_records(student,kind,text,source,created_at) VALUES (?,?,?,?,?)""",
+                """INSERT INTO memory_records(student,kind,text,source,created_at) VALUES (?,?,?,?,?)""",
                 (student(), kind, text, source, db.iso_now()),
             )
-            if cursor.rowcount:
-                saved.append({"id": cursor.lastrowid, "kind": kind, "text": text})
+            remaining += len(previous) - 1
+            saved.append({"id": cursor.lastrowid, "kind": kind, "text": text})
     return saved
 
 
