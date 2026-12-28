@@ -242,10 +242,10 @@ export default function App() {
         <div className="max-w-6xl mx-auto px-4 h-15 flex items-center justify-between gap-3">
           <button onClick={() => goTab('home')} className="flex items-center gap-2.5 text-left">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20">
-              CB
+              WA
             </div>
             <div className="leading-tight">
-              <div className="text-sm font-bold text-white tracking-tight">CampusBrain</div>
+              <div className="text-sm font-bold text-white tracking-tight">WeAta</div>
               <div className="text-[10px] text-slate-400">Kampüs asistanı</div>
             </div>
           </button>

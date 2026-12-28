@@ -20,7 +20,7 @@ fi
 
 echo ""
 echo "============================================================"
-echo "  CampusBrain / WeAta Live Hackathon Server"
+echo "  WeAta Live Hackathon Server"
 echo "------------------------------------------------------------"
 echo "  Laptop URL         : http://localhost:8000"
 echo "  Phone LAN URL      : http://${LOCAL_IP}:8000"

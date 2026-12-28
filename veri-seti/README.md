@@ -63,6 +63,8 @@ Dosyaları elle değiştirme; üretici kod bu repoda değil.
 
 ## Kaynaklı olan ve varsayım olan
 
+Atatürk Üniversitesi yalnız hackathon orada yapıldığı için örnek alındı. Kaynaklar herkese açık belgelerdir, öğrenci verisi içermez.
+
 - Ders adı, kod, yarıyıl, kredi ve AKTS: Atatürk Üniversitesi Ders Bilgi Paketi, dört bölümün 2026-2027 girişli müfredatı. İlk 6 yarıyıl alındı, Yapay Zekâ'nın yalnız ilk 5 yarıyılı yayımlanmış. 4. sınıf yok.
 - Harf notu: Başarı Değerlendirme Sistemleri Uygulama Esasları (15.03.2024), Tablo I ve II.
 - Varsayım: vize %40 / final %60, barajlar, harf katsayıları, %30 devamsızlık sınırı, ders saatleri ve zorlukları, not dağılımı ve kampüs verisinin tamamı. Gerçek öğrenciler, bölümler ya da kampüs hakkında sonuç çıkarılamaz.

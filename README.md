@@ -1,6 +1,14 @@
-# WeAta Backend (CampusBrain)
+# WeAta
 
-AI campus backend + web and mobile UI. The AI features use the [OpenRouter](https://openrouter.ai) API; no local model is needed.
+AI campus assistant for students: backend, web app and Flutter mobile app. It covers library tables, lost and found, campus reports, clubs, study planning and an agent that prepares student errands and asks before finishing each one. Built at a hackathon.
+
+## The data is synthetic
+
+The students, grades, courses taken, messages and campus records in this repository are generated or invented. None of them belongs to a real person. Atatürk University is the example only because the hackathon was held there: course names, credits and grading rules come from its public documents. WeAta is not an official product of the university and does not connect to its systems. See [veri-seti](veri-seti/README.md) (Turkish) for what is sourced and what is assumed.
+
+## AI models
+
+The AI features use the [OpenRouter](https://openrouter.ai) API; no local model is needed.
 
 | Work | Model |
 |---|---|
@@ -116,3 +124,7 @@ git push -u origin feat/<your-module>
 ```
 
 > **Privacy note:** `campus_brain.db*`, `uploads/*`, `.env`, and `.venv/` are gitignored. Never commit real student ID photos or databases.
+
+## License
+
+[MIT](LICENSE). Installed packages keep their own licenses.

@@ -539,7 +539,7 @@ async def analyze_complaint(image_bytes: bytes | None, note: str, building: str)
     return extract_json(text), ms
 
 
-_CAMPUS_ROLE = "You are CampusBrain, a fast campus assistant."
+_CAMPUS_ROLE = "You are WeAta, a fast campus assistant."
 _STUDY_ROLE = "You are a sharp, encouraging academic study planner."
 
 
