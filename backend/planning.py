@@ -58,28 +58,35 @@ def build_study_schedule(exams: list[dict[str, Any]], today: date, daily_minutes
     """Spread daily study time over exams, at most two courses a day.
 
     Each exam needs: id, course, exam_day (date), difficulty (1-5), confidence (1-5) and
-    logged_minutes. Hard, low-confidence and under-studied courses come first, and the
-    day before an exam always includes that course. Finished sessions use up their day.
+    logged_minutes. Reserve the day before an exam and respect finished sessions.
     An entry with `only_day` gets one session, on that day.
     """
     load = {
-        e["id"]: {**e, "weight": e["difficulty"] * (6 - e["confidence"]), "minutes": e.get("logged_minutes", 0)}
+        e["id"]: {**e, "weight": e["difficulty"] * (6 - e["confidence"]) / (1 + e.get("logged_minutes", 0) / 60),
+                  "planned": 0}
         for e in exams
         if e["exam_day"] > today
     }
     if not load:
         return []
     sessions: list[dict[str, Any]] = []
-    last_exam = max(e["exam_day"] for e in load.values())
-    day = today
-    while day < last_exam:
+    # Work backwards: the last exam already owns all days after the penultimate one.
+    # Share earlier days by planned minutes, breaking ties by need and deadline.
+    day = max(e["exam_day"] for e in load.values())
+    while day > today:
+        tomorrow = day
+        day -= timedelta(days=1)
         slots, left, had = free_time(day, daily_minutes, finished or {})
         open_exams = [e for e in load.values() if e["exam_day"] > day and e["course"] not in had and e.get("only_day", day) == day]
-        open_exams.sort(key=lambda e: (e["exam_day"] != day + timedelta(days=1), -e["weight"] / (1 + e["minutes"] / 60), e["id"]))
+        open_exams.sort(key=lambda e: (e["exam_day"] != tomorrow, e["planned"], -e["weight"], e["exam_day"], e["id"]))
         picked = open_exams[:slots]
+        # Keep today's two quick sessions and simultaneous exam reviews. On future
+        # days, a full block can close a whole day's gap without repeating a course.
+        if len(picked) == 2 and day > today and picked[1]["exam_day"] != tomorrow:
+            if picked[1]["planned"] - picked[0]["planned"] >= left:
+                picked.pop()
         first = left if len(picked) == 1 else (left + 1) // 2
         for exam, minutes in zip(picked, (first, left - first)):
-            exam["minutes"] += minutes
+            exam["planned"] += minutes
             sessions.append({"final_id": exam["id"], "course": exam["course"], "day": day.isoformat(), "minutes": minutes})
-        day += timedelta(days=1)
-    return sessions
+    return sorted(sessions, key=lambda s: s["day"])
