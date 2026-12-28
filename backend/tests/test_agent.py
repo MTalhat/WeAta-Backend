@@ -59,7 +59,7 @@ class PlanningTest(unittest.TestCase):
                          "İlk finalim ne zaman?", "Finale kaç gün kaldı?"):
             messages = [{"role": "user", "content": question}]
             normal = agent.completion_payload(messages, schemas)
-            self.assertEqual(normal["tool_choice"], "auto")
+            self.assertEqual(normal["tool_choice"], "required")
             self.assertEqual({t["function"]["name"] for t in normal["tools"]}, {*agent.TOOLS, "conversation"})
             self.assertNotIn("tools", agent.completion_payload(messages, []))
             retry = agent.completion_payload(messages + [{"role": "system", "content": "Retry"}], schemas)
