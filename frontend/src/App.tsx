@@ -162,6 +162,7 @@ export default function App() {
     window.history.replaceState({}, '', `/t/${tableId}${qs}`)
   }
 
+  const localQwen = overview?.ai?.model === 'Qwen4-35B-A3B'
   const tiles = [
     {
       id: 'agent' as TabId,
@@ -170,7 +171,7 @@ export default function App() {
       icon: Bot,
       accent: 'from-teal-500/25 to-cyan-500/10 border-teal-500/30',
       iconColor: 'text-teal-300',
-      badge: overview?.ai?.online ? 'Model hazır' : 'AI Offline',
+      badge: !overview?.ai?.online ? 'AI Offline' : localQwen ? 'Local Qwen4 Ready' : 'Model hazır',
     },
     {
       id: 'library' as TabId,
@@ -184,7 +185,7 @@ export default function App() {
     {
       id: 'yogunluk' as TabId,
       title: 'Yoğunluk',
-      desc: 'Video karelerinden yoğunluk tahmini',
+      desc: 'Videodan Qwen4-35B-A3B görüntü işleme ile canlı yoğunluk',
       icon: Activity,
       accent: 'from-amber-500/25 to-orange-500/10 border-amber-500/30',
       iconColor: 'text-amber-300',
@@ -277,7 +278,9 @@ export default function App() {
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
             }`}>
               <span className={`w-1.5 h-1.5 rounded-full ${overview?.ai?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
-              {!overview?.ai?.online ? 'Model çevrimdışı' : overview.ai.model?.includes('/')
+              {!overview?.ai?.online ? 'Model çevrimdışı' : localQwen ? 'Qwen 4 · Yerel'
+                : overview.ai.model === 'qwen/qwen4-35b-a3b' ? 'Qwen 4 · OpenRouter'
+                : overview.ai.model?.includes('/')
                 ? 'OpenRouter · Bulut' : 'Model bağlı'}
             </div>
             <button
@@ -310,10 +313,14 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
-                  Kampüsün tek ekranda.
+                  {localQwen ? 'One local brain for your whole campus.' : 'Kampüsün tek ekranda.'}
                 </h1>
                 <p className="text-sm text-slate-400 mt-1.5 max-w-2xl">
-                  Kayıtlarını incele, çalışma planını düzenle ve bekleyen işlemlerini onayla. Bağlı modele göre metin ve görseller bulutta işlenebilir. Yalnızca uydurma demo verisi kullan.
+                  {localQwen ? (
+                    <>Runs 100% on-device with <span className="text-slate-200 font-medium">Qwen4-35B-A3B + Vision</span>. Zero cloud bills, zero face leaks, automatic PII redaction for student IDs.</>
+                  ) : (
+                    <>Kayıtlarını incele, çalışma planını düzenle ve bekleyen işlemlerini onayla. Bağlı modele göre metin ve görseller bulutta işlenebilir. Yalnızca uydurma demo verisi kullan.</>
+                  )}
                 </p>
               </div>
               <button
