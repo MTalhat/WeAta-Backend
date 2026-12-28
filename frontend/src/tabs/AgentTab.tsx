@@ -198,7 +198,11 @@ export default function AgentTab({ active, onPage }: { active: boolean; onPage: 
         ...m, results: m.results?.filter(r => !r.action || !moved.has(r.action.id)),
       })), withId(answer)])
       if (moved.size) setCheck(n => n + 1) // a new card can replace an older one
-      const page = results.find(r => r.page)?.page
+      // One or two clubs named in the answer is a suggestion in a conversation. Do not put the whole list next to it.
+      const found: { id: string; name: string }[] = results.filter(r => r.tool === 'search_clubs').flatMap(r => r.data || [])
+      const named = new Map(found.filter(c => answer.text.includes(c.name)).map(c => [c.id, c]))
+      const suggestion = named.size === 1 || named.size === 2
+      const page = results.find(r => r.page && !(suggestion && r.tool === 'search_clubs'))?.page
       if (page === 'clubs') {
         const item = results.find(r => r.action)?.action?.payload
         const search = results.find(r => r.tool.startsWith('search_'))
