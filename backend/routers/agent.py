@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -942,6 +942,50 @@ class ChatBody(Strict):
                 for t in value[-12:]]
 
 
+class ArchiveBody(Strict):
+    turns: list[ChatTurn] = Field(min_length=1, max_length=100)
+
+
+def _archive(conn):
+    # Explicitly saved transcripts only. Search results are never included in chat context.
+    conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS agent_archive USING fts5(
+        owner UNINDEXED, created_at UNINDEXED, transcript UNINDEXED, words)""")
+
+
+@router.post("/archive")
+def archive_chat(body: ArchiveBody):
+    with closing(records.connect()) as conn, conn:
+        _archive(conn)
+        words = club_records.fold(" ".join(t.content for t in body.turns))
+        row = conn.execute("INSERT INTO agent_archive VALUES (?, ?, ?, ?)",
+                           (student(), iso_now(), body.model_dump_json(), words))
+        return {"id": row.lastrowid}
+
+
+@router.get("/archive")
+def archive_search(q: str = Query("", max_length=120)):
+    with closing(records.connect()) as conn:
+        _archive(conn)
+        tokens = re.findall(r"\w+", club_records.fold(q))
+        sql = "SELECT rowid, created_at, transcript FROM agent_archive WHERE owner=?"
+        params = [student()]
+        if tokens:
+            sql += " AND words MATCH ?"
+            params.append(" AND ".join(f'"{token}"*' for token in tokens))
+        rows = conn.execute(sql + " ORDER BY rowid DESC LIMIT 20", params)
+        return [{"id": row[0], "date": row[1], **json.loads(row[2])} for row in rows]
+
+
+@router.delete("/archive/{archive_id}")
+def archive_delete(archive_id: int):
+    with closing(records.connect()) as conn, conn:
+        _archive(conn)
+        deleted = conn.execute("DELETE FROM agent_archive WHERE rowid=? AND owner=?", (archive_id, student()))
+        if not deleted.rowcount:
+            raise HTTPException(404, "Sohbet bulunamadı.")
+        return {"deleted": archive_id}
+
+
 def tool_schemas() -> list[dict[str, Any]]:
     tools = []
     for name, (description, args, _) in TOOLS.items():
@@ -1558,6 +1602,28 @@ def _remember(actions, name, result):
         queue.put_nowait({"type": "status", "tool": name, "ok": result["ok"]})
 
 
+def _schedule_request(raw, question, preferences):
+    from routers import today
+
+    args = json.loads(raw)
+    if not isinstance(args, dict):
+        return raw
+    # Preserve the model's interpretation of explicit durations, including "bir buçuk saat".
+    units = r"\b(?:saat|dk|dakika|hour|minute)\w*"
+    clauses = re.split(r"[.!?;]|\b(?:ama|ancak|yerine)\b", question)
+    durations = [c for c in clauses if re.search(units, c)]
+    if any(not re.search(r"\b(?:istemiyorum|degil|olmaz|ayiramam|calisamam)\b", c) for c in durations):
+        return raw
+    with today._open() as conn:
+        rule = today.daily_rule(conn)
+    minutes = rule or memory_records.daily_minutes(preferences)
+    if minutes:
+        args["daily_minutes"] = minutes
+    elif durations:
+        args.pop("daily_minutes", None)
+    return json.dumps(args, ensure_ascii=False)
+
+
 _learning: set[asyncio.Task] = set()
 
 
@@ -1612,7 +1678,9 @@ async def _chat_turn(body: ChatBody):
     question = club_records.fold(body.message)
     messages.extend(t.model_dump() for t in body.history)
     if cards:
-        messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps([{c["kind"]: c["payload"]} for c in cards], ensure_ascii=False)})
+        # A pending card outlives a memory. The model only needs to know a plan is pending.
+        visible = [{c["kind"]: {} if c["kind"] == "study_schedule" else c["payload"]} for c in cards]
+        messages.append({"role": "system", "content": "Bekleyen kartlar: " + json.dumps(visible, ensure_ascii=False)})
     messages.append({"role": "user", "content": body.message})
     retry = False
     answer = ""
@@ -1635,12 +1703,8 @@ async def _chat_turn(body: ChatBody):
                     function = call["function"]
                     name = function["name"]
                     raw = function.get("arguments") or "{}"
-                    if name == "prepare_study_schedule" and (minutes := memory_records.daily_minutes(preferences)):
-                        args = json.loads(raw)
-                        # A new time in this request always takes precedence over saved preferences.
-                        explicit = re.search(r"\b(?:\d+|bir|iki|uc|dort|yarim)\s*(?:saat|dk|dakika|hour|minute)", question)
-                        if isinstance(args, dict) and not explicit:
-                            raw = json.dumps({**args, "daily_minutes": minutes}, ensure_ascii=False)
+                    if name == "prepare_study_schedule":
+                        raw = _schedule_request(raw, question, preferences)
                     result = _invoke(name, raw, cards if body.history else [])
                     if cards and result.get("intent") == "declined":
                         return response(_withdraw(english))

@@ -43,6 +43,12 @@ def _rules(conn) -> list[dict[str, Any]]:
     return [{**r, "course": _card_course(conn, r["card"])} for r in rows]
 
 
+def daily_rule(conn) -> int | None:
+    row = conn.execute("SELECT value FROM today_rules WHERE student=? AND kind='daily_minutes'",
+                       (student(),)).fetchone()
+    return row[0] if row else None
+
+
 def _limits(conn) -> dict[str, int]:
     own = {r["kind"]: r["value"] for r in _rules(conn) if r["kind"] in LIMITS}
     return {kind: own.get(kind, default) for kind, (_, _, default) in LIMITS.items()}

@@ -140,3 +140,50 @@ class OrchestraTest(Base):
                 events = self.chat(prompt, {"content": claim}, {"content": claim})
                 self.assertEqual("".join(e["text"] for e in events if e["type"] == "delta"), agent._UNVERIFIED)
                 self.assertNotIn(claim, str(events))
+
+    def test_memory_cannot_override_spoken_duration_or_restore_negated_time(self):
+        self.remember()
+        for text, model_minutes, expected in (
+            ("Bana günde bir buçuk saatlik çalışma planı hazırla.", 90, 90),
+            ("Günde 3 saat çalışmak istemiyorum. Kendi rutinime uygun bir çalışma planı hazırla.", 180, 60),
+        ):
+            with self.subTest(text=text):
+                self.replies.clear()
+                tool = {"id": "draft", "function": {"name": "prepare_study_schedule",
+                        "arguments": json.dumps({"daily_minutes": model_minutes})}}
+                events = self.chat(text, {"tool_calls": [tool]}, {"content": "Plan."})
+                card = next(e for e in events if e["type"] == "answer")["actions"][0]["action"]
+                self.assertEqual(card["payload"]["daily_minutes"], expected)
+
+    def test_deleted_minutes_do_not_return_via_pending_card(self):
+        self.remember()
+        self.tool("Demo", "prepare_study_schedule", daily_minutes=60)
+        self.call("Demo", "DELETE", "/api/memory")
+        self.chat("Merhaba", {"content": "Merhaba!"})
+        self.assertNotIn("daily_minutes", str(self.requests[-1]["messages"]))
+        self.assertEqual(self.sql("SELECT status FROM agent_actions WHERE student='demo'"), [("pending",)])
+
+    def test_archive_requires_save_is_searchable_private_and_deletable(self):
+        url = "/api/agent/archive"
+        self.chat("Ağaç örnekleri", {"content": "AVL ağaçları dengelidir."})
+        self.assertEqual(self.get(url), [])
+        saved = self.call("Demo", "POST", url, json={"turns": [
+            {"role": "user", "content": "Ağaç örnekleri"}, {"role": "assistant", "content": "AVL ağacı"}]})
+        self.assertEqual(saved.status_code, 200)
+        rows = self.get(url + "?q=AVL")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.get(url + "?q=olmayankonu"), [])
+        self.assertEqual(self.call("Other", "GET", url + "?q=AVL").json(), [])
+        item = f"{url}/{rows[0]['id']}"
+        self.assertEqual(self.call("Other", "DELETE", item).status_code, 404)
+        self.assertEqual(self.call("Demo", "DELETE", item).status_code, 200)
+        self.assertEqual(self.get(url + "?q=AVL"), [])
+
+    def test_explicit_today_rule_wins_over_old_preference(self):
+        self.remember()
+        self.assertEqual(self.call("Demo", "PUT", "/api/today/rules",
+                                   json={"kind": "daily_minutes", "value": 75}).status_code, 200)
+        tool = {"id": "draft", "function": {"name": "prepare_study_schedule", "arguments": "{}"}}
+        events = self.chat("Finallerime çalışma planı hazırla.", {"tool_calls": [tool]}, {"content": "Plan."})
+        card = next(e for e in events if e["type"] == "answer")["actions"][0]["action"]
+        self.assertEqual(card["payload"]["daily_minutes"], 75)

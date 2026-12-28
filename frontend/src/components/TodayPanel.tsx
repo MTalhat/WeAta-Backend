@@ -1,3 +1,4 @@
+import MemoryPanel from './MemoryPanel'
 import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CalendarClock, Check, GraduationCap, Loader2, SlidersHorizontal, X } from 'lucide-react'
 import { myJson } from '../api'
@@ -15,7 +16,7 @@ type Card =
   | { id: string; kind: 'attendance'; course: Course; absent: number; limit: number; hours_left: number; day: string | null; starts: string | null; room: string | null }
 type LimitKind = 'attendance_hours' | 'exam_days' | 'daily_minutes'
 interface Rule { id: number; kind: LimitKind | 'hide'; card: string; value: number | null; course: Course | null }
-interface Today { cards: Card[]; rules: Rule[]; limits: Record<LimitKind, number>; skipped: string[] }
+interface Today { suggested_minutes?: number; cards: Card[]; rules: Rule[]; limits: Record<LimitKind, number>; skipped: string[] }
 
 const SHOWN = 3
 const text = (value: string | number = '') => String(displayText(value))
@@ -57,8 +58,10 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
   const reload = (daily?: number) => show(myJson(`/api/today${daily ? `?daily_minutes=${daily}` : ''}`))
 
   useEffect(() => {
-    reload().catch(() => setError('Bugünün kartları yüklenemedi.'))
-    return () => { latest.current++ }
+    const refresh = () => reload().catch(() => setError('Bugünün kartları yüklenemedi.'))
+    refresh()
+    window.addEventListener('weata-memory-changed', refresh)
+    return () => { latest.current++; window.removeEventListener('weata-memory-changed', refresh) }
   }, [])
 
   const act = async (key: string, work: () => Promise<void>) => {
@@ -157,6 +160,9 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
             {withCurrent([60, 90, 120, 150, 180, 240], card.daily_minutes).map((m) => <option key={m} value={m}>{m} dk</option>)}
           </select>
         </label>
+        {data.suggested_minutes === card.daily_minutes && (
+          <p className="text-xs leading-relaxed text-teal-200">Bu süreyi hafızandaki tercihe göre önerdim. Onaylarsan planı ve günlük süre kuralını kaydedeceğim.</p>
+        )}
         <details className="text-sm">
           <summary className="cursor-pointer text-teal-300">İlk {first.length} çalışmayı gör</summary>
           <ul className="mt-2 space-y-1 text-slate-300">
@@ -194,6 +200,8 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
         </button>
       </div>
 
+      <MemoryPanel />
+
       {settings && (
         <div className="card-glass rounded-2xl p-4 grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
@@ -202,7 +210,7 @@ export default function TodayPanel({ onStudy }: { onStudy?: () => void }) {
             {limit('daily_minutes', 'Günlük çalışma süresi', 'dk', [60, 90, 120, 150, 180, 240])}
           </div>
           <div className="space-y-2">
-            <p className="text-xs text-slate-400">{data.rules.length ? 'Koyduğun kurallar. Sildiğinde ekran eski haline döner.' : 'Henüz kural koymadın. Ekran yalnız burada gördüğün kurallara göre değişir.'}</p>
+            <p className="text-xs text-slate-400">{data.rules.length ? 'Koyduğun kurallar. Sildiğinde ekran eski haline döner.' : 'Henüz kural koymadın. Önerilerde hafızandaki süre de kullanılabilir.'}</p>
             <ul className="space-y-1.5">
               {data.rules.map((r) => (
                 <li key={r.id} className="flex items-center justify-between gap-3 text-sm text-slate-200">
